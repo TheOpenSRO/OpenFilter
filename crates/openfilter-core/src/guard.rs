@@ -10,10 +10,11 @@ use serde::Serialize;
 use crate::bucket::TokenBucket;
 use crate::inspect::{Decision, Inspector, SessionView};
 use crate::opensro::{
-    entered_world, entering_character, gateway_login_ack_ok, gateway_login_ack_wrong_password,
-    gateway_login_username, login_result_ok, login_result_wrong_password, login_username,
-    OP_CLIENT_PACKS, OP_CLIENT_PACKS_REQUEST, OP_FRONT_END_THEME, OP_FRONT_END_THEME_REQUEST,
-    OP_GATEWAY_LOGIN, OP_GATEWAY_LOGIN_ACK, OP_LOGIN, OP_LOGIN_RESULT,
+    device_tag, entered_world, entering_character, gateway_login_ack_ok,
+    gateway_login_ack_wrong_password, gateway_login_username, login_result_ok,
+    login_result_wrong_password, login_username, OP_CLIENT_PACKS, OP_CLIENT_PACKS_REQUEST,
+    OP_FRONT_END_THEME, OP_FRONT_END_THEME_REQUEST, OP_GATEWAY_LOGIN, OP_GATEWAY_LOGIN_ACK,
+    OP_LOGIN, OP_LOGIN_RESULT,
 };
 use crate::policy::{Action, Penalty, Policy};
 
@@ -149,6 +150,8 @@ pub struct SessionGuard {
     pending_username: Option<String>,
     /// The last login the server refused, until the proxy takes it.
     refused_login: Option<RefusedLogin>,
+    /// The tag of the device id the client sent before its login.
+    device: Option<String>,
     /// The character in the world on this connection.
     character: Option<String>,
     /// The character of the last enter-world request, until it is answered.
@@ -184,6 +187,7 @@ impl SessionGuard {
             username: None,
             pending_username: None,
             refused_login: None,
+            device: None,
             character: None,
             pending_character: None,
             entered: false,
@@ -238,6 +242,13 @@ impl SessionGuard {
     /// on, so no answer to it will come.
     pub fn forget_login(&mut self) {
         self.pending_username = None;
+    }
+
+    /// The tag of the device id the client sent before its login (see
+    /// [`crate::opensro::device_tag`]); `None` for a client that sent none
+    /// the server would read.
+    pub fn device(&self) -> Option<&str> {
+        self.device.as_deref()
     }
 
     /// The character in the world on this connection: the name of the last
@@ -520,6 +531,15 @@ impl SessionGuard {
                         );
                     }
                 }
+            }
+        }
+
+        // The device a client names before its login. As the server does:
+        // the last readable one counts, one that cannot be read changes
+        // nothing, and one after the login is ignored.
+        if !self.authenticated {
+            if let Some(tag) = device_tag(opcode, frame.payload()) {
+                self.device = Some(tag);
             }
         }
 

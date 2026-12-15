@@ -1148,6 +1148,34 @@ async fn the_device_hello_goes_through_before_login() {
     let sent = rig.upstream.received.lock().unwrap().clone();
     assert!(sent.windows(32).any(|w| w == [0xD7; 32]));
     assert_eq!(rig.hub.stats().refused_frames, 0);
+
+    // The connection is known by the id's tag, and by no more of it.
+    let sessions = rig.hub.sessions();
+    assert_eq!(sessions[0].device.as_deref(), Some("d7d7d7d7d7d7"));
+    let events = serde_json::to_string(&rig.hub.recent_events(50)).unwrap();
+    assert!(events.contains(r#""device":"d7d7d7d7d7d7""#), "{events}");
+    assert!(!events.contains("d7d7d7d7d7d7d7"));
+
+    // A hello after the login changes nothing, as on the server.
+    let mut late = vec![1u8];
+    late.extend_from_slice(&[0xE1; 32]);
+    c.send(OP_DEVICE_HELLO, &late).await;
+    c.send(ECHO, &[1]).await;
+    assert_eq!(c.recv().await.unwrap().opcode(), ECHO_REPLY);
+    assert_eq!(
+        rig.hub.sessions()[0].device.as_deref(),
+        Some("d7d7d7d7d7d7")
+    );
+
+    // A client that sends none has none.
+    let mut old = Client::connect(rig.addr).await;
+    old.send(OP_LOGIN, &login_payload("Konan", "hunter2")).await;
+    old.recv().await.unwrap();
+    assert!(rig
+        .hub
+        .sessions()
+        .iter()
+        .any(|s| s.username.as_deref() == Some("Konan") && s.device.is_none()));
 }
 
 /// A GM console line as a client sends it.

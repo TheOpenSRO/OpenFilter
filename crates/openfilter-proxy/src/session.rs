@@ -425,7 +425,8 @@ impl Framed<'_> {
                 .fetch_add(frame.wire_len() as u64, Ordering::Relaxed);
             if self.guard.on_server_frame(&frame, now) {
                 let username = self.guard.username().map(str::to_string);
-                self.hub.logged_in(self.shared, username);
+                let device = self.guard.device().map(str::to_string);
+                self.hub.logged_in(self.shared, username, device);
             } else if let Some(refused) = self.guard.take_refused_login() {
                 self.hub.login_failed(self.shared, refused);
             }

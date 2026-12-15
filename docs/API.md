@@ -83,11 +83,16 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 ```json
 {"sessions": [{
   "id": 17, "listener": "game", "ip": "198.51.100.4", "port": 51234,
-  "opened_unix": 1797297000, "authenticated": true, "username": "Pain", "character": "Nagato",
+  "opened_unix": 1797297000, "authenticated": true, "username": "Pain", "character": "Nagato", "device": "a0b1c2d3e4f5",
   "client_frames": 420, "client_bytes": 9000,
   "server_frames": 800, "server_bytes": 64000, "violations": 0
 }]}
 ```
+
+`device` is the first 12 hex characters of the device id the client sent
+before logging in, or `null` for a client that sent none. Connections with
+the same one are the same installed client. The whole id is never returned.
+A `login` event carries the same `device`.
 
 ### `POST /bans`
 

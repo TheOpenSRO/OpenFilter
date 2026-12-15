@@ -76,6 +76,9 @@ pub enum Event {
         ip: IpAddr,
         /// The account's user name, when the login payload could be read.
         username: Option<String>,
+        /// The tag of the device id the client sent (12 hex characters,
+        /// never the whole id); `None` for a client that sent none.
+        device: Option<String>,
     },
     /// The filter refused a login and did not send it on to the server.
     LoginRefused {

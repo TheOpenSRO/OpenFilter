@@ -54,7 +54,12 @@ BUILT, from `docs/protocol`:
 - `0x000B` the device id a client sends right before its login, never
   answered (`OpDeviceHello`, `server/internal/session/device.go`,
   `docs/protocol/device_id.md`). The filter lets it through before login and
-  does not yet read it (BUILT: let through; PROPOSED: read).
+  keeps the id's first 12 hex characters, the tag OpenSRO's server itself
+  shows (`ID.Tag`, `server/internal/device/device.go`), for the session list
+  and the login event (BUILT). It reads a hello as the server does
+  (`DecodeHello`: version 1, 33 bytes, not the zero id; the last one before
+  the login counts). The whole id is never kept or logged (DECIDED: it is what
+  a device ban goes by). Limits and bans by device are the server's.
 - The pre-login set `0x0001, 0x6102, 0x0003, 0x0005, 0x0007, 0x0009, 0x000B`.
 
 Everything else is forwarded by opcode and size alone.

@@ -78,6 +78,10 @@ pub struct SessionInfo {
     pub username: Option<String>,
     /// The character in the world on it, once one has entered.
     pub character: Option<String>,
+    /// The tag of the device id its client sent before logging in: the
+    /// id's first 12 hex characters, as OpenSRO's server shows it. Two
+    /// connections with one tag are one installed client. Set at login.
+    pub device: Option<String>,
     /// Frames the client has sent.
     pub client_frames: u64,
     /// Bytes the client has sent.
@@ -109,6 +113,8 @@ pub(crate) struct SessionShared {
     pub kicked_by: Mutex<Option<String>>,
     /// The character in the world on it.
     pub character: Mutex<Option<String>>,
+    /// The tag of the device id its client sent before logging in.
+    pub device: Mutex<Option<String>>,
 }
 
 impl SessionShared {
@@ -122,6 +128,7 @@ impl SessionShared {
             authenticated: self.authenticated.load(Ordering::Relaxed),
             username: lock(&self.username).clone(),
             character: lock(&self.character).clone(),
+            device: lock(&self.device).clone(),
             client_frames: self.client_frames.load(Ordering::Relaxed),
             client_bytes: self.client_bytes.load(Ordering::Relaxed),
             server_frames: self.server_frames.load(Ordering::Relaxed),
@@ -629,6 +636,7 @@ impl Hub {
             kick: Notify::new(),
             kicked_by: Mutex::new(None),
             character: Mutex::new(None),
+            device: Mutex::new(None),
         });
         lock(&self.sessions).insert(shared.id, Arc::clone(&shared));
         self.emit(Event::SessionOpened {
@@ -711,17 +719,24 @@ impl Hub {
     }
 
     /// The server accepted a connection's login.
-    pub(crate) fn logged_in(&self, shared: &SessionShared, username: Option<String>) {
+    pub(crate) fn logged_in(
+        &self,
+        shared: &SessionShared,
+        username: Option<String>,
+        device: Option<String>,
+    ) {
         if let Some(name) = &username {
             lock(&self.accounts).logged_in(name, shared.peer.ip());
         }
         *lock(&shared.username) = username.clone();
+        *lock(&shared.device) = device.clone();
         shared.authenticated.store(true, Ordering::Relaxed);
         self.stats.logins.fetch_add(1, Ordering::Relaxed);
         self.emit(Event::Login {
             session: shared.id,
             ip: shared.peer.ip(),
             username,
+            device,
         });
     }
 

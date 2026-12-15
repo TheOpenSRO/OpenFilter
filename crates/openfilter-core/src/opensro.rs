@@ -70,6 +70,35 @@ pub const PRE_LOGIN_OPCODES: [u16; 7] = [
 /// `server/internal/session/device.go`, `docs/protocol/device_id.md`).
 pub const OP_DEVICE_HELLO: u16 = 0x000B;
 
+/// How many hex characters of a device id are shown: OpenSRO's own tag
+/// length (`TagLen`, `server/internal/device/device.go`).
+pub const DEVICE_TAG_LEN: usize = 12;
+
+/// The tag of the device id in an [`OP_DEVICE_HELLO`] payload: the id's first
+/// [`DEVICE_TAG_LEN`] hex characters, which is what OpenSRO's server writes in
+/// its own log and GM console (`ID.Tag`). `None` for another opcode and for a
+/// hello the server would not read (`DecodeHello`: a version other than 1, a
+/// length other than 33, the zero id).
+///
+/// Only the tag leaves this function. The whole id is never kept, logged or
+/// returned: it is what a ban goes by, and the tag is enough to tell two
+/// connections of one device apart.
+pub fn device_tag(opcode: u16, payload: &[u8]) -> Option<String> {
+    if opcode != OP_DEVICE_HELLO || payload.len() != 33 || payload[0] != 1 {
+        return None;
+    }
+    let id = &payload[1..];
+    if id.iter().all(|&b| b == 0) {
+        return None;
+    }
+    Some(
+        id[..DEVICE_TAG_LEN / 2]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    )
+}
+
 /// Appends a string as OpenSRO's wire writes it. The caller keeps `s` under
 /// 65,536 bytes.
 fn put_string(out: &mut Vec<u8>, s: &[u8]) {
@@ -993,6 +1022,29 @@ mod tests {
         );
         assert_eq!(entered_world(OP_ENTER_WORLD_RESULT, &[]), None);
         assert_eq!(entered_world(OP_LOGIN_RESULT, &[1]), None);
+    }
+
+    #[test]
+    fn reads_a_device_hello_as_its_tag() {
+        let mut hello = vec![1u8];
+        hello.extend((0u8..32).map(|i| i.wrapping_mul(17).wrapping_add(0xA0)));
+        assert_eq!(
+            device_tag(OP_DEVICE_HELLO, &hello).as_deref(),
+            Some("a0b1c2d3e4f5")
+        );
+        // What the server would not read is no device.
+        let mut other_version = hello.clone();
+        other_version[0] = 2;
+        assert_eq!(device_tag(OP_DEVICE_HELLO, &other_version), None);
+        assert_eq!(device_tag(OP_DEVICE_HELLO, &hello[..32]), None);
+        let mut long = hello.clone();
+        long.push(0);
+        assert_eq!(device_tag(OP_DEVICE_HELLO, &long), None);
+        let mut zero = vec![1u8];
+        zero.extend([0u8; 32]);
+        assert_eq!(device_tag(OP_DEVICE_HELLO, &zero), None);
+        assert_eq!(device_tag(OP_DEVICE_HELLO, &[]), None);
+        assert_eq!(device_tag(OP_LOGIN, &hello), None);
     }
 
     #[test]

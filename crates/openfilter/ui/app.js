@@ -604,7 +604,7 @@ const pages = {
       return;
     }
     const s = await api('/sessions');
-    const rows = s.sessions.filter((r) => matches(needle, [r.username, r.character, r.ip, r.listener, '#' + r.id]));
+    const rows = s.sessions.filter((r) => matches(needle, [r.username, r.character, r.ip, r.device, r.listener, '#' + r.id]));
     $('players-count').textContent = rows.length + ' of ' + s.sessions.length;
     fill('players', grid('sessions', [
       { label: '#', get: (r) => r.id, cls: 'num' },
@@ -614,6 +614,15 @@ const pages = {
       },
       { label: 'Character', get: (r) => r.character || '', show: (r) => r.character || el('span', '–', 'dim') },
       { label: 'Address', get: (r) => r.ip, cls: 'mono' },
+      {
+        label: 'Device', get: (r) => r.device || '', cls: 'mono',
+        show: (r) => {
+          if (!r.device) return el('span', '–', 'dim');
+          const same = s.sessions.filter((o) => o.device === r.device).length;
+          return same > 1 ? r.device + ' ×' + same : r.device;
+        },
+        title: (r) => (r.device ? 'The start of the id this client sent. Connections with the same one are the same installed client.' : 'This client sent no device id.'),
+      },
       { label: 'Connected', get: (r) => -r.opened_unix, show: (r) => span(nowUnix() - r.opened_unix), title: (r) => stamp(r.opened_unix) },
       { label: 'Sent', get: (r) => r.client_bytes, show: (r) => bytes(r.client_bytes), cls: 'num', title: (r) => num(r.client_frames) + ' frames' },
       { label: 'Received', get: (r) => r.server_bytes, show: (r) => bytes(r.server_bytes), cls: 'num', title: (r) => num(r.server_frames) + ' frames' },
@@ -927,6 +936,7 @@ function describe(e) {
     case 'login':
       kind = 'login'; tag = ['login', 'good'];
       parts = [who(e.username), ' logged in from ', from(e.ip)];
+      if (e.device) parts.push(', device ', { m: e.device });
       break;
     case 'login_failed':
       kind = 'login'; tag = ['wrong', 'warn'];
