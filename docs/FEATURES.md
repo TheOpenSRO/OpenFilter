@@ -97,7 +97,8 @@ do, not how; nothing here was taken from their code.
 | GM address whitelist | BUILT | `[[accounts.restricted]]`: the accounts named log in only from the addresses named |
 | GM command log | BUILT | `[gm] log`: every GM console line (`0x00F1`) in an event, with the account, the character and the address. Whether the server ran it is not read |
 | GM command permissions | BUILT | `[gm] accounts` (only these may send commands), `blocked_commands` (nobody may), `[[gm.limited]]` (helpers held to a list of commands). A second lock: the server's own GM list still decides who is a GM. A refused line is dropped and the sender is not told |
-| Notices, scheduled events, rankings | PROPOSED | need game messages or the database |
+| Event schedule: rate events ("double experience this weekend"), maintenance and notices planned ahead, once or repeating, with warnings before the start, undone by themselves at the end | BUILT | the Schedule page and `/api/v1/schedule`, kept in `schedule.json`. A rate event keeps the rules as they were and puts them back; maintenance it started ends with it; a start more than an hour late is recorded as missed, not made up; two plans on the same rule do not run at once. Rates and notices go through the game server's control API (`[control]`) |
+| Rankings, unique and plus notices | PROPOSED | need game events the server does not report yet |
 | Discord and other integrations | via the API | the event stream is made for this |
 | Character names | BUILT | read when a character enters the world (`0x7001`, `0x0020`); shown on the players page, in events and in the chat log; kick by character |
 | Chat log | BUILT | `[chat] log`, and `log_private` for whispers, party, guild, union and academy; `/chat`, the panel's Chat page, and `[log] chat_file`. Off unless asked for |

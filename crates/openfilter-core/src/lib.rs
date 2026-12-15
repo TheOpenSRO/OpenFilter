@@ -16,6 +16,8 @@
 //!   per address, wrong passwords.
 //! - [`inspect::Inspector`] is the seam for rules that are not built in:
 //!   another filter's logic plugs in here and gets every frame.
+//! - [`schedule::Schedule`] decides when planned operations are due: rules
+//!   changed for a while, maintenance at a set time, notices.
 //! - [`opensro`] holds the few OpenSRO messages the filter reads or writes,
 //!   each taken from OpenSRO's own code and named there.
 //!
@@ -32,5 +34,6 @@ pub mod inspect;
 pub mod net;
 pub mod opensro;
 pub mod policy;
+pub mod schedule;
 
 pub use openfilter_wire as wire;

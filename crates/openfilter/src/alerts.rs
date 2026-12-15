@@ -24,7 +24,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::broadcast::Receiver;
 
 /// Every kind of event there is, by the name the API gives it.
-pub const KNOWN_EVENTS: [&str; 26] = [
+pub const KNOWN_EVENTS: [&str; 28] = [
     "session_opened",
     "session_closed",
     "rejected",
@@ -49,6 +49,8 @@ pub const KNOWN_EVENTS: [&str; 26] = [
     "maintenance",
     "reloaded",
     "config_edited",
+    "scheduled",
+    "schedule_changed",
     "server",
     "server_control",
 ];
@@ -469,6 +471,21 @@ pub fn sentence(e: &Value) -> String {
                 because(&e["reason"])
             )
         }
+        "scheduled" => format!(
+            "Schedule: {} {}{}",
+            s(&e["name"]),
+            s(&e["step"]),
+            match e["detail"].as_str() {
+                Some(detail) => format!(" ({detail})"),
+                None => String::new(),
+            }
+        ),
+        "schedule_changed" => format!(
+            "{} {} the plan {}",
+            s(&e["by"]),
+            s(&e["change"]),
+            s(&e["name"])
+        ),
         "server_control" => format!(
             "{} asked the game server: {}{}",
             s(&e["by"]),
@@ -667,6 +684,12 @@ mod tests {
         assert_eq!(
             sentence(&rule),
             "Game server: Mule rule refused (job limit ip), job suit thief, limit 2"
+        );
+        let failed = json!({"type": "scheduled", "id": 3, "name": "Double experience",
+            "step": "failed", "detail": "the game server's control API did not answer"});
+        assert_eq!(
+            sentence(&failed),
+            "Schedule: Double experience failed (the game server's control API did not answer)"
         );
         // A line is cut, never the post's shape.
         let long = json!({"type": "server_control", "by": "owner", "detail": "x".repeat(900)});

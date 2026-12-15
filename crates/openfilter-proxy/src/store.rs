@@ -73,7 +73,7 @@ fn write_whole(path: &Path, text: &str) -> io::Result<()> {
 
 /// Reads one value kept as JSON. A file that does not exist is `None`; a
 /// file that cannot be read is an error.
-pub(crate) fn load_value<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
+pub fn load_value<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -88,7 +88,7 @@ pub(crate) fn load_value<T: DeserializeOwned>(path: &Path) -> io::Result<Option<
 }
 
 /// Keeps one value as JSON (`Some`), or removes its file (`None`).
-pub(crate) fn save_value<T: Serialize>(path: &Path, value: Option<&T>) -> io::Result<()> {
+pub fn save_value<T: Serialize>(path: &Path, value: Option<&T>) -> io::Result<()> {
     match value {
         Some(value) => {
             let text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;

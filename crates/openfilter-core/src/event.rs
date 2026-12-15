@@ -294,6 +294,31 @@ pub enum Event {
         /// When, by the server's clock, as it wrote it.
         time: String,
     },
+    /// The schedule did something, or could not.
+    Scheduled {
+        /// The plan's number.
+        id: u64,
+        /// Its name.
+        name: String,
+        /// `warned`, `started`, `ended`, `missed` (its time went by while
+        /// the filter was stopped), `conflict` (another running plan holds
+        /// one of its rules) or `failed`.
+        step: &'static str,
+        /// More: the minutes left at a warning, the plan it conflicted
+        /// with, or why it failed.
+        detail: Option<String>,
+    },
+    /// An operator added, removed or stopped a plan.
+    ScheduleChanged {
+        /// Who.
+        by: String,
+        /// `added`, `removed` or `stopped`.
+        change: &'static str,
+        /// The plan's number.
+        id: u64,
+        /// Its name.
+        name: String,
+    },
     /// An operator asked the game server, through its control API, to change
     /// something: a rule, a notice, a kick, a mute, a ban.
     ServerControl {
@@ -326,6 +351,7 @@ impl Event {
             | Event::Maintenance { by, .. }
             | Event::Reloaded { by }
             | Event::ConfigEdited { by, .. }
+            | Event::ScheduleChanged { by, .. }
             | Event::ServerControl { by, .. } => by,
             _ => return None,
         };

@@ -779,6 +779,133 @@ function muteDialog(kind, name) {
   });
 }
 
+// ------------------------------------------------------------- schedule
+
+// The rates a rate event may change, by the game server's names.
+const PLAN_RATES = [
+  ['exp_rate', 'Experience rate'], ['party_exp_rate', 'Experience rate in a party'],
+  ['sp_rate', 'Skill point rate'], ['party_sp_rate', 'Skill point rate in a party'],
+  ['gold_rate', 'Gold rate'], ['drop_item_rate', 'Drop rate'],
+];
+
+// A time as a datetime-local input wants it, in this computer's zone.
+function localInput(unix) {
+  const d = new Date(unix * 1000);
+  const two = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate())
+    + 'T' + two(d.getHours()) + ':' + two(d.getMinutes());
+}
+
+function planWhat(p) {
+  const a = p.action;
+  if (a.kind === 'settings') {
+    return Object.keys(a.set).map((k) => ruleLabel(k) + ' ' + ruleValue(k, a.set[k])).join(', ');
+  }
+  if (a.kind === 'maintenance') return 'Maintenance' + (a.kick ? ', players disconnected' : '');
+  return 'Notice: ' + (p.start_text || '');
+}
+
+function planRepeat(days) {
+  if (!days) return 'once';
+  if (days === 1) return 'every day';
+  if (days === 7) return 'every week';
+  return 'every ' + days + ' days';
+}
+
+function planDialog(kind) {
+  const maintenance = kind === 'maintenance';
+  const fields = [{
+    name: 'name', label: 'Name', required: true, max: 64,
+    value: maintenance ? 'Maintenance' : kind === 'settings' ? 'Double experience' : '',
+    placeholder: 'What the other operators will see',
+  }];
+  if (kind === 'settings') {
+    PLAN_RATES.forEach((r, i) => fields.push({
+      name: r[0], label: r[1], value: i === 0 ? '2' : '', placeholder: 'unchanged',
+      hint: i === 0 ? 'A multiplier, up to 1000. Leave a rate empty to keep it as it is.' : '',
+    }));
+  }
+  if (maintenance) {
+    fields.push({ name: 'kick', label: 'Players online', value: 'yes', options: [['yes', 'Disconnect them at the start'], ['no', 'Leave them on; only new logins wait']] });
+  }
+  if (kind === 'notice') {
+    fields.push({ name: 'start_text', label: 'Text', required: true, max: 500, hint: 'Everyone in the world sees it as a notice.' });
+  }
+  fields.push({ name: 'start', label: 'Starts', type: 'datetime-local', required: true, value: localInput((Math.floor(nowUnix() / 3600) + 1) * 3600), hint: 'In this computer\u2019s time.' });
+  if (kind !== 'notice') {
+    fields.push({ name: 'hours', label: 'Lasts, in hours', value: maintenance ? '1' : '48', hint: 'A fraction is fine: 0.5 is half an hour.' });
+  }
+  fields.push({ name: 'every', label: 'Repeats', value: '0', options: [['0', 'Once'], ['1', 'Every day'], ['7', 'Every week'], ['14', 'Every two weeks']] });
+  if (kind !== 'notice') {
+    fields.push({ name: 'warn', label: 'Warn players, minutes before', value: maintenance ? '10, 5, 1' : '30', placeholder: 'e.g. 30, 10', hint: 'Empty for no warning.' });
+    fields.push({
+      name: 'warn_text', label: 'Warning', max: 500, showIf: (v) => v.warn !== '',
+      value: maintenance ? 'The server goes into maintenance in {minutes} minutes.' : 'Double experience starts in {minutes} minutes!',
+      hint: '{minutes} becomes the minutes left.',
+    });
+    fields.push({ name: 'start_text', label: 'Notice at the start', max: 500, value: maintenance ? 'Maintenance has begun. See you soon!' : 'Double experience has begun!' });
+    fields.push({ name: 'end_text', label: 'Notice at the end', max: 500, value: maintenance ? '' : 'Double experience is over. Thanks for playing!' });
+  }
+  const texts = {
+    settings: 'The rates are set at the start and put back at the end as they were before it.',
+    maintenance: 'Only staff log in while it runs. At the end the door opens again, unless maintenance was already on when it started.',
+    notice: 'Sent once, or every time it comes round.',
+  };
+  ask({
+    title: { settings: 'Plan a rate event', maintenance: 'Plan maintenance', notice: 'Plan a notice' }[kind],
+    text: texts[kind],
+    ok: 'Plan it',
+    fields: fields,
+    run: async (v) => {
+      const ms = Date.parse(v.start);
+      if (Number.isNaN(ms)) throw new Error('Pick when it starts.');
+      const plan = { name: v.name, start_unix: Math.floor(ms / 1000) };
+      if (kind === 'settings') {
+        const set = {};
+        PLAN_RATES.forEach((r) => {
+          if (v[r[0]] === '') return;
+          const n = Number(v[r[0]]);
+          if (Number.isNaN(n) || n <= 0) throw new Error(r[1] + ' must be a number above 0.');
+          set[r[0]] = n;
+        });
+        if (!Object.keys(set).length) throw new Error('Set at least one rate.');
+        plan.action = { kind: 'settings', set: set };
+      } else if (maintenance) {
+        plan.action = { kind: 'maintenance', kick: v.kick === 'yes' };
+      } else {
+        plan.action = { kind: 'notice' };
+      }
+      if (kind !== 'notice') {
+        const hours = Number(v.hours);
+        if (!(hours > 0)) throw new Error('How long it lasts must be more than 0 hours.');
+        plan.duration_secs = Math.round(hours * 3600);
+      }
+      const every = parseInt(v.every, 10);
+      if (every) plan.every_days = every;
+      if (v.warn) {
+        plan.warn_minutes = v.warn.split(/[\s,]+/).filter((x) => x).map((x) => {
+          const n = Number(x);
+          if (!Number.isInteger(n) || n <= 0) throw new Error('"' + x + '" is not a number of minutes.');
+          return n;
+        });
+        plan.warn_text = v.warn_text;
+      }
+      ['start_text', 'end_text'].forEach((k) => { if (v[k]) plan[k] = v[k]; });
+      await api('/schedule', { method: 'POST', body: plan });
+      toast(v.name + ' is planned.');
+    },
+  });
+}
+
+const PLAN_STEPS = {
+  warned: (e) => 'warned players: ' + (e.detail || '') + ' to go',
+  started: () => 'started',
+  ended: () => 'ended; what it changed is back as it was',
+  missed: () => 'was missed: the filter was not running at its time',
+  conflict: (e) => 'did not start: ' + e.detail + ' holds the same rules',
+  failed: (e) => 'failed: ' + (e.detail || ''),
+};
+
 function confirmThen(title, text, ok, run) {
   ask({ title: title, text: text, ok: ok, danger: true, run: run });
 }
@@ -1285,6 +1412,52 @@ const pages = {
     fill('audit', days);
   },
 
+  async schedule() {
+    const got = await api('/schedule');
+    const box = el('div');
+    const skew = got.now_unix - nowUnix();
+    if (Math.abs(skew) > 60) {
+      box.appendChild(el('p', 'This computer\u2019s clock and the filter\u2019s differ by ' + span(Math.abs(skew)) + '. Plans run by the filter\u2019s clock.', 'dim'));
+    }
+    if (!got.control) {
+      box.appendChild(el('p', 'Rate events and notices go through the game server\u2019s control API, which is not set up ([control]): only maintenance can be planned.', 'dim'));
+    }
+    box.appendChild(grid('schedule', [
+      { label: 'Name', get: (r) => r.plan.name, show: (r) => r.plan.name },
+      { label: 'What', show: (r) => planWhat(r.plan), cls: 'wrap' },
+      {
+        label: 'When',
+        get: (r) => (r.running ? 0 : r.next_unix || Number.MAX_SAFE_INTEGER),
+        show: (r) => {
+          if (r.running) return el('span', 'running, ends ' + until(r.running.ends_unix), 'tag warn');
+          if (r.next_unix) return stamp(r.next_unix) + ' (' + until(r.next_unix) + ')';
+          return el('span', 'done', 'dim');
+        },
+      },
+      { label: 'Lasts', show: (r) => (r.plan.duration_secs ? span(r.plan.duration_secs) : '') },
+      { label: 'Repeats', show: (r) => planRepeat(r.plan.every_days) },
+      { label: 'Planned by', get: (r) => r.by, show: (r) => r.by },
+    ], got.schedule, {
+      sort: { i: 2, down: false },
+      none: 'Nothing is planned.',
+      acts: role === 'admin' ? (r, td) => {
+        if (r.running) {
+          td.appendChild(button('Stop now', () => confirmThen(
+            'Stop ' + r.plan.name + ' now?',
+            'What it changed is put back now.' + (r.plan.every_days ? ' It still comes round again.' : ''), 'Stop',
+            async () => { await api('/schedule/' + r.id + '/stop', { method: 'POST' }); toast('Stopped.'); }
+          ), 'small'));
+        }
+        td.appendChild(button('Remove', () => confirmThen(
+          'Remove ' + r.plan.name + '?',
+          r.running ? 'It is running: what it changed is put back first.' : 'It will not run again.', 'Remove',
+          async () => { await api('/schedule/' + r.id, { method: 'DELETE' }); toast('Removed.'); }
+        ), 'small'));
+      } : null,
+    }));
+    fill('schedule', box);
+  },
+
   async traffic() {
     await loadNames();
 
@@ -1726,6 +1899,18 @@ function describe(e) {
       parts = ['Maintenance turned ' + (e.on ? 'on' : 'off') + ' by ' + e.by
         + (e.kicked ? ', ' + e.kicked + ' disconnected' : '')];
       break;
+    case 'scheduled': {
+      const step = PLAN_STEPS[e.step] || (() => e.step);
+      kind = 'staff';
+      bad = e.step === 'failed';
+      tag = ['plan', bad || e.step === 'conflict' ? 'bad' : e.step === 'missed' ? 'warn' : 'dim'];
+      parts = ['Plan \u201c' + e.name + '\u201d ' + step(e)];
+      break;
+    }
+    case 'schedule_changed':
+      kind = 'staff'; tag = ['plan', 'warn'];
+      parts = [e.by + ' ' + e.change + ' the plan \u201c' + e.name + '\u201d'];
+      break;
     case 'reloaded':
       kind = 'staff'; tag = ['reload', 'dim'];
       parts = ['Configuration reloaded by ' + e.by];
@@ -1990,6 +2175,9 @@ $('activity-pause').addEventListener('click', () => {
 $('server-notice').addEventListener('click', () => noticeDialog(false));
 $('server-schedule').addEventListener('click', () => noticeDialog(true));
 $('server-punish').addEventListener('click', () => punishDialog());
+$('plan-rates').addEventListener('click', () => planDialog('settings'));
+$('plan-maintenance').addEventListener('click', () => planDialog('maintenance'));
+$('plan-notice').addEventListener('click', () => planDialog('notice'));
 
 $('new-ban').addEventListener('click', () => banDialog(state.bansView === 'accounts' ? 'account' : 'address', ''));
 

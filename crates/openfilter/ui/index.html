@@ -32,6 +32,7 @@
       <button type="button" data-page="activity">Activity</button>
       <button type="button" data-page="audit">Audit trail</button>
       <button type="button" data-page="server">Game server</button>
+      <button type="button" data-page="schedule">Schedule</button>
       <button type="button" data-page="traffic">Traffic</button>
       <button type="button" data-page="packs">Client packs</button>
       <button type="button" data-page="settings">Settings</button>
@@ -166,6 +167,16 @@
         <button id="server-punish" type="button" class="admin-only">Ban, mute or kick</button>
       </div>
       <div id="server"></div>
+    </section>
+
+    <section id="page-schedule" class="page" hidden>
+      <div class="toolbar">
+        <button id="plan-rates" type="button" class="primary admin-only">Plan a rate event</button>
+        <button id="plan-maintenance" type="button" class="admin-only">Plan maintenance</button>
+        <button id="plan-notice" type="button" class="admin-only">Plan a notice</button>
+      </div>
+      <p class="dim">Operations planned ahead. A rate event sets the game server&rsquo;s rates for its time and puts them back as they were; maintenance closes the door to players and opens it again. Players can be warned with notices first. Plans are kept across a restart.</p>
+      <div id="schedule"></div>
     </section>
 
     <section id="page-audit" class="page" hidden>

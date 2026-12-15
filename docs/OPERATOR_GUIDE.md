@@ -178,8 +178,21 @@ player is told properly and they hold even if the filter is taken away.
 
 The page is empty unless `[control]` is set.
 
-### Traffic
+### Schedule
 
+Things to happen at a set time, and to undo themselves: a rate event (the
+experience, skill point, gold or drop rate for a weekend), maintenance, or a
+notice. Each can happen once or every day or week, and warn players a few
+minutes before. A rate event keeps the rates it found and puts them back at
+the end, so a change you make on the Game server page during the event is
+replaced by the old value when it ends. **Stop now** ends a running plan
+early; **Remove** takes it away for good. If the filter was not running when
+a plan was due, a start more than an hour late is skipped and Activity says
+so.
+
+Rate events and notices need `[control]`; maintenance does not.
+
+### Traffic
 Every kind of message seen since the filter started, by name, busiest first,
 with how many were refused. A kind of message your server has no use for is a
 candidate for an `[[opcode]]` rule.
@@ -223,10 +236,13 @@ over*. All three read the text plainly: someone who writes `site dot com` or
 changes a letter each time gets through, and then it is a mute or a ban.
 
 **"We are patching."** Overview, *Maintenance*, turn on. Patch. Log in with a
-maintenance account to check. Turn off.
+maintenance account to check. Turn off. To patch tonight without staying up,
+Schedule, *Plan maintenance*: players are warned at 10, 5 and 1 minutes and
+the door opens again by itself.
 
-**"Double experience this weekend."** Game server, change the rate. It applies
-to the next kill. Change it back on Monday.
+**"Double experience this weekend."** Schedule, *Plan a rate event*: the
+experience rate, Saturday at 18:00, 48 hours, every week if it is a standing
+event. It applies to the next kill and goes back as it was on its own.
 
 **"That skill is bugged, turn it off."** Game server, *Blocked skills*, add
 the skill's id or code name. The server refuses it, tells the player the
@@ -240,7 +256,7 @@ name the file in an `[[alert]]` section. Restart, then press **Send a test
 alert** in Settings. By default you are told about bans, mutes, kicks,
 maintenance, GM commands and what the game server reports.
 
-**"Who did that?"** Audit trail.
+**"Who did that?"** Audit trail. A plan's own changes are under `schedule: <its name>`.
 
 ## What is kept, and where
 
@@ -253,6 +269,7 @@ In the folder named by `[state] dir`:
 | `maintenance.json` | maintenance, while it is on |
 | `audit.json` | the audit trail, newest 1,000 |
 | `history.json` | the charts: a day of minutes, thirty days of hours |
+| `schedule.json` | the Schedule's plans, and what a running one is to put back |
 
 Back the folder up with the configuration file. The session list, the
 Activity list, the chat log and the trouble table live in memory and start

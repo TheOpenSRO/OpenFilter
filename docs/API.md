@@ -44,7 +44,10 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | any | `/server/<path>` | read / admin | passed on to the game server's control API (see below) |
 | GET | `/maintenance` | read | whether maintenance is on |
 | PUT | `/maintenance` | admin | turn maintenance on or off |
-| GET | `/metrics` | read | the counters in Prometheus' text format |
+| GET | `/schedule` | read | planned operations (see below) |
+| POST | `/schedule` | admin | plan one |
+| DELETE | `/schedule/{id}` | admin | remove a plan; one that is running is ended first |
+| POST | `/schedule/{id}/stop` | admin | end a running plan now; one that repeats still comes round again || GET | `/metrics` | read | the counters in Prometheus' text format |
 | GET | `/history?minutes=<n>` | read | the last minutes, one sample each (at most a day); `?hours=<n>` for a sample an hour (at most thirty days) |
 | GET | `/top?limit=<n>` | read | the addresses there has been the most trouble with in the last day |
 | POST | `/alerts/test` | admin | posts one line to every `[[alert]]`: `{"alerts": [{"name": "staff", "ok": true, "error": null}]}`; `404` when none is set up. An error names the kind of failure, never the webhook's address |
@@ -248,8 +251,56 @@ day"}, "kicked": 4}`; `maintenance` is `null` when it is off, here, in
 `GET /maintenance` and in `/status`. The switch is kept in `maintenance.json`
 in the state folder, so a restart of the filter does not open the doors.
 
-### `GET /metrics`
+### `/schedule`: planned operations
 
+BUILT. A plan does one thing at a time it is given, and undoes it when its
+time is up:
+
+```json
+{"name": "Double experience", "start_unix": 1797300000, "duration_secs": 172800,
+ "every_days": 7, "action": {"kind": "settings", "set": {"exp_rate": 2, "sp_rate": 2}},
+ "warn_minutes": [30], "warn_text": "Double experience starts in {minutes} minutes!",
+ "start_text": "Double experience has begun!", "end_text": "Double experience is over."}
+```
+
+- `action.kind` is `settings` (the game server's rules, by its names, as
+  `PATCH /server/settings` takes them: at most 20), `maintenance` (with
+  `kick`, as `PUT /maintenance`) or `notice` (sends `start_text`; no
+  `duration_secs`).
+- `settings` and `notice` plans, and any plan with a text, go through the game
+  server's control API: without `[control]` they are refused with `422`.
+- At the start a `settings` plan reads the rules it is about to change and
+  keeps what they were; at the end it puts them back. A rule that had no
+  override gets its override taken away again. Maintenance started by a plan
+  ends with it, unless maintenance was already on when it started.
+- `every_days` (1 to 365) repeats it; a plan must end before it comes round
+  again. Without `duration_secs` a `settings` or `maintenance` plan starts and
+  is never undone.
+- `warn_minutes` (at most 6, each 1 to 1440) sends `warn_text` that many
+  minutes before the start, `{minutes}` replaced by the number. Only the
+  latest warning due is sent: a filter that was down does not send three at
+  once.
+- A start more than an hour late is not made up: the run is recorded as
+  `missed` and the plan moves to its next time (DECIDED: a weekend event that
+  starts on Monday is worse than none). A start in the past is refused unless
+  the plan repeats.
+- Two plans that change the same rule do not run at once: the second is
+  recorded as `conflict` and skipped.
+- When the game server does not answer at the end, the filter tries again
+  every minute until the rules are back or the plan is removed.
+
+`GET /schedule` answers `{"now_unix": ..., "control": true, "schedule":
+[{"id": 1, "plan": {...}, "by": "owner", "created_unix": ..., "next_unix":
+..., "last_unix": ..., "warned": [30], "running": {"started_unix": ...,
+"ends_unix": ..., "undo": {"exp_rate": null}}}]}`. `next_unix` is `null` once
+a plan that does not repeat is done; it is dropped thirty days later. `POST`
+answers `201` with `{"entry": ...}`, `DELETE` with `{"removed": ...}`, a stop
+of a plan that is not running `409`. Plans are kept in `schedule.json` in the
+state folder. What they do is recorded as `scheduled` events, and their calls
+to the game server as `server_control` with `by` `schedule: <name>`, both in
+the audit trail.
+
+### `GET /metrics`
 The counters of `/status` as Prometheus text (`text/plain; version=0.0.4`),
 each named `openfilter_...`: gauges for `connections`, `addresses`,
 `accounts`, `bans`, `account_bans`, `maintenance` and `uptime_seconds`, and
@@ -336,7 +387,10 @@ always for a dropped line), `server_control` (see `/server/<path>`),
 the skill's or item's id in `subject_id`), and one for a job limit gives the
 `limit`), `kicked`, `maintenance` (turned on or off: `on`, `by`,
 `kicked`), `reloaded`, `config_edited` (settings changed through
-`PATCH /config`: `by`, `changes`). `seq` rises by one
+`PATCH /config`: `by`, `changes`), `scheduled` (a plan did something: `id`,
+`name`, `step`, which is `warned`, `started`, `ended`, `missed`, `conflict`
+or `failed`, and `detail`), `schedule_changed` (an operator planned, stopped
+or removed one: `by`, `change`, `id`, `name`). `seq` rises by one
 per event; pass the last one seen as `after` to continue. The history keeps the
 most recent 2,000. An event never carries a password or a token, and no payload but one: the
 line of a `gm_command`.

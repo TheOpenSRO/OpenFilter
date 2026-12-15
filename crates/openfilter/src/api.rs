@@ -53,6 +53,7 @@ use tokio::sync::watch;
 use crate::config::{Config, Role};
 use crate::control::{self, Access, Control, ControlError};
 use crate::packs::PackInfo;
+use crate::schedule::Scheduler;
 use openfilter_core::event::Event;
 
 /// The filter's version.
@@ -110,6 +111,8 @@ pub struct Admin {
     control: Option<Control>,
     /// Held while the configuration file is read or replaced.
     editing: tokio::sync::Mutex<()>,
+    /// The planned operations.
+    scheduler: Arc<Scheduler>,
 }
 
 fn sha256(bytes: &[u8]) -> [u8; 32] {
@@ -154,6 +157,7 @@ impl Admin {
         packs: Vec<PackInfo>,
         packs_answer: Option<Vec<u8>>,
         shutdown: watch::Receiver<bool>,
+        scheduler: Arc<Scheduler>,
     ) -> Arc<Admin> {
         let tokens = config
             .admin
@@ -181,6 +185,7 @@ impl Admin {
             failures: Mutex::new(HashMap::new()),
             started: Instant::now(),
             shutdown,
+            scheduler,
         })
     }
 
@@ -269,6 +274,9 @@ impl Admin {
             .route("/config", get(config).patch(edit_config))
             .route("/reload", post(reload))
             .route("/alerts/test", post(test_alerts))
+            .route("/schedule", get(schedule_list).post(schedule_add))
+            .route("/schedule/{id}", delete(schedule_remove))
+            .route("/schedule/{id}/stop", post(schedule_stop))
             .route("/server/{*path}", any(server_control))
             .fallback(|| async { error(StatusCode::NOT_FOUND, "no such route") });
         Router::new()
@@ -681,7 +689,7 @@ async fn unmute(
 }
 
 /// The message of a control API error body, `{"error":{"code","message"}}`.
-fn control_message(body: &[u8]) -> Option<String> {
+pub(crate) fn control_message(body: &[u8]) -> Option<String> {
     let value: serde_json::Value = serde_json::from_slice(body).ok()?;
     let message = value.get("error")?.get("message")?.as_str()?;
     Some(
@@ -996,6 +1004,69 @@ async fn set_maintenance(
         .hub
         .set_maintenance(request.on, note.trim(), &identity.name, request.kick);
     Json(json!({ "maintenance": admin.hub.maintenance(), "kicked": kicked })).into_response()
+}
+
+fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// The plans, and the time now by the filter's clock (the panel shows the
+/// times as its own clock would, and says when the two differ).
+async fn schedule_list(State(admin): State<Arc<Admin>>) -> Response {
+    Json(json!({
+        "now_unix": now_unix(),
+        "control": admin.scheduler.has_control(),
+        "schedule": admin.scheduler.list(),
+    }))
+    .into_response()
+}
+
+async fn schedule_add(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    body: Result<Json<openfilter_core::schedule::Plan>, JsonRejection>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    let Json(plan) = match body {
+        Ok(body) => body,
+        Err(e) => return error(e.status(), &e.body_text()),
+    };
+    match admin.scheduler.add(plan, &identity.name) {
+        Ok(entry) => (StatusCode::CREATED, Json(json!({ "entry": entry }))).into_response(),
+        Err(why) => error(StatusCode::UNPROCESSABLE_ENTITY, &why),
+    }
+}
+
+async fn schedule_remove(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    Path(id): Path<u64>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    match admin.scheduler.remove(id, &identity.name).await {
+        Some(entry) => Json(json!({ "removed": entry })).into_response(),
+        None => error(StatusCode::NOT_FOUND, "there is no such plan"),
+    }
+}
+
+async fn schedule_stop(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    Path(id): Path<u64>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    match admin.scheduler.stop(id, &identity.name).await {
+        Ok(()) => Json(json!({ "stopped": id })).into_response(),
+        Err(why) => error(StatusCode::CONFLICT, &why),
+    }
 }
 
 /// One metric in Prometheus' text format.
@@ -1686,7 +1757,21 @@ role = "read"
         config.validate().unwrap();
         let hub = Hub::new(Policy::default(), GateConfig::default(), None).unwrap();
         let (tx, rx) = watch::channel(false);
-        let admin = Admin::new(Arc::clone(&hub), path, config, Vec::new(), None, rx);
+        let scheduler = crate::schedule::Scheduler::load(
+            Some(dir.join("schedule.json")),
+            Arc::clone(&hub),
+            None,
+        )
+        .unwrap();
+        let admin = Admin::new(
+            Arc::clone(&hub),
+            path,
+            config,
+            Vec::new(),
+            None,
+            rx,
+            scheduler,
+        );
         Rig {
             admin,
             hub,
@@ -2915,5 +3000,89 @@ role = "read"
             token_hash_hex("abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[tokio::test]
+    async fn plans_are_made_carried_out_and_taken_back() {
+        let rig = rig("schedule");
+        let now = super::now_unix();
+        let as_ = |method: Method, path: &'static str, token: &'static str| Call {
+            method,
+            path,
+            from: "127.0.0.1",
+            token: Some(token),
+            body: None,
+        };
+        let maintenance = format!(
+            r#"{{"name": "Patch day", "action": {{"kind": "maintenance"}}, "start_unix": {now}, "duration_secs": 3600}}"#
+        );
+        let mut plan = as_(Method::POST, "/api/v1/schedule", READER);
+        plan.body = Some(&maintenance);
+        let (status, _, _) = call(&rig, plan).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "a reader may look, not plan");
+
+        // A notice goes through the game server, which this filter has no
+        // link to.
+        let notice = format!(
+            r#"{{"name": "Vote", "action": {{"kind": "notice"}}, "start_unix": {now}, "start_text": "Vote for us"}}"#
+        );
+        let mut plan = as_(Method::POST, "/api/v1/schedule", ADMIN);
+        plan.body = Some(&notice);
+        let (status, _, body) = call(&rig, plan).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(
+            body["error"].as_str().unwrap().contains("[control]"),
+            "{body}"
+        );
+
+        let mut plan = as_(Method::POST, "/api/v1/schedule", ADMIN);
+        plan.body = Some(&maintenance);
+        let (status, _, body) = call(&rig, plan).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        let id = body["entry"]["id"].as_u64().unwrap();
+        assert_eq!(id, 1);
+
+        // Its time has come: maintenance is on, under the plan's name.
+        rig.admin.scheduler.tick().await;
+        let on = rig.hub.maintenance().expect("maintenance is on");
+        assert_eq!(on.by, "schedule: Patch day");
+        let (_, _, list) = call(&rig, get_as("/api/v1/schedule", READER)).await;
+        assert!(
+            list["schedule"][0]["running"]["ends_unix"].is_i64(),
+            "{list}"
+        );
+        assert!(rig.dir.join("schedule.json").exists());
+
+        // Stopped early: maintenance is off again, and it is finished.
+        let (status, _, _) = call(&rig, as_(Method::POST, "/api/v1/schedule/1/stop", ADMIN)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(rig.hub.maintenance().is_none());
+        let (status, _, _) = call(&rig, as_(Method::POST, "/api/v1/schedule/1/stop", ADMIN)).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let (_, _, list) = call(&rig, get_as("/api/v1/schedule", READER)).await;
+        assert!(list["schedule"][0]["next_unix"].is_null(), "{list}");
+
+        let (status, _, _) = call(&rig, as_(Method::DELETE, "/api/v1/schedule/1", ADMIN)).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _, _) = call(&rig, as_(Method::DELETE, "/api/v1/schedule/1", ADMIN)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // Who planned, stopped and removed it is in the audit trail, and so
+        // is what the plan itself did.
+        let trail: Vec<(String, String)> = rig
+            .hub
+            .audit(20)
+            .iter()
+            .map(|a| (a.by.clone(), a.event["type"].as_str().unwrap().to_string()))
+            .collect();
+        for (by, kind) in [
+            ("owner", "schedule_changed"),
+            ("schedule: Patch day", "maintenance"),
+        ] {
+            assert!(
+                trail.iter().any(|(b, k)| b == by && k == kind),
+                "{by} {kind}: {trail:?}"
+            );
+        }
     }
 }

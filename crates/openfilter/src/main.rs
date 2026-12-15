@@ -12,6 +12,7 @@ mod control;
 mod edit;
 mod eventlog;
 mod packs;
+mod schedule;
 mod serverenv;
 
 use std::net::SocketAddr;
@@ -390,6 +391,17 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
         ));
     }
 
+    // The schedule runs whether or not the API is served.
+    let scheduler = schedule::Scheduler::load(
+        Some(config.state.dir.join(schedule::FILE)),
+        Arc::clone(&hub),
+        config.control().ok().flatten(),
+    )?;
+    tasks.spawn(schedule::run(
+        Arc::clone(&scheduler),
+        until_stopped(stopped.clone()),
+    ));
+
     // Validated at load, as above.
     for alert in config.alerts().unwrap_or_default() {
         tracing::info!(alert = %alert.name, "posting alerts");
@@ -408,6 +420,7 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
             packs::listing(&pack_files),
             packs_answer,
             stopped.clone(),
+            Arc::clone(&scheduler),
         );
         let router = admin.router();
         let until = until_stopped(stopped.clone());

@@ -12,8 +12,6 @@ publish.workspace = true
 [dependencies]
 openfilter-wire.workspace = true
 serde.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true
 
 [lints]
