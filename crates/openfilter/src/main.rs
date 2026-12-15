@@ -5,6 +5,7 @@
 //! API and a web panel to watch and steer it. The server runs without it;
 //! see `docs/OPENSRO_INTEGRATION.md`.
 
+mod alerts;
 mod api;
 mod config;
 mod control;
@@ -384,6 +385,16 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
         tasks.spawn(control::follow(
             control,
             Arc::clone(&hub),
+            until_stopped(stopped.clone()),
+        ));
+    }
+
+    // Validated at load, as above.
+    for alert in config.alerts().unwrap_or_default() {
+        tracing::info!(alert = %alert.name, "posting alerts");
+        tasks.spawn(alerts::run(
+            alert,
+            hub.subscribe(),
             until_stopped(stopped.clone()),
         ));
     }

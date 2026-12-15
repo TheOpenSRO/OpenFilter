@@ -264,6 +264,7 @@ impl Admin {
             .route("/packs", get(packs))
             .route("/config", get(config))
             .route("/reload", post(reload))
+            .route("/alerts/test", post(test_alerts))
             .route("/server/{*path}", any(server_control))
             .fallback(|| async { error(StatusCode::NOT_FOUND, "no such route") });
         Router::new()
@@ -385,6 +386,7 @@ async fn status(State(admin): State<Arc<Admin>>) -> Response {
         "maintenance": admin.hub.maintenance(),
         "packs": admin.packs.len(),
         "control": admin.control.is_some(),
+        "alerts": admin.running.lock().unwrap_or_else(|e| e.into_inner()).alerts.len(),
         "answers": {
             "theme": policy.edge_theme.is_some(),
             "packs": policy.edge_packs.is_some(),
@@ -1313,6 +1315,38 @@ async fn config(State(admin): State<Arc<Admin>>) -> Response {
     Json(json!({ "config": redacted(&running) })).into_response()
 }
 
+/// Posts one line to every alert, so that an operator sees each webhook
+/// work, or hears why it does not. The answer never holds an address.
+async fn test_alerts(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    let alerts = {
+        let running = admin.running.lock().unwrap_or_else(|e| e.into_inner());
+        running.alerts().unwrap_or_default()
+    };
+    if alerts.is_empty() {
+        return error(
+            StatusCode::NOT_FOUND,
+            "no alert is set up: add an [[alert]] to the configuration and restart the filter",
+        );
+    }
+    let line = format!("Test alert from OpenFilter, sent by {}.", identity.name);
+    let mut results = Vec::new();
+    for alert in &alerts {
+        let sent = alert.post(std::slice::from_ref(&line), &[], 0).await;
+        results.push(json!({
+            "name": alert.name,
+            "ok": sent.is_ok(),
+            "error": sent.err().map(|why| why.to_string()),
+        }));
+    }
+    Json(json!({ "alerts": results })).into_response()
+}
+
 fn differs<T: Serialize>(a: &T, b: &T) -> bool {
     serde_json::to_value(a).ok() != serde_json::to_value(b).ok()
 }
@@ -1372,6 +1406,9 @@ async fn reload(
         }
         if differs(&running.control, &new.control) {
             restart.push("control");
+        }
+        if differs(&running.alerts, &new.alerts) {
+            restart.push("alert");
         }
         // The parts that are in force now replace the running ones; the
         // rest stay as they are until the restart.
@@ -2192,6 +2229,39 @@ role = "read"
         let (_, _, body) = call(&rig, get_as("/api/v1/audit?limit=1", READER)).await;
         assert_eq!(body["audit"].as_array().unwrap().len(), 1);
         assert_eq!(body["audit"][0]["event"]["type"], "unbanned");
+    }
+
+    #[tokio::test]
+    async fn a_test_alert_is_sent_by_an_admin_only() {
+        let test = |token| Call {
+            method: Method::POST,
+            path: "/api/v1/alerts/test",
+            from: "127.0.0.1",
+            token: Some(token),
+            body: None,
+        };
+        let none = rig("noalerts");
+        let (status, _, _) = call(&none, test(ADMIN)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // An alert whose address file is missing: the answer says so, by the
+        // alert's name.
+        let rig = rig_with(
+            "alerts",
+            "[[alert]]\nname = \"staff\"\nurl_file = \"no-such-hook.txt\"\n",
+        );
+        let (_, _, body) = call(&rig, get_as("/api/v1/status", READER)).await;
+        assert_eq!(body["alerts"], 1);
+        let (status, _, _) = call(&rig, test(READER)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _, body) = call(&rig, test(ADMIN)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["alerts"][0]["name"], "staff");
+        assert_eq!(body["alerts"][0]["ok"], false);
+        assert!(body["alerts"][0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("address file"));
     }
 
     #[tokio::test]

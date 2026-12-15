@@ -1599,6 +1599,7 @@ function frame(s) {
   const bans = s.bans + s.account_bans;
   $('nav-bans').textContent = bans ? num(bans) : '';
   $('version').textContent = 'v' + s.version;
+  $('alerts-test').hidden = role !== 'admin' || !s.alerts;
 }
 
 async function refresh() {
@@ -1800,6 +1801,14 @@ $('reload').addEventListener('click', () => attempt(async () => {
   if (r.warnings.length) text += ' ' + r.warnings.join(' ');
   $('reload-result').textContent = text;
   state.names = null;
+}));
+
+$('alerts-test').addEventListener('click', () => attempt(async () => {
+  const r = await api('/alerts/test', { method: 'POST' });
+  r.alerts.forEach((a) => {
+    if (a.ok) toast('The alert "' + a.name + '" was delivered.');
+    else toast('The alert "' + a.name + '" was not delivered: ' + a.error, true);
+  });
 }));
 
 if (token) signIn(); else signOut('');

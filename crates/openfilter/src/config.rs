@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::alerts::Alert;
 use crate::control::Control;
 use openfilter_core::accounts::{AccountsConfig, FailurePolicy, Restriction};
 use openfilter_core::bucket::Rate;
@@ -94,6 +95,9 @@ pub struct Config {
     pub gm: GmSection,
     /// The game server's control API (omit: the filter does not use it).
     pub control: Option<ControlSection>,
+    /// Webhooks that chosen events are posted to.
+    #[serde(default, rename = "alert")]
+    pub alerts: Vec<AlertSection>,
     /// Per-opcode rules.
     #[serde(default, rename = "opcode")]
     pub opcodes: Vec<OpcodeSection>,
@@ -308,6 +312,26 @@ pub struct ControlSection {
     /// The file holding the filter's token for it: the secret alone, on a
     /// line of its own. Never the token itself in this file.
     pub token_file: PathBuf,
+}
+
+/// One `[[alert]]`: a webhook that chosen events are posted to (see
+/// `alerts`).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AlertSection {
+    /// What the alert is called in the log and the panel.
+    pub name: String,
+    /// The file holding the webhook's address, alone on a line. Never the
+    /// address itself in this file: whoever has it can post there.
+    pub url_file: PathBuf,
+    /// `discord` (the default) or `json`.
+    pub format: Option<String>,
+    /// The kinds of event to post, by their API names (omit: bans, mutes,
+    /// kicks, maintenance, GM commands and what the game server reports).
+    pub events: Option<Vec<String>>,
+    /// The least seconds between two posts (2 to 3600; omit: 5). Events in
+    /// between are gathered into the next post.
+    pub min_interval_secs: Option<u64>,
 }
 
 /// One `[[gm.limited]]`.
@@ -677,6 +701,11 @@ impl Config {
                 control.token_file = base.join(&control.token_file);
             }
         }
+        for alert in &mut config.alerts {
+            if alert.url_file.is_relative() {
+                alert.url_file = base.join(&alert.url_file);
+            }
+        }
         for log in [&mut config.log.events_file, &mut config.log.chat_file]
             .into_iter()
             .flatten()
@@ -743,6 +772,29 @@ impl Config {
         Control::new(&section.url, section.token_file.clone())
             .map(Some)
             .map_err(|why| ConfigError(format!("[control] url: {why}")))
+    }
+
+    /// The alerts of `[[alert]]`, checked.
+    pub fn alerts(&self) -> Result<Vec<Alert>, ConfigError> {
+        let mut alerts: Vec<Alert> = Vec::new();
+        for section in &self.alerts {
+            let alert = Alert::new(
+                &section.name,
+                section.url_file.clone(),
+                section.format.as_deref(),
+                section.events.as_deref(),
+                section.min_interval_secs,
+            )
+            .map_err(|why| ConfigError(format!("[[alert]] \"{}\": {why}", section.name)))?;
+            if alerts.iter().any(|a| a.name == alert.name) {
+                return err(format!(
+                    "[[alert]]: two alerts are called \"{}\"",
+                    alert.name
+                ));
+            }
+            alerts.push(alert);
+        }
+        Ok(alerts)
     }
 
     /// The GM console rules of `[gm]`.
@@ -971,6 +1023,7 @@ impl Config {
             );
         }
         self.control()?;
+        self.alerts()?;
         if let Some(section) = &self.control {
             let addr = crate::control::parse_url(&section.url).unwrap_or_default();
             if !crate::control::is_loopback(&addr) {
@@ -1304,6 +1357,31 @@ ban_secs = 900
             "[control]\nurl = \"http://127.0.0.1:9470\"\ntoken_file = \"t\"\ntoken = \"x\""
         )
         .contains("token"));
+    }
+
+    #[test]
+    fn reads_the_alerts() {
+        assert!(with("").unwrap().alerts().unwrap().is_empty());
+        let c = with(
+            "[[alert]]\nname = \"staff\"\nurl_file = \"staff-hook.txt\"\n\
+             [[alert]]\nname = \"log\"\nurl_file = \"log-hook.txt\"\nformat = \"json\"\n\
+             events = [\"violation\", \"login_refused\"]\nmin_interval_secs = 30\n",
+        )
+        .unwrap();
+        assert!(c.validate().unwrap().is_empty());
+        let alerts = c.alerts().unwrap();
+        assert_eq!(alerts.len(), 2);
+        assert!(alerts[0].wants("banned") && !alerts[0].wants("violation"));
+        assert!(alerts[1].wants("violation") && !alerts[1].wants("banned"));
+
+        let one = "[[alert]]\nname = \"staff\"\nurl_file = \"h.txt\"\n";
+        assert!(invalid(&format!("{one}{one}")).contains("two alerts"));
+        assert!(invalid(&format!("{one}events = [\"baned\"]")).contains("\"baned\""));
+        assert!(invalid(&format!("{one}format = \"slack\"")).contains("discord or json"));
+        assert!(invalid(&format!("{one}min_interval_secs = 0")).contains("min_interval_secs"));
+        // The address goes in a file, never here.
+        assert!(invalid(&format!("{one}url = \"https://hooks.example/x\"")).contains("url"));
+        assert!(invalid("[[alert]]\nname = \"staff\"").contains("url_file"));
     }
 
     #[test]

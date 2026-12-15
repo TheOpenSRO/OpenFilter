@@ -251,6 +251,22 @@ allow = ["127.0.0.1", "::1"]
 # url = "http://127.0.0.1:9470"
 # token_file = "control-token.txt"
 
+# ------------------------------------------------------------------- alerts
+# Chosen events posted to a webhook: a Discord channel's, or any address that
+# takes a JSON post. The address is a secret (whoever has it can post there),
+# so it goes alone in a file (chmod 600), never here; it is never logged or
+# shown. It must be https, or http on this machine. Events are gathered: at
+# most one post every `min_interval_secs`. Changing these needs a restart;
+# "Send a test alert" on the panel's Settings page tries each one.
+# [[alert]]
+# name = "staff"
+# url_file = "discord-webhook.txt"
+# format = "discord"       # or "json": {"source", "text", "events", "more"}
+# # The kinds of event, by their names in docs/API.md. Left out: bans, mutes,
+# # kicks, maintenance, GM commands and what the game server reports.
+# events = ["banned", "account_banned", "muted", "kicked", "gm_command", "server"]
+# min_interval_secs = 5
+
 # -------------------------------------------------------------------- state
 [state]
 dir = "state"          # the bans file lives here
