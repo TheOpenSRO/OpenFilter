@@ -17,6 +17,9 @@ use crate::opensro::{BotKind, BotVerdict};
 /// Something that happened.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+// The server's events are the largest; events are few, made once and moved
+// into the history, so boxing them would buy nothing.
+#[allow(clippy::large_enum_variant)]
 pub enum Event {
     /// A connection was let in.
     SessionOpened {
@@ -288,6 +291,15 @@ pub enum Event {
         device: Option<String>,
         /// What the player was shown.
         message: Option<String>,
+        /// The client's own text the player was shown, by its key, when the
+        /// server sent a code the client words.
+        message_key: Option<String>,
+        /// What a rule refused: a skill's or item's code name, or a job kind.
+        subject: Option<String>,
+        /// The skill's or item's id, when a rule refused one.
+        subject_id: Option<i64>,
+        /// The limit that was reached, for a job limit.
+        limit: Option<u64>,
         /// The reason given with a punishment.
         reason: Option<String>,
         /// Who did it: a GM, a control token's name, or the server.

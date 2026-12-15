@@ -571,6 +571,17 @@ const SERVER_CODES = {
   level_min: 'level too low',
   target_level_min: 'the other player is too low a level',
   delay: 'too soon after the last one',
+  blocked_skill: 'that skill is blocked',
+  blocked_item: 'that item is blocked',
+  blocked_job: 'that job is closed',
+  job_limit_ip: 'too many job suits from the address',
+  job_limit_device: 'too many job suits on that PC',
+};
+// What a refused action was, in words (rule_refused's action).
+const SERVER_ACTIONS = {
+  skill_use: 'using a skill', skill_learn: 'learning a skill', item_use: 'using an item',
+  job_join: 'joining a job', job_suit: 'putting on a job suit',
+  exchange: 'an exchange', stall: 'a stall', global_chat: 'global chat',
 };
 
 const PUNISHMENTS ={ login: 'ban', login_inspection: 'inspection block', chat: 'mute', trade: 'trade ban' };
@@ -603,6 +614,11 @@ const RULES = {
   welcome_as: ['Welcome shown as', 'as'],
   bot_policy: ['Bots that declare themselves', 'bots'],
   max_bots_per_ip: ['Declared bots per address', 'n0'],
+  blocked_skills: ['Blocked skills', 'skills'],
+  blocked_items: ['Blocked items', 'items'],
+  blocked_jobs: ['Closed jobs', 'jobs'],
+  max_jobs_per_ip: ['Job suits worn per address', 'n0'],
+  max_jobs_per_device: ['Job suits worn per PC', 'n0'],
 };
 
 // The choices of a rule that is one of a few words.
@@ -618,6 +634,7 @@ function ruleLabel(name) {
 function ruleValue(name, v) {
   const kind = RULES[name] ? RULES[name][1] : '';
   if (typeof v === 'boolean') return v ? 'on' : 'off';
+  if (Array.isArray(v) || v === null) return v && v.length ? v.join(', ') : 'none';
   if (kind === 'x0' && v === 0) return 'follows experience';
   if (kind === 'x' || kind === 'x0') return v + 'x';
   if (kind === 'secs') return v === 0 ? 'none' : span(v);
@@ -646,9 +663,15 @@ function ruleDialog(r) {
     n0: '0 for no limit.',
     bots: 'This governs bots that say they are bots. It does not detect one that hides. A change applies to bots that declare from now on.',
     text: '{name} becomes the character’s name. Empty for none.',
+    skills: 'One a line: a skill’s id or code name. Naming any level blocks every level of it, used or learned, for GMs too. The player is told the skill is not allowed.',
+    items: 'One a line: an item’s id or code name. The item cannot be used; the player is told it is unusable.',
+    jobs: 'One a line: trader, thief or hunter. Nobody may join it, and those already in it cannot put its suit on.',
   };
+  const list = Array.isArray(r.value) || r.value === null || ['skills', 'items', 'jobs'].indexOf(kind) >= 0;
   let field;
-  if (typeof r.value === 'boolean') {
+  if (list) {
+    field = { name: 'value', label: ruleLabel(r.name), value: (r.value || []).join('\n'), lines: 8, hint: hints[kind] };
+  } else if (typeof r.value === 'boolean') {
     field = { name: 'value', label: ruleLabel(r.name), value: r.value ? 'true' : 'false', options: [['true', 'On'], ['false', 'Off']] };
   } else if (RULE_CHOICES[kind]) {
     field = { name: 'value', label: ruleLabel(r.name), value: r.value, options: RULE_CHOICES[kind], hint: hints[kind] };
@@ -662,7 +685,8 @@ function ruleDialog(r) {
     fields: [field],
     run: async (v) => {
       let value = v.value;
-      if (typeof r.value === 'boolean') value = v.value === 'true';
+      if (list) value = v.value.split(/[\n,]+/).map((line) => line.trim()).filter((line) => line);
+      else if (typeof r.value === 'boolean') value = v.value === 'true';
       else if (typeof r.value === 'number') {
         value = Number(v.value);
         if (v.value === '' || Number.isNaN(value)) throw new Error('That is not a number.');
@@ -1373,7 +1397,7 @@ const SETTINGS = [
     { name: 'chat.block_links', label: 'Drop lines with a web address', kind: 'yes' },
     { name: 'chat.allowed_links', label: 'Sites that may be named all the same', kind: 'list', hint: 'One site a line, like example.org. It covers what is under it too. No http://, no path.' },
   ] },
-  { title: 'Game rules', text: 'Rules the filter applies by itself, by number. A blocked request is dropped before the game server sees it, and the player is told nothing: the skill simply does not go off.', items: [
+  { title: 'Game rules', text: 'Rules the filter applies by itself, by number. A blocked request is dropped before the game server sees it, and the player is told nothing: the skill simply does not go off. A game server from OpenSRO v0.1.684 on has its own blocked skills, items and jobs and job limits, on the Game server page: use those instead, as the server tells the player why.', items: [
     { name: 'game.blocked_skills', label: 'Skills nobody may use', kind: 'numbers', hint: 'One skill id a line.' },
     { name: 'game.blocked_jobs', label: 'Jobs nobody may join', kind: 'list', hint: 'One a line: trader, thief or hunter.' },
   ] },
@@ -1644,6 +1668,8 @@ function describe(e) {
       const punished = /^(muted|banned|trade_banned)$/.test(e.kind);
       const details = [];
       if (e.code && SERVER_PLAIN.indexOf(e.code) < 0) details.push(SERVER_CODES[e.code] || e.code.replace(/_/g, ' '));
+      if (e.subject) details.push(e.subject + (e.subject_id ? ' (id ' + e.subject_id + ')' : ''));
+      if (e.limit) details.push('the limit is ' + num(e.limit));
       if (e.reason) details.push(e.reason);
       const held = e.kind === 'chat_dropped' ? 'the mute' : 'the trade ban';
       if (!punished && e.forever) details.push(held + ' has no end');
@@ -1657,7 +1683,7 @@ function describe(e) {
         parts.push(')');
       }
       parts.push(' ' + s[3]
-        + (e.action ? ' (' + e.action.replace(/_/g, ' ') + ')' : '')
+        + (e.action ? ' (' + (SERVER_ACTIONS[e.action] || e.action.replace(/_/g, ' ')) + ')' : '')
         + (by && by !== 'server' ? ' by ' + by : '')
         + (punished && e.forever ? ' for good' : punished && end ? ' ' + until(end).replace(/^in /, 'for ') : '')
         + (details.length ? ': ' + details.join('; ') : '')

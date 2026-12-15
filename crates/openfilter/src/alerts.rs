@@ -449,14 +449,27 @@ pub fn sentence(e: &Value) -> String {
                 .find(|v| !v.is_empty())
                 .unwrap_or_default();
             let by = s(&e["by"]);
+            // What a rule refused: the action, the skill, item or job, the limit.
+            let mut what = String::new();
+            if !s(&e["subject"]).is_empty() {
+                what = format!(
+                    ", {} {}",
+                    s(&e["action"]).replace('_', " "),
+                    s(&e["subject"])
+                );
+                if let Some(limit) = e["limit"].as_u64() {
+                    what.push_str(&format!(", limit {limit}"));
+                }
+            }
             format!(
-                "Game server: {} {}{}{}{}",
+                "Game server: {} {}{}{}{}{}",
                 subject,
                 s(&e["kind"]).replace('_', " "),
                 match e["code"].as_str() {
                     Some(code) if !code.is_empty() => format!(" ({})", code.replace('_', " ")),
                     _ => String::new(),
                 },
+                what,
                 if by.is_empty() || by == "server" {
                     String::new()
                 } else {
@@ -657,6 +670,12 @@ mod tests {
         assert_eq!(
             sentence(&server),
             "Game server: Shark kicked (kick) by gm:GM_One: afk"
+        );
+        let rule = json!({"type": "server", "kind": "rule_refused", "code": "job_limit_ip",
+            "action": "job_suit", "character": "Mule", "subject": "thief", "limit": 2, "by": "server"});
+        assert_eq!(
+            sentence(&rule),
+            "Game server: Mule rule refused (job limit ip), job suit thief, limit 2"
         );
         // A line is cut, never the post's shape.
         let long = json!({"type": "server_control", "by": "owner", "detail": "x".repeat(900)});

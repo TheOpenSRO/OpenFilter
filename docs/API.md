@@ -329,10 +329,14 @@ dropped it and `null` when it went on to the server; sent with `[gm] log`, and
 always for a dropped line), `server_control` (see `/server/<path>`),
 `server` (something the game server did, read from its event feed with
 `[control]` set: `kind`, `code`, and where they apply `action`, `character`,
-`account`, `ip`, `device`, `message`, `reason`, `by`, `until`, `forever`,
-`suppressed`, `time`; the kinds and codes are OpenSRO's, in its
-`docs/CONTROL_API.md`), `kicked`, `maintenance` (turned on or off: `on`, `by`,
-`kicked`), `reloaded`, `config_edited` (settings changed through`n`PATCH /config`: `by`, `changes`). `seq` rises by one
+`account`, `ip`, `device`, `message`, `message_key`, `subject`,
+`subject_id`, `limit`, `reason`, `by`, `until`, `forever`, `suppressed`,
+`time`; the kinds and codes are OpenSRO's, in its `docs/CONTROL_API.md`: a
+`rule_refused` for a blocked skill, item or job names it in `subject` (and
+the skill's or item's id in `subject_id`), and one for a job limit gives the
+`limit`), `kicked`, `maintenance` (turned on or off: `on`, `by`,
+`kicked`), `reloaded`, `config_edited` (settings changed through
+`PATCH /config`: `by`, `changes`). `seq` rises by one
 per event; pass the last one seen as `after` to continue. The history keeps the
 most recent 2,000. An event never carries a password or a token, and no payload but one: the
 line of a `gm_command`.

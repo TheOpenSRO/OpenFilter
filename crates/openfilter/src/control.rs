@@ -273,6 +273,10 @@ pub fn read_feed(body: &[u8]) -> Result<FeedPage, String> {
                         ip: feed_text(e, "ip"),
                         device: feed_text(e, "device"),
                         message: feed_text(e, "message"),
+                        message_key: feed_text(e, "message_key"),
+                        subject: feed_text(e, "subject"),
+                        subject_id: e.get("subject_id").and_then(|i| i.as_i64()),
+                        limit: e.get("limit").and_then(|l| l.as_u64()),
                         reason: feed_text(e, "reason"),
                         by: feed_text(e, "by"),
                         until: feed_text(e, "until"),
@@ -614,7 +618,9 @@ mod tests {
     const PAGE: &str = r#"{"boot":"0123456789abcdef","next":7,"reset":false,"missed":0,"events":[
         {"id":6,"time":"2026-12-15T08:00:00Z","kind":"login_refused","code":"device_limit","account":"mule3","ip":"198.51.100.7","device":"a0b1c2d3e4f5","message":"Too many accounts\non this PC.","suppressed":2},
         {"id":7,"time":"2026-12-15T08:00:05Z","kind":"banned","code":"ban","character":"Bram","account":"bram1","by":"control:openfilter","reason":"botting","forever":true,"serial":9},
-        {"id":8,"time":"x"}]}"#;
+        {"id":8,"time":"x"},
+        {"id":9,"time":"2026-12-15T08:00:09Z","kind":"rule_refused","code":"blocked_skill","action":"skill_use","character":"Bram","subject":"SKILL_EXAMPLE_01","subject_id":7001,"message_key":"UIIT_EXAMPLE","by":"server"},
+        {"id":10,"time":"2026-12-15T08:00:10Z","kind":"rule_refused","code":"job_limit_ip","action":"job_suit","character":"Mule","subject":"thief","limit":2}]}"#;
 
     #[test]
     fn reads_a_page_of_the_event_feed() {
@@ -623,7 +629,7 @@ mod tests {
         assert_eq!(page.next, 7);
         assert!(!page.reset);
         // The one without a kind is left out.
-        assert_eq!(page.events.len(), 2);
+        assert_eq!(page.events.len(), 4);
         let first = serde_json::to_value(&page.events[0]).unwrap();
         assert_eq!(first["type"], "server");
         assert_eq!(first["kind"], "login_refused");
@@ -636,6 +642,18 @@ mod tests {
         assert_eq!(second["character"], "Bram");
         assert_eq!(second["forever"], true);
         assert_eq!(second["by"], "control:openfilter");
+        assert_eq!(second["subject"], serde_json::Value::Null);
+        // A rule's refusal says what it refused.
+        let skill = serde_json::to_value(&page.events[2]).unwrap();
+        assert_eq!(skill["code"], "blocked_skill");
+        assert_eq!(skill["action"], "skill_use");
+        assert_eq!(skill["subject"], "SKILL_EXAMPLE_01");
+        assert_eq!(skill["subject_id"], 7001);
+        assert_eq!(skill["message_key"], "UIIT_EXAMPLE");
+        let job = serde_json::to_value(&page.events[3]).unwrap();
+        assert_eq!(job["subject"], "thief");
+        assert_eq!(job["limit"], 2);
+        assert_eq!(job["subject_id"], serde_json::Value::Null);
 
         assert!(read_feed(b"[]").is_err());
         assert!(read_feed(br#"{"boot":"../../etc","next":1}"#).is_err());

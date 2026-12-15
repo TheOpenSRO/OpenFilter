@@ -328,7 +328,17 @@ See "The server's control API" above.
 Every game message OpenSRO documents in `docs/protocol` is one the filter can
 then write an exact rule for (sizes, order, rate) instead of a generic one.
 
-### 5. Game rules that need the server's knowledge — PROPOSED
+### 5. Game rules that need the server's knowledge — BUILT in OpenSRO
+
+OpenSRO built these in v0.1.684 (round 913) as `blocked_skills`,
+`blocked_items`, `blocked_jobs`, `max_jobs_per_ip` and `max_jobs_per_device`,
+each refused with the server's own answer and reported as a `rule_refused`
+event with `subject`, `subject_id` and `limit` (OpenSRO
+`docs/CONTROL_API.md`, "The settings fields" and "The event"). The filter's
+panel sets them on the Game server page and shows each refusal in Activity
+(BUILT). The filter's own `[game]` rules stay for servers older than that,
+and are to be withdrawn once that no longer matters (DECIDED). What follows
+is the proposal as it was made.
 
 Operators of private servers expect to block particular skills and items and
 to limit how many characters one household has in a job at once. The filter
