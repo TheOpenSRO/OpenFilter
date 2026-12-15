@@ -56,7 +56,17 @@
       <input id="ban-minutes" type="number" min="1" placeholder="Minutes (empty: until lifted)">
       <button type="submit">Ban</button>
     </form>
+    <h2>Addresses</h2>
     <div id="bans"></div>
+    <h2>Accounts</h2>
+    <p class="muted">A banned account is refused at login and shown the reason. Names are matched without regard to case.</p>
+    <form id="account-ban-form" class="row admin-only">
+      <input id="account-ban-name" placeholder="Account name" maxlength="64" required>
+      <input id="account-ban-reason" placeholder="Reason (the player sees it)">
+      <input id="account-ban-minutes" type="number" min="1" placeholder="Minutes (empty: until lifted)">
+      <button type="submit">Ban account</button>
+    </form>
+    <div id="account-bans"></div>
   </section>
 
   <section id="tab-events" class="tab" hidden>

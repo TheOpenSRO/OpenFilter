@@ -11,6 +11,9 @@
 //! - [`guard::SessionGuard`] decides what happens to each frame of one
 //!   connection: size and rate limits, opcode rules, the pre-login rules, the
 //!   questions the filter answers itself, strikes.
+//! - [`accounts::Accounts`] decides whether a login is sent on to the server:
+//!   account bans, the addresses an account may use, logins per account and
+//!   per address, wrong passwords.
 //! - [`inspect::Inspector`] is the seam for rules that are not built in:
 //!   another filter's logic plugs in here and gets every frame.
 //! - [`opensro`] holds the few OpenSRO messages the filter reads or writes,
@@ -18,6 +21,7 @@
 //!
 //! The program that owns the sockets is `openfilter-proxy`.
 
+pub mod accounts;
 pub mod bucket;
 pub mod event;
 pub mod gate;

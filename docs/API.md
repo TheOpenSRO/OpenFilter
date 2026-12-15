@@ -31,6 +31,9 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | GET | `/bans` | read | bans in force |
 | POST | `/bans` | admin | place a ban |
 | DELETE | `/bans?target=...` | admin | lift a ban, by its exact target |
+| GET | `/account-bans` | read | account bans in force |
+| POST | `/account-bans` | admin | ban an account |
+| DELETE | `/account-bans?account=...` | admin | lift an account's ban |
 | GET | `/opcodes` | read | per-opcode counts since start |
 | GET | `/events` | read | event history (`?after=<seq>&limit=<n>`, at most 1000) |
 | GET | `/events/stream` | read | events as they happen (Server-Sent Events) |
@@ -45,17 +48,19 @@ No route sets CORS headers, so a page from another origin cannot read answers.
   "version": "0.0.1",
   "now_unix": 1797297565,
   "stats": {
-    "uptime_secs": 120, "connections": 3, "addresses": 2,
+    "uptime_secs": 120, "connections": 3, "addresses": 2, "accounts": 2,
     "accepted": 40, "closed": 37,
     "rejected": {"banned": 0, "connect_rate": 1, "denied": 0, "full": 0, "too_many_from_address": 2},
     "violations": {"opcode_blocked": 4, "...": 0},
     "client_frames": 9000, "client_bytes": 120000,
     "server_frames": 15000, "server_bytes": 900000,
     "forwarded_frames": 8996, "refused_frames": 4,
-    "answered": 12, "logins": 9, "upstream_failures": 0
+    "answered": 12, "logins": 9, "login_failures": 3, "login_refusals": 1,
+    "upstream_failures": 0
   },
   "listeners": [{"name": "game", "bind": "0.0.0.0:15779", "upstream": "127.0.0.1:15778", "mode": "opensro", "proxy_header": false}],
   "bans": 1,
+  "account_bans": 0,
   "packs": 1,
   "answers": {"theme": true, "packs": true}
 }
@@ -82,6 +87,25 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 the ban holds until lifted. A `/0` range is refused. Open connections the ban
 covers are ended. Answers `201` with `{"ban": {...}}`.
 
+### `POST /account-bans`
+
+```json
+{"account": "Pain", "reason": "botting", "duration_secs": 86400}
+```
+
+`account` is the account's name, 1 to 64 characters, matched without regard to
+case. `duration_secs` is optional; without it the ban holds until lifted.
+Connections logged in as the account are ended, and its next login is refused
+before it reaches the server: the player is shown the reason and when the ban
+ends. Answers `201` with `{"ban": {"account": "Pain", "reason": "botting",
+"by": "owner", "created_unix": ..., "expires_unix": ...}}`.
+
+The filter knows an account only by the name in its login; it does not check
+that the account exists. This ban is the filter's own, kept in
+`account-bans.json` in the state folder: it is not written to the server's
+account store, and it does not hold for a client that reaches the server
+without passing the filter.
+
 ### `GET /events`
 
 ```json
@@ -94,7 +118,11 @@ covers are ended. Answers `201` with `{"ban": {...}}`.
 ```
 
 Types: `session_opened`, `session_closed`, `rejected`, `violation`, `login`,
-`banned`, `unbanned`, `ban_expired`, `kicked`, `reloaded`. `seq` rises by one
+`login_failed` (the server refused a wrong name or password), `login_refused`
+(the filter refused the login: `reason` is `account_banned`,
+`account_address`, `account_sessions` or `address_accounts`), `banned`,
+`unbanned`, `ban_expired`, `account_banned`, `account_unbanned`,
+`account_ban_expired`, `kicked`, `reloaded`. `seq` rises by one
 per event; pass the last one seen as `after` to continue. The history keeps the
 most recent 2,000. An event never carries a payload, a password or a token.
 

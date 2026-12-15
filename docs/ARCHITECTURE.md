@@ -30,6 +30,8 @@ alone, and keeps a fault in a rule from taking the game down with it.
   security bytes included, because the filter forwards and does not rewrite.
 - **`openfilter-core`** (BUILT). The rules, with no sockets and no clock:
   - `gate`: who is let in (caps, connect rate, allow / deny, bans).
+  - `accounts`: which logins are sent on (account bans, accounts tied to
+    addresses, logins per account and per address, wrong passwords).
   - `policy`: the limits, as data.
   - `guard`: one connection's state; given a frame and the time, it returns a
     verdict (forward, ignore, drop, disconnect, reply).
@@ -57,11 +59,24 @@ tested with exact numbers instead of sleeps.
    opcode list and frame count, the opcode's own rule (action, rate, size),
    questions the filter answers itself, login tracking, then any added
    inspectors.
-4. **Forward.** The server is connected to only when the first frame is to be
+4. **A login** that passed those is put to the account rules before it is
+   sent on: is the account banned, may it log in from this address, is it
+   already logged in on as many connections as allowed, has the address as
+   many accounts as allowed. A refused login is not forwarded: the filter
+   answers it as OpenSRO's server answers the same outcome, so the client
+   shows its own message, and ends the connection (BUILT).
+5. **Forward.** The server is connected to only when the first frame is to be
    forwarded (DECIDED): a connection that only asks a pre-login question the
    filter answers, or that is refused, never costs the server a socket.
-5. **Server frames** are forwarded unchanged and counted. The login result is
-   read to learn that the connection is now logged in.
+6. **Server frames** are forwarded unchanged and counted. The login result is
+   read to learn that the connection is now logged in, or that the server
+   refused a wrong password: those are counted per address, and an address
+   that reaches the configured limit is banned.
+
+The account rules know an account by the name in its login and nothing else
+(DECIDED): the filter has no access to the server's account store, so a ban
+placed here is the filter's own and holds only for clients that come through
+it.
 
 A violation is counted, reported as an event, and counts as strikes. Enough
 strikes inside the window end the connection and, if configured, ban the
@@ -79,7 +94,8 @@ asked without being logged in.
 ## Reload
 
 `POST /api/v1/reload` reads the file again. The gate, session limits, strikes,
-opcode rules and theme take effect at once, for open connections too. Listener
+account rules, opcode rules and theme take effect at once, for open
+connections too (a login the old account rules allowed stays logged in). Listener
 addresses, the admin section, the pack set and the state folder need a restart,
 and the answer says which of those differ (BUILT). A file with a mistake
 changes nothing.

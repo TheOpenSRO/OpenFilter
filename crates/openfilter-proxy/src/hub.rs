@@ -8,9 +8,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use openfilter_core::accounts::{account_key, AccountBan, Accounts, AccountsConfig, LoginRefusal};
 use openfilter_core::bucket::{Rate, TokenBucket};
 use openfilter_core::event::Event;
 use openfilter_core::gate::{Ban, GateConfig, Gatekeeper, Reject};
+use openfilter_core::guard::RefusedLogin;
 use openfilter_core::inspect::{Inspector, InspectorFactory};
 use openfilter_core::net::{any_contains, canonical, Cidr};
 use openfilter_core::policy::Policy;
@@ -138,7 +140,13 @@ pub struct Hub {
     inspectors: RwLock<Vec<Arc<dyn InspectorFactory>>>,
     bans_path: Option<PathBuf>,
     bans_dirty: AtomicBool,
+    accounts: Mutex<Accounts>,
+    account_bans_path: Option<PathBuf>,
+    account_bans_dirty: AtomicBool,
 }
+
+/// The account bans' file: beside the address bans'.
+const ACCOUNT_BANS_FILE: &str = "account-bans.json";
 
 fn unix_now() -> u64 {
     SystemTime::now()
@@ -151,19 +159,36 @@ impl Hub {
     /// A hub enforcing `policy` behind a gate set up as `gate`.
     ///
     /// With `bans_path`, the bans in that file are loaded now and every
-    /// change is written back to it. A file that exists and cannot be read
-    /// is an error: the filter does not start without the bans it had.
+    /// change is written back to it; the account bans are kept the same way
+    /// in `account-bans.json` beside it. A file that exists and cannot be
+    /// read is an error: the filter does not start without the bans it had.
+    ///
+    /// The hub starts with no account rules; see [`Hub::set_accounts`].
     pub fn new(
         policy: Policy,
         gate: GateConfig,
         bans_path: Option<PathBuf>,
     ) -> io::Result<Arc<Hub>> {
         let mut gatekeeper = Gatekeeper::new(gate);
+        let mut accounts = Accounts::new(AccountsConfig::default());
+        let account_bans_path = bans_path
+            .as_ref()
+            .map(|p| p.with_file_name(ACCOUNT_BANS_FILE));
         if let Some(path) = &bans_path {
             let now = unix_now();
-            for ban in store::load_bans(path)? {
+            for ban in store::load_bans::<Ban>(path)? {
                 if !ban.expired(now) {
                     gatekeeper.ban(ban);
+                }
+            }
+        }
+        if let Some(path) = &account_bans_path {
+            let now = unix_now();
+            let loaded = store::load_bans::<AccountBan>(path)
+                .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+            for ban in loaded {
+                if !ban.expired(now) {
+                    accounts.ban(ban);
                 }
             }
         }
@@ -185,7 +210,22 @@ impl Hub {
             inspectors: RwLock::new(Vec::new()),
             bans_path,
             bans_dirty: AtomicBool::new(false),
+            accounts: Mutex::new(accounts),
+            account_bans_path,
+            account_bans_dirty: AtomicBool::new(false),
         }))
+    }
+
+    /// Puts account rules in force: at start, and again at a reload. Who is
+    /// logged in and the account bans are kept. The caller has validated
+    /// them.
+    pub fn set_accounts(&self, cfg: AccountsConfig) {
+        lock(&self.accounts).set_config(cfg);
+    }
+
+    /// The account rules in force.
+    pub fn accounts_config(&self) -> AccountsConfig {
+        lock(&self.accounts).config().clone()
     }
 
     /// Adds a rule of your own: every connection opened from now on gets an
@@ -291,6 +331,11 @@ impl Hub {
     pub(crate) fn release(&self, shared: &SessionShared, reason: &str) {
         lock(&self.sessions).remove(&shared.id);
         lock(&self.gate).release(shared.peer.ip());
+        if shared.authenticated.load(Ordering::Relaxed) {
+            if let Some(name) = lock(&shared.username).as_deref() {
+                lock(&self.accounts).logged_out(name, shared.peer.ip());
+            }
+        }
         self.stats.closed.fetch_add(1, Ordering::Relaxed);
         self.emit(Event::SessionClosed {
             session: shared.id,
@@ -327,6 +372,134 @@ impl Hub {
         // notify_one keeps a permit, so a session that is not waiting at
         // this instant still ends at its next wait.
         shared.kick.notify_one();
+    }
+
+    // --- logins ---
+
+    /// Asks the account rules whether the login a connection is sending may
+    /// go on to the server. A refusal is counted and reported here.
+    pub(crate) fn check_login(
+        &self,
+        shared: &SessionShared,
+        name: &str,
+    ) -> Result<(), LoginRefusal> {
+        let ip = shared.peer.ip();
+        let trusted = any_contains(&lock(&self.gate).config().allow, ip);
+        let verdict = lock(&self.accounts).check_login(name, ip, trusted, unix_now());
+        if let Err(refusal) = &verdict {
+            self.stats.login_refusals.fetch_add(1, Ordering::Relaxed);
+            self.emit(Event::LoginRefused {
+                session: shared.id,
+                ip,
+                username: name.to_string(),
+                reason: refusal.as_str(),
+            });
+        }
+        verdict
+    }
+
+    /// The server accepted a connection's login.
+    pub(crate) fn logged_in(&self, shared: &SessionShared, username: Option<String>) {
+        if let Some(name) = &username {
+            lock(&self.accounts).logged_in(name, shared.peer.ip());
+        }
+        *lock(&shared.username) = username.clone();
+        shared.authenticated.store(true, Ordering::Relaxed);
+        self.stats.logins.fetch_add(1, Ordering::Relaxed);
+        self.emit(Event::Login {
+            session: shared.id,
+            ip: shared.peer.ip(),
+            username,
+        });
+    }
+
+    /// The server refused a connection's login. A wrong password is counted
+    /// against the address, which is banned when it reaches the limit of the
+    /// account rules; any other refusal is the server's own business.
+    pub(crate) fn login_failed(&self, shared: &SessionShared, refused: RefusedLogin) {
+        if !refused.wrong_password {
+            return;
+        }
+        let ip = shared.peer.ip();
+        self.stats.login_failures.fetch_add(1, Ordering::Relaxed);
+        self.emit(Event::LoginFailed {
+            session: shared.id,
+            ip,
+            username: refused.username,
+        });
+        // An address the operator trusts is not banned for it.
+        if any_contains(&lock(&self.gate).config().allow, ip) {
+            return;
+        }
+        let ban_secs = lock(&self.accounts).login_failed(ip, unix_now());
+        if let Some(secs) = ban_secs {
+            self.ban(Cidr::host(ip), "wrong passwords", "auto", Some(secs));
+        }
+    }
+
+    /// Accounts logged in now.
+    pub fn accounts_online(&self) -> usize {
+        lock(&self.accounts).online()
+    }
+
+    // --- account bans ---
+
+    /// Bans an account and ends the connections logged in as it.
+    /// `duration_secs` of `None` bans until lifted. The caller has checked
+    /// the name (`accounts::account_name_problem`).
+    pub fn ban_account(
+        &self,
+        account: &str,
+        reason: &str,
+        by: &str,
+        duration_secs: Option<u64>,
+    ) -> AccountBan {
+        let now = unix_now();
+        let ban = AccountBan {
+            account: account.to_string(),
+            reason: reason.to_string(),
+            by: by.to_string(),
+            created_unix: now,
+            expires_unix: duration_secs.map(|d| now.saturating_add(d)),
+        };
+        lock(&self.accounts).ban(ban.clone());
+        self.account_bans_dirty.store(true, Ordering::Release);
+        self.emit(Event::AccountBanned { ban: ban.clone() });
+        let key = account_key(account);
+        let covered: Vec<Arc<SessionShared>> = lock(&self.sessions)
+            .values()
+            .filter(|s| {
+                lock(&s.username)
+                    .as_deref()
+                    .is_some_and(|name| account_key(name) == key)
+            })
+            .cloned()
+            .collect();
+        for shared in covered {
+            self.kick_shared(&shared, "ban");
+        }
+        ban
+    }
+
+    /// Lifts the ban on `account`. `false` when there is none.
+    pub fn unban_account(&self, account: &str, by: &str) -> bool {
+        let lifted = lock(&self.accounts).unban(account);
+        match lifted {
+            Some(ban) => {
+                self.account_bans_dirty.store(true, Ordering::Release);
+                self.emit(Event::AccountUnbanned {
+                    account: ban.account,
+                    by: by.to_string(),
+                });
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The account bans that hold now, oldest first.
+    pub fn account_bans(&self) -> Vec<AccountBan> {
+        lock(&self.accounts).bans(unix_now())
     }
 
     // --- bans ---
@@ -391,24 +564,41 @@ impl Hub {
                 target: ban.target.to_string(),
             });
         }
+        let expired = lock(&self.accounts).sweep(unix_now());
+        if !expired.is_empty() {
+            self.account_bans_dirty.store(true, Ordering::Release);
+        }
+        for ban in expired {
+            self.emit(Event::AccountBanExpired {
+                account: ban.account,
+            });
+        }
         if let Err(e) = self.persist() {
             tracing::error!(error = %e, "the bans could not be written to disk");
         }
     }
 
-    /// Writes the bans to disk if they have changed since the last write.
+    /// Writes the address bans and the account bans to disk, each if it has
+    /// changed since its last write.
     pub fn persist(&self) -> io::Result<()> {
-        let Some(path) = &self.bans_path else {
-            return Ok(());
+        let addresses = match &self.bans_path {
+            Some(path) if self.bans_dirty.swap(false, Ordering::AcqRel) => {
+                store::save_bans(path, &self.bans()).inspect_err(|_| {
+                    // Try again at the next housekeeping.
+                    self.bans_dirty.store(true, Ordering::Release);
+                })
+            }
+            _ => Ok(()),
         };
-        if !self.bans_dirty.swap(false, Ordering::AcqRel) {
-            return Ok(());
-        }
-        let bans = self.bans();
-        store::save_bans(path, &bans).inspect_err(|_| {
-            // Try again at the next housekeeping.
-            self.bans_dirty.store(true, Ordering::Release);
-        })
+        let accounts = match &self.account_bans_path {
+            Some(path) if self.account_bans_dirty.swap(false, Ordering::AcqRel) => {
+                store::save_bans(path, &self.account_bans()).inspect_err(|_| {
+                    self.account_bans_dirty.store(true, Ordering::Release);
+                })
+            }
+            _ => Ok(()),
+        };
+        addresses.and(accounts)
     }
 
     // --- counters and events ---
@@ -419,8 +609,13 @@ impl Hub {
             let gate = lock(&self.gate);
             (gate.connections(), gate.addresses())
         };
-        self.stats
-            .snapshot(connections, addresses, self.started.elapsed().as_secs())
+        let accounts = lock(&self.accounts).online();
+        self.stats.snapshot(
+            connections,
+            addresses,
+            accounts,
+            self.started.elapsed().as_secs(),
+        )
     }
 
     /// Every opcode seen, the busiest first.
@@ -458,6 +653,10 @@ impl Hub {
             Event::Banned { .. }
             | Event::Unbanned { .. }
             | Event::BanExpired { .. }
+            | Event::AccountBanned { .. }
+            | Event::AccountUnbanned { .. }
+            | Event::AccountBanExpired { .. }
+            | Event::LoginRefused { .. }
             | Event::Kicked { .. }
             | Event::Reloaded { .. } => tracing::info!(event = ?stamped.event, "event"),
             _ => tracing::debug!(event = ?stamped.event, "event"),

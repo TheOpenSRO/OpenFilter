@@ -142,6 +142,14 @@ const views = {
           }));
         }));
       }
+      if (row.username) {
+        td.appendChild(button('Ban account', async () => {
+          await act(() => api('/account-bans', {
+            method: 'POST',
+            body: { account: row.username, reason: 'banned from the panel' },
+          }));
+        }));
+      }
     } : null));
   },
   async bans() {
@@ -149,6 +157,12 @@ const views = {
     fill('bans', table(s.bans, role === 'admin' ? (row, td) => {
       td.appendChild(button('Lift', async () => {
         await act(() => api('/bans?target=' + encodeURIComponent(row.target), { method: 'DELETE' }));
+      }));
+    } : null));
+    const a = await api('/account-bans');
+    fill('account-bans', table(a.bans, role === 'admin' ? (row, td) => {
+      td.appendChild(button('Lift', async () => {
+        await act(() => api('/account-bans?account=' + encodeURIComponent(row.account), { method: 'DELETE' }));
       }));
     } : null));
   },
@@ -250,6 +264,20 @@ $('ban-form').addEventListener('submit', (e) => {
   act(async () => {
     await api('/bans', { method: 'POST', body: body });
     $('ban-form').reset();
+  });
+});
+
+$('account-ban-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const body = {
+    account: $('account-ban-name').value.trim(),
+    reason: $('account-ban-reason').value.trim(),
+  };
+  const minutes = parseInt($('account-ban-minutes').value, 10);
+  if (minutes > 0) body.duration_secs = minutes * 60;
+  act(async () => {
+    await api('/account-bans', { method: 'POST', body: body });
+    $('account-ban-form').reset();
   });
 });
 

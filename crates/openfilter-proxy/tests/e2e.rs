@@ -8,9 +8,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use openfilter_core::accounts::{AccountsConfig, FailurePolicy, Restriction};
 use openfilter_core::gate::GateConfig;
 use openfilter_core::opensro::{
-    PackManifest, OP_CLIENT_PACKS, OP_CLIENT_PACKS_REQUEST, OP_LOGIN, OP_LOGIN_RESULT,
+    PackManifest, OP_CLIENT_PACKS, OP_CLIENT_PACKS_REQUEST, OP_GATEWAY_LOGIN, OP_GATEWAY_LOGIN_ACK,
+    OP_LOGIN, OP_LOGIN_RESULT,
 };
 use openfilter_core::policy::{Action, OpcodeRule, Policy, StrikePolicy};
 use openfilter_proxy::{serve, Hub, ListenerConfig, Mode};
@@ -26,8 +28,8 @@ const WAIT: Duration = Duration::from_secs(5);
 const ECHO: u16 = 0x7777;
 const ECHO_REPLY: u16 = 0xB777;
 
-/// The stand-in server: records every byte it is sent, accepts a login for
-/// "Pain", echoes `ECHO`.
+/// The stand-in server: records every byte it is sent, accepts either login
+/// when its password is "hunter2", echoes `ECHO`.
 struct Upstream {
     addr: SocketAddr,
     connections: Arc<AtomicUsize>,
@@ -40,6 +42,24 @@ fn login_payload(name: &str, password: &str) -> Vec<u8> {
         p.extend_from_slice(&(s.len() as u16).to_le_bytes());
         p.extend_from_slice(s.as_bytes());
     }
+    p
+}
+
+/// The login current clients send: content id, name, password, shard id.
+fn gateway_login_payload(name: &str, password: &str) -> Vec<u8> {
+    let mut p = vec![22u8];
+    p.extend_from_slice(&login_payload(name, password));
+    p.extend_from_slice(&64u16.to_le_bytes());
+    p
+}
+
+/// A refused older login, in the words OpenSRO's server uses for a wrong
+/// name or password.
+fn wrong_password_result() -> Vec<u8> {
+    let words = b"invalid username or password";
+    let mut p = vec![0u8];
+    p.extend_from_slice(&(words.len() as u16).to_le_bytes());
+    p.extend_from_slice(words);
     p
 }
 
@@ -78,13 +98,25 @@ async fn start_upstream(framed: bool) -> Upstream {
                     while let Ok(Some(frame)) = reader.next_frame() {
                         let reply = match frame.opcode() {
                             OP_LOGIN => {
-                                let ok = frame.payload() == login_payload("Pain", "hunter2");
-                                let payload: &[u8] = if ok {
-                                    &[1, 0, 0]
+                                let ok = frame.payload().ends_with(b"\x07\x00hunter2");
+                                let payload = if ok {
+                                    vec![1, 0, 0]
                                 } else {
-                                    &[0, 3, 0, b'b', b'a', b'd']
+                                    wrong_password_result()
                                 };
-                                Some(Frame::new(OP_LOGIN_RESULT, payload).unwrap())
+                                Some(Frame::new(OP_LOGIN_RESULT, &payload).unwrap())
+                            }
+                            OP_GATEWAY_LOGIN => {
+                                // Accepted: token, an empty agent host, port 0.
+                                // Refused: a wrong password, 1 of 3 attempts.
+                                let ok =
+                                    frame.payload().windows(9).any(|w| w == b"\x07\x00hunter2");
+                                let payload: &[u8] = if ok {
+                                    &[1, 7, 0, 0, 0, 0, 0, 0, 0]
+                                } else {
+                                    &[2, 1, 3, 0, 0, 0, 1, 0, 0, 0]
+                                };
+                                Some(Frame::new(OP_GATEWAY_LOGIN_ACK, payload).unwrap())
                             }
                             ECHO => Some(Frame::new(ECHO_REPLY, frame.payload()).unwrap()),
                             _ => None,
@@ -635,6 +667,301 @@ async fn bans_are_written_and_read_back() {
     assert_eq!(targets.len(), 2);
     assert!(targets.contains(&"203.0.113.0/24".to_string()));
     assert!(targets.contains(&"203.0.114.1".to_string()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The reason of the newest `session_closed` event.
+fn last_close_reason(hub: &Hub) -> Option<String> {
+    hub.recent_events(100).iter().rev().find_map(|e| {
+        let v = serde_json::to_value(e).unwrap();
+        (v["type"] == "session_closed").then(|| v["reason"].as_str().unwrap().to_string())
+    })
+}
+
+async fn released(hub: &Arc<Hub>) {
+    let hub = Arc::clone(hub);
+    eventually("every session to be released", move || {
+        hub.stats().connections == 0
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_banned_account_is_told_so_and_never_reaches_the_server() {
+    let rig = rig(Policy::default()).await;
+    rig.hub.ban_account("pain", "botting", "owner", None);
+
+    // The older login is answered in words.
+    let mut client = Client::connect(rig.addr).await;
+    client
+        .send(OP_LOGIN, &login_payload("Pain", "hunter2"))
+        .await;
+    let answer = client.recv().await.unwrap();
+    assert_eq!(answer.opcode(), OP_LOGIN_RESULT);
+    assert_eq!(answer.payload()[0], 0);
+    assert_eq!(&answer.payload()[3..], b"account blocked: botting");
+    client.expect_closed().await;
+
+    // The current login is answered with the server's own "blocked" answer.
+    let mut client = Client::connect(rig.addr).await;
+    client
+        .send(OP_GATEWAY_LOGIN, &gateway_login_payload("PAIN", "hunter2"))
+        .await;
+    let answer = client.recv().await.unwrap();
+    assert_eq!(answer.opcode(), OP_GATEWAY_LOGIN_ACK);
+    assert_eq!(&answer.payload()[..3], [2, 2, 1]);
+    client.expect_closed().await;
+
+    released(&rig.hub).await;
+    assert_eq!(rig.upstream.connections.load(Ordering::SeqCst), 0);
+    assert!(rig.upstream.received.lock().unwrap().is_empty());
+    let stats = rig.hub.stats();
+    assert_eq!(stats.login_refusals, 2);
+    assert_eq!(stats.logins, 0);
+    assert_eq!(stats.forwarded_frames, 0);
+    let hub = Arc::clone(&rig.hub);
+    eventually(
+        "the refusal to be the reason the session closed",
+        move || last_close_reason(&hub).as_deref() == Some("account_banned"),
+    )
+    .await;
+
+    // Lifted, the same login goes through.
+    assert!(rig.hub.unban_account("Pain", "owner"));
+    assert!(!rig.hub.unban_account("Pain", "owner"));
+    let mut client = Client::connect(rig.addr).await;
+    client
+        .send(OP_GATEWAY_LOGIN, &gateway_login_payload("Pain", "hunter2"))
+        .await;
+    assert_eq!(client.recv().await.unwrap().payload()[0], 1);
+    assert_eq!(rig.hub.sessions()[0].username.as_deref(), Some("Pain"));
+}
+
+#[tokio::test]
+async fn banning_an_account_ends_the_connections_logged_in_as_it() {
+    let rig = rig(Policy::default()).await;
+    let mut pain = Client::connect(rig.addr).await;
+    pain.send(OP_LOGIN, &login_payload("Pain", "hunter2")).await;
+    pain.recv().await.unwrap();
+    let mut konan = Client::connect(rig.addr).await;
+    konan
+        .send(OP_LOGIN, &login_payload("Konan", "hunter2"))
+        .await;
+    konan.recv().await.unwrap();
+    assert_eq!(rig.hub.stats().accounts, 2);
+
+    let ban = rig.hub.ban_account("PAIN", "rmt", "owner", Some(3_600));
+    assert_eq!(ban.expires_unix, Some(ban.created_unix + 3_600));
+    pain.expect_closed().await;
+    // The other account is left alone.
+    konan.send(ECHO, &[1]).await;
+    assert_eq!(konan.recv().await.unwrap().opcode(), ECHO_REPLY);
+    let hub = Arc::clone(&rig.hub);
+    eventually("the banned session to be released", move || {
+        last_close_reason(&hub).as_deref() == Some("banned")
+    })
+    .await;
+    assert_eq!(rig.hub.stats().accounts, 1);
+    assert_eq!(rig.hub.account_bans().len(), 1);
+}
+
+#[tokio::test]
+async fn an_account_logs_in_on_no_more_connections_than_allowed() {
+    let rig = rig(Policy::default()).await;
+    rig.hub.set_accounts(AccountsConfig {
+        max_sessions: 1,
+        ..AccountsConfig::default()
+    });
+    let mut first = Client::connect(rig.addr).await;
+    first
+        .send(OP_GATEWAY_LOGIN, &gateway_login_payload("Pain", "hunter2"))
+        .await;
+    assert_eq!(first.recv().await.unwrap().payload()[0], 1);
+
+    let mut second = Client::connect(rig.addr).await;
+    second
+        .send(OP_GATEWAY_LOGIN, &gateway_login_payload("pain", "hunter2"))
+        .await;
+    // The server's own "already connected".
+    assert_eq!(second.recv().await.unwrap().payload(), [2, 3]);
+    second.expect_closed().await;
+    assert_eq!(rig.upstream.connections.load(Ordering::SeqCst), 1);
+
+    // Once the first has gone, the account may log in again.
+    drop(first);
+    released(&rig.hub).await;
+    assert_eq!(rig.hub.accounts_online(), 0);
+    let mut third = Client::connect(rig.addr).await;
+    third
+        .send(OP_GATEWAY_LOGIN, &gateway_login_payload("Pain", "hunter2"))
+        .await;
+    assert_eq!(third.recv().await.unwrap().payload()[0], 1);
+}
+
+#[tokio::test]
+async fn an_address_logs_in_no_more_accounts_than_allowed() {
+    let rig = rig(Policy::default()).await;
+    rig.hub.set_accounts(AccountsConfig {
+        max_per_ip: 1,
+        ..AccountsConfig::default()
+    });
+    let mut pain = Client::connect(rig.addr).await;
+    pain.send(OP_LOGIN, &login_payload("Pain", "hunter2")).await;
+    assert_eq!(pain.recv().await.unwrap().payload()[0], 1);
+
+    let mut konan = Client::connect(rig.addr).await;
+    konan
+        .send(OP_GATEWAY_LOGIN, &gateway_login_payload("Konan", "hunter2"))
+        .await;
+    // The server's own "too many from this address".
+    assert_eq!(konan.recv().await.unwrap().payload(), [2, 8]);
+    konan.expect_closed().await;
+
+    // The same account again is not another account.
+    let mut again = Client::connect(rig.addr).await;
+    again
+        .send(OP_LOGIN, &login_payload("pain", "hunter2"))
+        .await;
+    assert_eq!(again.recv().await.unwrap().payload()[0], 1);
+    assert_eq!(rig.hub.stats().login_refusals, 1);
+}
+
+#[tokio::test]
+async fn a_restricted_account_is_refused_from_another_address() {
+    let rig = rig(Policy::default()).await;
+    rig.hub.set_accounts(AccountsConfig {
+        restricted: vec![Restriction {
+            accounts: vec!["gm".into()],
+            allow: vec!["203.0.113.0/24".parse().unwrap()],
+        }],
+        ..AccountsConfig::default()
+    });
+    let mut client = Client::connect(rig.addr).await;
+    client
+        .send(OP_GATEWAY_LOGIN, &gateway_login_payload("GM", "hunter2"))
+        .await;
+    // The generic failure: it does not say the account is special.
+    assert_eq!(client.recv().await.unwrap().payload(), [2, 6]);
+    client.expect_closed().await;
+    assert_eq!(rig.upstream.connections.load(Ordering::SeqCst), 0);
+
+    let mut player = Client::connect(rig.addr).await;
+    player
+        .send(OP_GATEWAY_LOGIN, &gateway_login_payload("Pain", "hunter2"))
+        .await;
+    assert_eq!(player.recv().await.unwrap().payload()[0], 1);
+}
+
+#[tokio::test]
+async fn wrong_passwords_ban_the_address() {
+    let rig = rig(Policy::default()).await;
+    rig.hub.set_accounts(AccountsConfig {
+        login_failures: Some(FailurePolicy {
+            limit: 3,
+            window_secs: 600,
+            ban_secs: 900,
+        }),
+        ..AccountsConfig::default()
+    });
+    let mut client = Client::connect(rig.addr).await;
+    // One of each login, both refused for the password; the refusals are
+    // passed on to the client as the server sent them.
+    client
+        .send(OP_LOGIN, &login_payload("Pain", "guess1"))
+        .await;
+    assert_eq!(
+        client.recv().await.unwrap().payload(),
+        wrong_password_result()
+    );
+    client
+        .send(OP_GATEWAY_LOGIN, &gateway_login_payload("Pain", "guess2"))
+        .await;
+    assert_eq!(client.recv().await.unwrap().payload()[..2], [2, 1]);
+    assert!(rig.hub.bans().is_empty());
+    assert_eq!(rig.hub.stats().login_failures, 2);
+
+    client
+        .send(OP_LOGIN, &login_payload("Pain", "guess3"))
+        .await;
+    // The third reaches the limit: the address is banned and the connection
+    // ended, with or without the server's answer delivered first.
+    while client.recv().await.is_some() {}
+    let bans = rig.hub.bans();
+    assert_eq!(bans.len(), 1);
+    assert_eq!(bans[0].target.to_string(), "127.0.0.1");
+    assert_eq!(bans[0].by, "auto");
+    assert_eq!(bans[0].reason, "wrong passwords");
+    assert_eq!(bans[0].expires_unix, Some(bans[0].created_unix + 900));
+    assert_eq!(rig.hub.stats().login_failures, 3);
+
+    // And is not let in again.
+    let mut again = Client::connect(rig.addr).await;
+    again.expect_closed().await;
+    assert_eq!(rig.hub.stats().rejected["banned"], 1);
+    let failed = rig
+        .hub
+        .recent_events(100)
+        .iter()
+        .filter(|e| serde_json::to_value(e).unwrap()["type"] == "login_failed")
+        .count();
+    assert_eq!(failed, 3);
+}
+
+#[tokio::test]
+async fn a_trusted_address_is_not_banned_for_wrong_passwords() {
+    let gate = GateConfig {
+        allow: vec!["127.0.0.1".parse().unwrap()],
+        ..GateConfig::default()
+    };
+    let rig = rig_with(Policy::default(), gate, Mode::Opensro, false).await;
+    rig.hub.set_accounts(AccountsConfig {
+        login_failures: Some(FailurePolicy {
+            limit: 1,
+            window_secs: 600,
+            ban_secs: 900,
+        }),
+        ..AccountsConfig::default()
+    });
+    let mut client = Client::connect(rig.addr).await;
+    client.send(OP_LOGIN, &login_payload("Pain", "guess")).await;
+    client.recv().await.unwrap();
+    client.send(ECHO, &[1]).await;
+    assert_eq!(client.recv().await.unwrap().opcode(), ECHO_REPLY);
+    assert!(rig.hub.bans().is_empty());
+    assert_eq!(rig.hub.stats().login_failures, 1);
+}
+
+#[tokio::test]
+async fn account_bans_are_written_and_read_back() {
+    let dir = std::env::temp_dir().join(format!(
+        "openfilter-e2e-account-bans-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("bans.json");
+    {
+        let hub = Hub::new(Policy::default(), GateConfig::default(), Some(path.clone())).unwrap();
+        hub.ban_account("Pain", "botting", "owner", None);
+        hub.ban_account("Konan", "short", "owner", Some(3_600));
+        hub.ban_account("Gone", "lifted", "owner", None);
+        hub.unban_account("gone", "owner");
+        hub.housekeeping();
+    }
+    assert!(dir.join("account-bans.json").is_file());
+    let hub = Hub::new(Policy::default(), GateConfig::default(), Some(path)).unwrap();
+    let mut accounts: Vec<String> = hub.account_bans().into_iter().map(|b| b.account).collect();
+    accounts.sort();
+    assert_eq!(accounts, ["Konan", "Pain"]);
+    assert!(hub.bans().is_empty());
+
+    // A damaged file stops the filter rather than starting without its bans.
+    std::fs::write(dir.join("account-bans.json"), "{ not json").unwrap();
+    assert!(Hub::new(
+        Policy::default(),
+        GateConfig::default(),
+        Some(dir.join("bans.json"))
+    )
+    .is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

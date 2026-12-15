@@ -10,7 +10,8 @@ use serde::Serialize;
 use crate::bucket::TokenBucket;
 use crate::inspect::{Decision, Inspector, SessionView};
 use crate::opensro::{
-    gateway_login_ack_ok, gateway_login_username, login_result_ok, login_username, OP_CLIENT_PACKS,
+    gateway_login_ack_ok, gateway_login_ack_wrong_password, gateway_login_username,
+    login_result_ok, login_result_wrong_password, login_username, OP_CLIENT_PACKS,
     OP_CLIENT_PACKS_REQUEST, OP_FRONT_END_THEME, OP_FRONT_END_THEME_REQUEST, OP_GATEWAY_LOGIN,
     OP_GATEWAY_LOGIN_ACK, OP_LOGIN, OP_LOGIN_RESULT,
 };
@@ -121,6 +122,17 @@ pub enum Verdict {
     },
 }
 
+/// A login the server refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefusedLogin {
+    /// The account name that was tried, when the login payload could be
+    /// read.
+    pub username: Option<String>,
+    /// The server refused it for a wrong name or password, as opposed to a
+    /// full server, a blocked account or one already connected.
+    pub wrong_password: bool,
+}
+
 /// One connection's guard.
 pub struct SessionGuard {
     id: u64,
@@ -135,6 +147,8 @@ pub struct SessionGuard {
     username: Option<String>,
     /// The user name of the last login sent, until the server answers it.
     pending_username: Option<String>,
+    /// The last login the server refused, until the proxy takes it.
+    refused_login: Option<RefusedLogin>,
     pre_auth_frames: u32,
     theme_answered: bool,
     packs_answered: bool,
@@ -163,6 +177,7 @@ impl SessionGuard {
             authenticated: false,
             username: None,
             pending_username: None,
+            refused_login: None,
             pre_auth_frames: 0,
             theme_answered: false,
             packs_answered: false,
@@ -199,6 +214,27 @@ impl SessionGuard {
     /// The account's user name, once its login has been accepted.
     pub fn username(&self) -> Option<&str> {
         self.username.as_deref()
+    }
+
+    /// The account name of the login this connection has sent and the
+    /// server has not answered yet. Right after
+    /// [`SessionGuard::on_client_frame`] returns [`Verdict::Forward`] for a
+    /// login frame, this is that login's name: the proxy asks the account
+    /// rules about it before sending the frame on.
+    pub fn login_attempt(&self) -> Option<&str> {
+        self.pending_username.as_deref()
+    }
+
+    /// Forgets the login in flight: the proxy refused it and did not send it
+    /// on, so no answer to it will come.
+    pub fn forget_login(&mut self) {
+        self.pending_username = None;
+    }
+
+    /// The login the server last refused, once: the proxy takes it after
+    /// [`SessionGuard::on_server_frame`] to count wrong passwords.
+    pub fn take_refused_login(&mut self) -> Option<RefusedLogin> {
+        self.refused_login.take()
     }
 
     /// The strikes that still count at `now_ms`.
@@ -522,8 +558,19 @@ impl SessionGuard {
                     self.username = self.pending_username.take();
                     logged_in = true;
                 }
-                // A refused login: the name that was tried is forgotten.
-                Some(false) => self.pending_username = None,
+                // A refused login: the name that was tried is handed to the
+                // proxy once and forgotten.
+                Some(false) => {
+                    let wrong_password = if frame.opcode() == OP_LOGIN_RESULT {
+                        login_result_wrong_password(frame.payload())
+                    } else {
+                        gateway_login_ack_wrong_password(frame.payload())
+                    };
+                    self.refused_login = Some(RefusedLogin {
+                        username: self.pending_username.take(),
+                        wrong_password,
+                    });
+                }
                 _ => {}
             }
         }
@@ -690,6 +737,54 @@ mod tests {
         g.on_client_frame(&login_frame("Konan", "right"), 2);
         assert!(g.on_server_frame(&login_ok(), 3));
         assert_eq!(g.username(), Some("Konan"));
+    }
+
+    #[test]
+    fn hands_the_proxy_the_login_in_flight_and_the_one_refused() {
+        let mut g = guard(Policy::default());
+        assert_eq!(g.login_attempt(), None);
+        g.on_client_frame(&login_frame("Pain", "wrong"), 0);
+        assert_eq!(g.login_attempt(), Some("Pain"));
+        assert_eq!(g.take_refused_login(), None);
+
+        // The stand-in's refusal is not worded as a wrong password.
+        g.on_server_frame(&login_refused(), 1);
+        assert_eq!(g.login_attempt(), None);
+        assert_eq!(
+            g.take_refused_login(),
+            Some(RefusedLogin {
+                username: Some("Pain".into()),
+                wrong_password: false
+            })
+        );
+        assert_eq!(g.take_refused_login(), None, "handed over once");
+
+        // OpenSRO's own words for one are.
+        let mut payload = vec![0u8, 28, 0];
+        payload.extend_from_slice(b"invalid username or password");
+        g.on_client_frame(&login_frame("Pain", "wrong"), 2);
+        g.on_server_frame(&Frame::new(OP_LOGIN_RESULT, &payload).unwrap(), 3);
+        assert!(g.take_refused_login().unwrap().wrong_password);
+
+        // The current login's answer says so by its code.
+        let mut login = vec![22u8, 4, 0, b'P', b'a', b'i', b'n', 2, 0, b'p', b'w'];
+        login.extend_from_slice(&64u16.to_le_bytes());
+        let login = Frame::new(OP_GATEWAY_LOGIN, &login).unwrap();
+        g.on_client_frame(&login, 4);
+        let wrong = Frame::new(OP_GATEWAY_LOGIN_ACK, &[2, 1, 3, 0, 0, 0, 1, 0, 0, 0]).unwrap();
+        g.on_server_frame(&wrong, 5);
+        assert!(g.take_refused_login().unwrap().wrong_password);
+        g.on_client_frame(&login, 6);
+        let full = Frame::new(OP_GATEWAY_LOGIN_ACK, &[2, 5]).unwrap();
+        g.on_server_frame(&full, 7);
+        assert!(!g.take_refused_login().unwrap().wrong_password);
+
+        // A login the proxy refused itself leaves nothing in flight.
+        g.on_client_frame(&login, 8);
+        g.forget_login();
+        assert_eq!(g.login_attempt(), None);
+        g.on_server_frame(&login_ok(), 9);
+        assert_eq!(g.username(), None, "the name of a login never sent on");
     }
 
     #[test]

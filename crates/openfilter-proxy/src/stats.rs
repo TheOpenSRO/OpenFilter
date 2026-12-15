@@ -28,6 +28,8 @@ pub(crate) struct Stats {
     pub refused_frames: AtomicU64,
     pub answered: AtomicU64,
     pub logins: AtomicU64,
+    pub login_failures: AtomicU64,
+    pub login_refusals: AtomicU64,
     pub upstream_failures: AtomicU64,
     from_client: Box<[AtomicU64]>,
     from_server: Box<[AtomicU64]>,
@@ -57,6 +59,8 @@ impl Stats {
             refused_frames: AtomicU64::new(0),
             answered: AtomicU64::new(0),
             logins: AtomicU64::new(0),
+            login_failures: AtomicU64::new(0),
+            login_refusals: AtomicU64::new(0),
             upstream_failures: AtomicU64::new(0),
             from_client: zeroed(OPCODES),
             from_server: zeroed(OPCODES),
@@ -98,11 +102,18 @@ impl Stats {
         add(&self.from_server[usize::from(opcode)], 1);
     }
 
-    pub fn snapshot(&self, connections: u32, addresses: usize, uptime_secs: u64) -> StatsSnapshot {
+    pub fn snapshot(
+        &self,
+        connections: u32,
+        addresses: usize,
+        accounts: usize,
+        uptime_secs: u64,
+    ) -> StatsSnapshot {
         StatsSnapshot {
             uptime_secs,
             connections,
             addresses,
+            accounts,
             accepted: get(&self.accepted),
             closed: get(&self.closed),
             rejected: Reject::ALL
@@ -123,6 +134,8 @@ impl Stats {
             refused_frames: get(&self.refused_frames),
             answered: get(&self.answered),
             logins: get(&self.logins),
+            login_failures: get(&self.login_failures),
+            login_refusals: get(&self.login_refusals),
             upstream_failures: get(&self.upstream_failures),
         }
     }
@@ -162,6 +175,8 @@ pub struct StatsSnapshot {
     pub connections: u32,
     /// Addresses with a connection open now.
     pub addresses: usize,
+    /// Accounts logged in now.
+    pub accounts: usize,
     /// Connections let in.
     pub accepted: u64,
     /// Connections that have ended.
@@ -186,6 +201,10 @@ pub struct StatsSnapshot {
     pub answered: u64,
     /// Logins the server accepted.
     pub logins: u64,
+    /// Logins the server refused for a wrong name or password.
+    pub login_failures: u64,
+    /// Logins the filter refused and did not send on.
+    pub login_refusals: u64,
     /// Connections that could not reach the server.
     pub upstream_failures: u64,
 }
@@ -220,7 +239,8 @@ mod tests {
         s.timeout(Reason::IdleTimeout);
         s.rejected(Reject::Banned);
 
-        let snap = s.snapshot(3, 2, 60);
+        let snap = s.snapshot(3, 2, 1, 60);
+        assert_eq!(snap.accounts, 1);
         assert_eq!(snap.client_frames, 3);
         assert_eq!(snap.client_bytes, 50);
         assert_eq!(snap.server_frames, 1);

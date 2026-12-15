@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use openfilter_core::accounts::{AccountsConfig, FailurePolicy, Restriction};
 use openfilter_core::bucket::Rate;
 use openfilter_core::gate::GateConfig;
 use openfilter_core::net::Cidr;
@@ -79,6 +80,9 @@ pub struct Config {
     pub session: SessionSection,
     /// The strike rule.
     pub strikes: Option<StrikesSection>,
+    /// The rules that go by account.
+    #[serde(default)]
+    pub accounts: AccountsSection,
     /// Per-opcode rules.
     #[serde(default, rename = "opcode")]
     pub opcodes: Vec<OpcodeSection>,
@@ -212,6 +216,45 @@ pub struct StrikesSection {
     pub window_secs: u64,
     /// Seconds the address is banned for (0: not banned).
     #[serde(default)]
+    pub ban_secs: u64,
+}
+
+/// `[accounts]`: the rules that go by the account a connection logs in as.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccountsSection {
+    /// Connections one account may be logged in on at once (0: no limit).
+    #[serde(default)]
+    pub max_sessions: u32,
+    /// Different accounts logged in from one address at once (0: no limit).
+    #[serde(default)]
+    pub max_per_ip: u32,
+    /// Accounts that may log in only from the addresses named.
+    #[serde(default)]
+    pub restricted: Vec<RestrictedSection>,
+    /// What is done about an address that keeps sending wrong passwords.
+    pub login_failures: Option<LoginFailuresSection>,
+}
+
+/// One `[[accounts.restricted]]`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestrictedSection {
+    /// The accounts.
+    pub accounts: Vec<String>,
+    /// The addresses they may log in from.
+    pub allow: Vec<Cidr>,
+}
+
+/// `[accounts.login_failures]`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginFailuresSection {
+    /// Wrong passwords from one address that ban it.
+    pub limit: u32,
+    /// Seconds a wrong password counts.
+    pub window_secs: u64,
+    /// Seconds the address is banned for.
     pub ban_secs: u64,
 }
 
@@ -496,6 +539,32 @@ impl Config {
         Ok(gate)
     }
 
+    /// The account rules.
+    pub fn accounts(&self) -> Result<AccountsConfig, ConfigError> {
+        let a = &self.accounts;
+        let accounts = AccountsConfig {
+            max_sessions: a.max_sessions,
+            max_per_ip: a.max_per_ip,
+            restricted: a
+                .restricted
+                .iter()
+                .map(|r| Restriction {
+                    accounts: r.accounts.clone(),
+                    allow: r.allow.clone(),
+                })
+                .collect(),
+            login_failures: a.login_failures.as_ref().map(|f| FailurePolicy {
+                limit: f.limit,
+                window_secs: f.window_secs,
+                ban_secs: f.ban_secs,
+            }),
+        };
+        accounts
+            .validate()
+            .map_err(|e| ConfigError(format!("[accounts]: {e}")))?;
+        Ok(accounts)
+    }
+
     /// The theme the filter serves, if the file has one.
     pub fn theme(&self) -> Option<Theme> {
         self.theme.as_ref().map(|t| Theme {
@@ -633,6 +702,27 @@ impl Config {
         let listeners = self.listeners()?;
         self.gate()?;
         self.policy(None)?;
+        let accounts = self.accounts()?;
+        let has_account_rules = accounts != AccountsConfig::default();
+        if has_account_rules && self.listeners.iter().all(|l| l.mode == Mode::Opaque) {
+            warnings.push(
+                "[accounts]: every listener is opaque, so no login is read and no account rule applies"
+                    .to_string(),
+            );
+        }
+        if accounts.max_per_ip > 0
+            && self
+                .server
+                .as_ref()
+                .and_then(|s| s.max_users_per_ip)
+                .unwrap_or(0)
+                > 0
+        {
+            warnings.push(
+                "[accounts] max_per_ip and [server] max_users_per_ip are both set: the server's own limit sees players' addresses only with proxy_header on, and the lower of the two is what holds"
+                    .to_string(),
+            );
+        }
 
         let mut bound: Vec<SocketAddr> = listeners.iter().map(|(addr, _)| *addr).collect();
         if let Some(addr) = self.admin.listen {
@@ -792,6 +882,83 @@ upstream = "127.0.0.1:15778"
     #[test]
     fn an_empty_file_listens_for_nothing_and_is_refused() {
         assert!(Config::parse("").unwrap().validate().is_err());
+    }
+
+    #[test]
+    fn reads_the_account_rules() {
+        let c = with(
+            r#"
+[accounts]
+max_sessions = 1
+max_per_ip = 3
+
+[[accounts.restricted]]
+accounts = ["gm_one", "gm_two"]
+allow = ["198.51.100.0/24", "::1"]
+
+[accounts.login_failures]
+limit = 10
+window_secs = 600
+ban_secs = 900
+"#,
+        )
+        .unwrap();
+        assert!(c.validate().unwrap().is_empty());
+        let a = c.accounts().unwrap();
+        assert_eq!(a.max_sessions, 1);
+        assert_eq!(a.max_per_ip, 3);
+        assert_eq!(a.restricted.len(), 1);
+        assert_eq!(a.restricted[0].accounts, ["gm_one", "gm_two"]);
+        assert_eq!(a.restricted[0].allow.len(), 2);
+        assert_eq!(
+            a.login_failures,
+            Some(FailurePolicy {
+                limit: 10,
+                window_secs: 600,
+                ban_secs: 900
+            })
+        );
+        // None is no rule at all.
+        assert_eq!(
+            with("").unwrap().accounts().unwrap(),
+            AccountsConfig::default()
+        );
+    }
+
+    #[test]
+    fn refuses_account_rules_that_could_not_mean_what_they_say() {
+        assert!(invalid("[accounts]\nmax_sesions = 1").contains("max_sesions"));
+        assert!(
+            invalid("[[accounts.restricted]]\naccounts = [\"gm\"]\nallow = []")
+                .contains("[accounts]")
+        );
+        assert!(
+            invalid("[[accounts.restricted]]\naccounts = []\nallow = [\"::1\"]")
+                .contains("names no account")
+        );
+        assert!(invalid(
+            "[[accounts.restricted]]\naccounts = [\"gm\"]\nallow = [\"::1\"]\n[[accounts.restricted]]\naccounts = [\"GM\"]\nallow = [\"::1\"]"
+        )
+        .contains("two rules"));
+        assert!(
+            invalid("[accounts.login_failures]\nlimit = 0\nwindow_secs = 60\nban_secs = 60")
+                .contains("limit")
+        );
+        assert!(with("[accounts.login_failures]\nlimit = 3").is_err());
+    }
+
+    #[test]
+    fn warns_when_account_rules_can_not_apply_or_overlap() {
+        let w = Config::parse(
+            "[[listener]]\nname = \"retail\"\nbind = \"0.0.0.0:15884\"\nupstream = \"127.0.0.1:15885\"\nmode = \"opaque\"\n[accounts]\nmax_sessions = 1",
+        )
+        .unwrap()
+        .validate()
+        .unwrap();
+        assert!(w.iter().any(|w| w.contains("no account rule applies")));
+        let w = valid("[accounts]\nmax_per_ip = 2\n[server]\nmax_users_per_ip = 3");
+        assert!(w.iter().any(|w| w.contains("max_users_per_ip")));
+        assert!(valid("[accounts]\nmax_per_ip = 2").is_empty());
     }
 
     #[test]

@@ -1,30 +1,33 @@
-//! What outlives a restart: the bans, in one JSON file.
+//! What outlives a restart: the address bans and the account bans, each in
+//! one JSON file.
 
 use std::fs;
 use std::io;
 use std::path::Path;
 
-use openfilter_core::gate::Ban;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-/// The file's shape. `version` is there so a later format can be told apart.
+/// A file's shape. `version` is there so a later format can be told apart.
+/// The address bans and the account bans are each a list of their own kind
+/// of ban under the same key.
 #[derive(Serialize, Deserialize)]
-struct BanFile {
+struct BanFile<B> {
     version: u32,
-    bans: Vec<Ban>,
+    bans: Vec<B>,
 }
 
 const VERSION: u32 = 1;
 
 /// Reads the bans. A file that does not exist is no bans; a file that cannot
 /// be read is an error, so a damaged file is never silently replaced.
-pub(crate) fn load_bans(path: &Path) -> io::Result<Vec<Ban>> {
+pub(crate) fn load_bans<B: DeserializeOwned>(path: &Path) -> io::Result<Vec<B>> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e),
     };
-    let file: BanFile = serde_json::from_str(&text).map_err(|e| {
+    let file: BanFile<B> = serde_json::from_str(&text).map_err(|e| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!("{}: {e}", path.display()),
@@ -45,7 +48,7 @@ pub(crate) fn load_bans(path: &Path) -> io::Result<Vec<Ban>> {
 
 /// Writes the bans: to a file beside `path`, then renamed onto it, so the
 /// file is whole or the old one.
-pub(crate) fn save_bans(path: &Path, bans: &[Ban]) -> io::Result<()> {
+pub(crate) fn save_bans<B: Serialize + Clone>(path: &Path, bans: &[B]) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         if !dir.as_os_str().is_empty() {
             fs::create_dir_all(dir)?;
@@ -66,6 +69,8 @@ pub(crate) fn save_bans(path: &Path, bans: &[Ban]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use openfilter_core::accounts::AccountBan;
+    use openfilter_core::gate::Ban;
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -90,7 +95,28 @@ mod tests {
     #[test]
     fn a_missing_file_is_no_bans() {
         let dir = temp_dir("missing");
-        assert_eq!(load_bans(&dir.join("bans.json")).unwrap(), Vec::new());
+        assert_eq!(
+            load_bans::<Ban>(&dir.join("bans.json")).unwrap(),
+            Vec::new()
+        );
+    }
+
+    #[test]
+    fn saves_and_loads_account_bans() {
+        let dir = temp_dir("accounts");
+        let path = dir.join("account-bans.json");
+        let bans = vec![AccountBan {
+            account: "Pain".into(),
+            reason: "botting".into(),
+            by: "owner".into(),
+            created_unix: 5,
+            expires_unix: None,
+        }];
+        save_bans(&path, &bans).unwrap();
+        assert_eq!(load_bans::<AccountBan>(&path).unwrap(), bans);
+        // One kind of file is not read as the other.
+        assert!(load_bans::<Ban>(&path).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -99,10 +125,10 @@ mod tests {
         let path = dir.join("state").join("bans.json");
         let bans = vec![ban("203.0.113.7"), ban("2001:db8::/32")];
         save_bans(&path, &bans).unwrap();
-        assert_eq!(load_bans(&path).unwrap(), bans);
+        assert_eq!(load_bans::<Ban>(&path).unwrap(), bans);
         // Saving again replaces it, and leaves no temporary file behind.
         save_bans(&path, &bans[..1]).unwrap();
-        assert_eq!(load_bans(&path).unwrap(), bans[..1]);
+        assert_eq!(load_bans::<Ban>(&path).unwrap(), bans[..1]);
         let names: Vec<_> = fs::read_dir(path.parent().unwrap())
             .unwrap()
             .map(|e| e.unwrap().file_name())
@@ -117,9 +143,9 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("bans.json");
         fs::write(&path, "{ not json").unwrap();
-        assert!(load_bans(&path).is_err());
+        assert!(load_bans::<Ban>(&path).is_err());
         fs::write(&path, r#"{"version":2,"bans":[]}"#).unwrap();
-        assert!(load_bans(&path).is_err());
+        assert!(load_bans::<Ban>(&path).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 }

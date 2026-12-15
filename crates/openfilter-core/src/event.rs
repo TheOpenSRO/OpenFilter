@@ -7,6 +7,7 @@ use std::net::IpAddr;
 
 use serde::Serialize;
 
+use crate::accounts::AccountBan;
 use crate::gate::{Ban, Reject};
 use crate::guard::Reason;
 
@@ -73,6 +74,44 @@ pub enum Event {
         ip: IpAddr,
         /// The account's user name, when the login payload could be read.
         username: Option<String>,
+    },
+    /// The filter refused a login and did not send it on to the server.
+    LoginRefused {
+        /// The connection.
+        session: u64,
+        /// The client's address.
+        ip: IpAddr,
+        /// The account that was tried.
+        username: String,
+        /// Why: `account_banned`, `account_address`, `account_sessions` or
+        /// `address_accounts`.
+        reason: &'static str,
+    },
+    /// The server refused a login for a wrong name or password.
+    LoginFailed {
+        /// The connection.
+        session: u64,
+        /// The client's address.
+        ip: IpAddr,
+        /// The account that was tried, when the login payload could be read.
+        username: Option<String>,
+    },
+    /// An account ban was placed.
+    AccountBanned {
+        /// The ban.
+        ban: AccountBan,
+    },
+    /// An account ban was lifted by an operator.
+    AccountUnbanned {
+        /// The account.
+        account: String,
+        /// Who lifted it.
+        by: String,
+    },
+    /// An account ban ran out.
+    AccountBanExpired {
+        /// The account.
+        account: String,
     },
     /// A ban was placed.
     Banned {

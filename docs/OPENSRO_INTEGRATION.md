@@ -55,6 +55,37 @@ BUILT, from `docs/protocol`:
 
 Everything else is forwarded by opcode and size alone.
 
+## What the filter writes of OpenSRO's wire
+
+BUILT. The filter never changes a frame it forwards. It writes a frame of its
+own in three cases, each in place of the server's answer:
+
+- `0x0006` and `0x000A`, the theme and the pack manifest (below).
+- The answer to a login the account rules refuse (`[accounts]`, account
+  bans). The login is not sent on; the client gets the answer OpenSRO's
+  server gives for the same outcome, so it shows its own message
+  (`server/internal/session/loginack.go`, `LoginAck.Encode`):
+
+  | Refusal | Answer to `0x6102` (`0xA102`) | Answer to `0x0001` (`0x0002`) |
+  | --- | --- | --- |
+  | The account is banned | `[2, 2, 1, reason, end time]`: blocked, with the reason and when it ends | `[0, "account blocked: <reason> (until <time> UTC)"]` |
+  | The account may not log in from this address | `[2, 6]`: the generic failure | `[0, "login failed"]` |
+  | The account is logged in on as many connections as allowed | `[2, 3]`: already connected | `[0, "this account is already connected"]` |
+  | The address has as many accounts logged in as allowed | `[2, 8]`: the per-address limit | `[0, "too many accounts are connected from your address"]` |
+
+  The end time is written in UTC; OpenSRO's server writes its own local time
+  there. A ban until lifted is written as ending 9999-12-31. How the client
+  words each answer is the client's own (OPEN: not checked against a client
+  build here).
+
+A wrong password is recognised by `0xA102` `[2, 1, ..]`, and for the older
+login by the words OpenSRO's server writes (`LegacyReason`,
+`server/internal/session/loginservice.go`): "invalid username or password".
+
+Account names are matched without regard to ASCII case. OpenSRO's account
+store matches a name exactly (`server/internal/account/sqlstore.go`), so two
+accounts that differ only in case are one account to the filter's rules.
+
 ## Branding
 
 `[theme]` sets the login screen's intro, music, logo, copyright line and bands

@@ -16,7 +16,8 @@ use std::time::Duration;
 use openfilter_core::event::Event;
 use openfilter_core::guard::{Reason, SessionGuard, Verdict, Violation};
 use openfilter_core::net::Cidr;
-use openfilter_wire::FrameReader;
+use openfilter_core::opensro::{login_refusal_answer, OP_GATEWAY_LOGIN, OP_LOGIN};
+use openfilter_wire::{Frame, FrameReader};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::watch;
@@ -49,6 +50,8 @@ pub(crate) enum Close {
     Banned,
     Shutdown,
     Refused(Reason),
+    /// The account rules refused the login; the client was told why.
+    LoginRefused(&'static str),
 }
 
 impl Close {
@@ -68,6 +71,7 @@ impl Close {
             Close::Banned => "banned",
             Close::Shutdown => "shutdown",
             Close::Refused(reason) => reason.as_str(),
+            Close::LoginRefused(why) => why,
         }
     }
 }
@@ -196,6 +200,23 @@ impl Framed<'_> {
         }
     }
 
+    /// For a login frame the guard has let through: the answer to give the
+    /// client instead of sending it on, when the account rules refuse it,
+    /// and the refusal's name.
+    fn login_refusal(&mut self, frame: &Frame) -> Option<(Frame, &'static str)> {
+        let opcode = frame.opcode();
+        if opcode != OP_LOGIN && opcode != OP_GATEWAY_LOGIN {
+            return None;
+        }
+        let name = self.guard.login_attempt()?.to_string();
+        let refusal = self.hub.check_login(self.shared, &name).err()?;
+        self.guard.forget_login();
+        let (answer, payload) = login_refusal_answer(opcode, &refusal);
+        // The answer is a few hundred bytes at most: it always fits a frame.
+        let answer = Frame::new(answer, &payload).ok()?;
+        Some((answer, refusal.as_str()))
+    }
+
     /// Everything the client has sent so far: decides each whole frame and
     /// writes on what is to be written. `Err` ends the session.
     async fn client_sent(
@@ -239,13 +260,21 @@ impl Framed<'_> {
                 .client_bytes
                 .fetch_add(frame.wire_len() as u64, Ordering::Relaxed);
             match self.guard.on_client_frame(&frame, now) {
-                Verdict::Forward => {
-                    to_server.extend_from_slice(frame.as_bytes());
-                    self.hub
-                        .stats
-                        .forwarded_frames
-                        .fetch_add(1, Ordering::Relaxed);
-                }
+                Verdict::Forward => match self.login_refusal(&frame) {
+                    // A login the account rules refuse is answered here and
+                    // never reaches the server.
+                    Some((answer, why)) => {
+                        to_client.extend_from_slice(answer.as_bytes());
+                        end = Some(Close::LoginRefused(why));
+                    }
+                    None => {
+                        to_server.extend_from_slice(frame.as_bytes());
+                        self.hub
+                            .stats
+                            .forwarded_frames
+                            .fetch_add(1, Ordering::Relaxed);
+                    }
+                },
                 Verdict::Ignore => {}
                 Verdict::Drop(violation) => self.report(&violation, "drop"),
                 Verdict::Disconnect(violation) => {
@@ -363,14 +392,9 @@ impl Framed<'_> {
                 .fetch_add(frame.wire_len() as u64, Ordering::Relaxed);
             if self.guard.on_server_frame(&frame, now) {
                 let username = self.guard.username().map(str::to_string);
-                *lock(&self.shared.username) = username.clone();
-                self.shared.authenticated.store(true, Ordering::Relaxed);
-                self.hub.stats.logins.fetch_add(1, Ordering::Relaxed);
-                self.hub.emit(Event::Login {
-                    session: self.shared.id,
-                    ip: self.shared.peer.ip(),
-                    username,
-                });
+                self.hub.logged_in(self.shared, username);
+            } else if let Some(refused) = self.guard.take_refused_login() {
+                self.hub.login_failed(self.shared, refused);
             }
             to_client.extend_from_slice(frame.as_bytes());
         }
@@ -468,7 +492,8 @@ async fn framed(
             }
         }
     };
-    if close == Close::Answered {
+    // The client was sent an answer: give it the time to read it.
+    if matches!(close, Close::Answered | Close::LoginRefused(_)) {
         linger(client).await;
     }
     close

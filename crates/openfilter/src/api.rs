@@ -37,6 +37,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use futures_util::Stream;
+use openfilter_core::accounts::account_name_problem;
 use openfilter_core::bucket::{Rate, TokenBucket};
 use openfilter_core::net::{any_contains, canonical, Cidr};
 use openfilter_proxy::Hub;
@@ -233,6 +234,10 @@ impl Admin {
             .route("/sessions", get(sessions))
             .route("/sessions/{id}", delete(kick))
             .route("/bans", get(bans).post(ban).delete(unban))
+            .route(
+                "/account-bans",
+                get(account_bans).post(ban_account).delete(unban_account),
+            )
             .route("/opcodes", get(opcodes))
             .route("/events", get(events))
             .route("/events/stream", get(events_stream))
@@ -354,6 +359,7 @@ async fn status(State(admin): State<Arc<Admin>>) -> Response {
         "stats": admin.hub.stats(),
         "listeners": listeners,
         "bans": admin.hub.bans().len(),
+        "account_bans": admin.hub.account_bans().len(),
         "packs": admin.packs.len(),
         "answers": {
             "theme": policy.edge_theme.is_some(),
@@ -465,6 +471,79 @@ async fn unban(
     }
 }
 
+async fn account_bans(State(admin): State<Arc<Admin>>) -> Response {
+    Json(json!({ "bans": admin.hub.account_bans() })).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AccountBanRequest {
+    /// The account's name.
+    account: String,
+    /// Why. The player is shown this.
+    #[serde(default)]
+    reason: String,
+    /// For how long (omit: until lifted).
+    duration_secs: Option<u64>,
+}
+
+async fn ban_account(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    body: Result<Json<AccountBanRequest>, JsonRejection>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    let Json(request) = match body {
+        Ok(body) => body,
+        Err(e) => return error(e.status(), &e.body_text()),
+    };
+    let account = request.account.trim();
+    if let Some(why) = account_name_problem(account) {
+        return error(StatusCode::BAD_REQUEST, &why);
+    }
+    if request.duration_secs == Some(0) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "duration_secs must be above 0 (leave it out to ban until lifted)",
+        );
+    }
+    let reason: String = request
+        .reason
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_REASON)
+        .collect();
+    let placed = admin.hub.ban_account(
+        account,
+        reason.trim(),
+        &identity.name,
+        request.duration_secs,
+    );
+    (StatusCode::CREATED, Json(json!({ "ban": placed }))).into_response()
+}
+
+#[derive(Deserialize)]
+struct UnbanAccountQuery {
+    account: String,
+}
+
+async fn unban_account(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    Query(query): Query<UnbanAccountQuery>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    if admin.hub.unban_account(&query.account, &identity.name) {
+        Json(json!({ "unbanned": query.account })).into_response()
+    } else {
+        error(StatusCode::NOT_FOUND, "no ban on that account")
+    }
+}
+
 async fn opcodes(State(admin): State<Arc<Admin>>) -> Response {
     Json(json!({ "opcodes": admin.hub.opcodes() })).into_response()
 }
@@ -568,9 +647,10 @@ async fn reload(
     let checked = new.validate().and_then(|warnings| {
         let policy = new.policy(admin.packs_answer.clone())?;
         let gate = new.gate()?;
-        Ok((warnings, policy, gate))
+        let accounts = new.accounts()?;
+        Ok((warnings, policy, gate, accounts))
     });
-    let (warnings, policy, gate) = match checked {
+    let (warnings, policy, gate, accounts) = match checked {
         Ok(parts) => parts,
         // Nothing is changed: the running configuration stays in force.
         Err(e) => return error(StatusCode::UNPROCESSABLE_ENTITY, &e.0),
@@ -600,10 +680,12 @@ async fn reload(
         running.gate = new.gate.clone();
         running.session = new.session.clone();
         running.strikes = new.strikes.clone();
+        running.accounts = new.accounts.clone();
         running.opcodes = new.opcodes.clone();
         running.theme = new.theme.clone();
         running.server = new.server.clone();
     }
+    admin.hub.set_accounts(accounts);
     admin.hub.reload(policy, gate, &identity.name);
     Json(json!({
         "reloaded": true,
@@ -893,6 +975,111 @@ role = "read"
         assert!(rig.hub.bans().is_empty());
         let (status, _, _) = call(&rig, lift("/api/v1/bans?target=garbage")).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn account_bans_are_placed_listed_and_lifted() {
+        let rig = rig("accountbans");
+        let post = |token, body| Call {
+            method: Method::POST,
+            path: "/api/v1/account-bans",
+            from: "127.0.0.1",
+            token: Some(token),
+            body: Some(body),
+        };
+        // A read token may not place one.
+        let (status, _, _) = call(&rig, post(READER, r#"{"account":"Pain"}"#)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(rig.hub.account_bans().is_empty());
+
+        let (status, _, body) = call(
+            &rig,
+            post(
+                ADMIN,
+                r#"{"account":" Pain ","reason":"botting\u0007","duration_secs":600}"#,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["ban"]["account"], "Pain");
+        assert_eq!(body["ban"]["reason"], "botting");
+        assert_eq!(body["ban"]["by"], "owner");
+        let created = body["ban"]["created_unix"].as_u64().unwrap();
+        assert_eq!(body["ban"]["expires_unix"], created + 600);
+
+        let (_, _, body) = call(&rig, get_as("/api/v1/account-bans", READER)).await;
+        assert_eq!(body["bans"].as_array().unwrap().len(), 1);
+        let (_, _, body) = call(&rig, get_as("/api/v1/status", READER)).await;
+        assert_eq!(body["account_bans"], 1);
+        assert_eq!(body["bans"], 0);
+
+        let long = format!(r#"{{"account":"{}"}}"#, "x".repeat(65));
+        for bad in [
+            r#"{"account":""}"#,
+            r#"{"account":"   "}"#,
+            r#"{"account":"a\nb"}"#,
+            r#"{"account":"Pain","duration_secs":0}"#,
+            r#"{"account":"Pain","forever":true}"#,
+            r#"{"reason":"no account"}"#,
+            long.as_str(),
+            "not json",
+        ] {
+            let (status, _, body) = call(&rig, post(ADMIN, bad)).await;
+            assert!(status.is_client_error(), "{bad}: {status}");
+            assert!(body["error"].is_string(), "{bad}");
+        }
+        assert_eq!(rig.hub.account_bans().len(), 1);
+
+        let lift = |path, token| Call {
+            method: Method::DELETE,
+            path,
+            from: "127.0.0.1",
+            token: Some(token),
+            body: None,
+        };
+        let (status, _, _) = call(&rig, lift("/api/v1/account-bans?account=pain", READER)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _, _) = call(&rig, lift("/api/v1/account-bans?account=Konan", ADMIN)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        // Lifted whatever the case it is written in.
+        let (status, _, _) = call(&rig, lift("/api/v1/account-bans?account=pain", ADMIN)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(rig.hub.account_bans().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_reload_applies_the_account_rules() {
+        let rig = rig("reloadaccounts");
+        let path = rig.dir.join("openfilter.toml");
+        let post = || Call {
+            method: Method::POST,
+            path: "/api/v1/reload",
+            from: "127.0.0.1",
+            token: Some(ADMIN),
+            body: None,
+        };
+        std::fs::write(
+            &path,
+            config_text("[accounts]\nmax_sessions = 1\nmax_per_ip = 2"),
+        )
+        .unwrap();
+        let (status, _, body) = call(&rig, post()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["restart_needed_for"], json!([]));
+        assert_eq!(rig.hub.accounts_config().max_sessions, 1);
+        assert_eq!(rig.hub.accounts_config().max_per_ip, 2);
+        let (_, _, body) = call(&rig, get_as("/api/v1/config", READER)).await;
+        assert_eq!(body["config"]["accounts"]["max_sessions"], 1);
+
+        // Rules with a mistake change nothing.
+        std::fs::write(
+            &path,
+            config_text("[[accounts.restricted]]\naccounts = [\"gm\"]\nallow = []"),
+        )
+        .unwrap();
+        let (status, _, _) = call(&rig, post()).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(rig.hub.accounts_config().max_sessions, 1);
     }
 
     #[tokio::test]

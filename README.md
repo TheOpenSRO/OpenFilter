@@ -30,6 +30,7 @@ else is claimed. Each document marks its statements **BUILT**, **DECIDED**,
 | Per-opcode rules: forward / drop / disconnect, rate, payload size range, whitelist mode | BUILT |
 | Strikes: repeated violations end the connection and ban the address | BUILT |
 | Login tracking: account name per connection (never the password) | BUILT |
+| Account rules: account bans (timed or until lifted, shown to the player), accounts tied to addresses (GM whitelist), logins per account, accounts per address, bans for repeated wrong passwords | BUILT |
 | Stats: counters, per-opcode counts, live session list, event history | BUILT |
 | REST API with tokens, roles, address allowlist, lockout; event stream (SSE) | BUILT |
 | Web panel (embedded, no external resources) | BUILT |

@@ -34,11 +34,12 @@ do, not how; nothing here was taken from their code.
 | Feature | State | Notes |
 | --- | --- | --- |
 | Connections per address | BUILT | `[gate] max_per_ip` |
-| Accounts per address | SERVER | `max_users_per_ip` (needs `proxy_header` and the server's `-proxy-trusted`, or it sees only the filter's address) |
+| Accounts per address | BUILT / SERVER | `[accounts] max_per_ip` in the filter; `max_users_per_ip` in the server (needs `proxy_header` and the server's `-proxy-trusted`, or it sees only the filter's address) |
+| Logins per account | BUILT | `[accounts] max_sessions`; the player is shown "already connected" |
 | Server capacity | SERVER / BUILT | `max_players` in the server, `max_connections` in the filter |
 | HWID / PC limit | NEEDS OPENSRO | no device identity exists on the wire |
 | Per-activity limits (per address or device in a job, fortress war, arena) | PROPOSED | needs game meaning and, for devices, the above |
-| Login attempts before a block | SERVER / BUILT | `login_failure_tolerance`, `login_failure_block_min`; and a login `rate` in the filter |
+| Login attempts before a block | SERVER / BUILT | per account in the server: `login_failure_tolerance`, `login_failure_block_min`. Per address in the filter: `[accounts.login_failures]` bans an address after repeated wrong passwords across any accounts; and a login `rate` |
 
 ## Rates and game settings
 
@@ -60,13 +61,14 @@ do, not how; nothing here was taken from their code.
 | Live session list with account names | BUILT | |
 | Kick | BUILT | |
 | Ban by address or range, timed or until lifted | BUILT | kept across restarts |
-| Ban by account or character | PROPOSED | account bans belong to the server's account store |
+| Ban by account | BUILT | timed or until lifted, kept across restarts; the login is refused before it reaches the server and the player is shown the reason and the end time. The filter's own list, not the server's account store |
+| Ban by character | PROPOSED | needs the character a connection selects, read from OpenSRO's lobby messages |
 | Event history and live stream | BUILT | `/events`, `/events/stream` |
 | Counters and per-opcode statistics | BUILT | |
 | Web panel | BUILT | |
 | REST API | BUILT | |
 | Reload without restart | BUILT | rules and limits; not sockets |
-| GM address whitelist | PROPOSED | needs the account name at login matched to an address list; small |
+| GM address whitelist | BUILT | `[[accounts.restricted]]`: the accounts named log in only from the addresses named |
 | Notices, scheduled events, rankings | PROPOSED | need game messages or the database |
 | Discord and other integrations | via the API | the event stream is made for this |
 | Chat filter, chat log, mute | PROPOSED | OpenSRO's server has its own abuse filter (`OPENSRO_ABUSE_FILTER`) |

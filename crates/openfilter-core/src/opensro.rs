@@ -18,6 +18,8 @@
 //! A string on OpenSRO's own wire is a `u16` little-endian byte length and
 //! then that many UTF-8 bytes (`encodeStrings`, `session/wire.go`).
 
+use crate::accounts::LoginRefusal;
+
 /// Client to server: log in. Payload: two strings, the user name and the
 /// password.
 pub const OP_LOGIN: u16 = 0x0001;
@@ -143,6 +145,185 @@ pub fn gateway_login_ack_ok(payload: &[u8]) -> Option<bool> {
 /// `None` for an empty payload, which OpenSRO's decoder refuses.
 pub fn login_result_ok(payload: &[u8]) -> Option<bool> {
     payload.first().map(|&b| b != 0)
+}
+
+/// The error code of an [`OP_GATEWAY_LOGIN_ACK`] that refuses a login for a
+/// wrong name or password (`LoginErrPassword`, `loginack.go`).
+const LOGIN_ERR_PASSWORD: u8 = 1;
+/// The account is blocked; a block kind follows (`LoginErrBlocked`).
+const LOGIN_ERR_BLOCKED: u8 = 2;
+/// The account is already connected (`LoginErrAlreadyConnected`).
+const LOGIN_ERR_ALREADY_CONNECTED: u8 = 3;
+/// The gateway's generic failure (`LoginErrFailed`).
+const LOGIN_ERR_FAILED: u8 = 6;
+/// Too many accounts from the address (`LoginErrIPLimit`).
+const LOGIN_ERR_IP_LIMIT: u8 = 8;
+/// The block kind that carries a reason and an end time
+/// (`LoginBlockPunished`).
+const LOGIN_BLOCK_PUNISHED: u8 = 1;
+/// What OpenSRO's server writes in an [`OP_LOGIN_RESULT`] for a wrong name
+/// or password (`LegacyReason`, `server/internal/session/loginservice.go`).
+const LEGACY_WRONG_PASSWORD: &[u8] = b"invalid username or password";
+
+/// Whether an [`OP_GATEWAY_LOGIN_ACK`] payload refuses the login for a wrong
+/// name or password: `[2, 1, ..]`. Any other refusal (full, blocked, already
+/// connected) is not a wrong guess.
+pub fn gateway_login_ack_wrong_password(payload: &[u8]) -> bool {
+    payload.len() >= 2 && payload[0] == 2 && payload[1] == LOGIN_ERR_PASSWORD
+}
+
+/// Whether an [`OP_LOGIN_RESULT`] payload refuses the login for a wrong name
+/// or password. The older answer carries only words, so this goes by the
+/// words OpenSRO's server writes (`LegacyReason`): a server that words it
+/// differently is not counted.
+pub fn login_result_wrong_password(payload: &[u8]) -> bool {
+    let Some((&0, rest)) = payload.split_first() else {
+        return false;
+    };
+    take_string(rest).is_some_and(|(reason, _)| reason.starts_with(LEGACY_WRONG_PASSWORD))
+}
+
+/// The longest ban reason sent to a client, in bytes.
+pub const REFUSAL_REASON_MAX: usize = 200;
+
+/// A wall-clock time, in UTC.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Civil {
+    year: u16,
+    month: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+    second: u16,
+}
+
+/// What "until lifted" is written as where the wire needs an end time.
+const NEVER: Civil = Civil {
+    year: 9999,
+    month: 12,
+    day: 31,
+    hour: 23,
+    minute: 59,
+    second: 59,
+};
+
+/// Unix seconds as a date and time in UTC, by the proleptic Gregorian
+/// calendar. A time past the year 9999 is [`NEVER`].
+fn civil(unix: u64) -> Civil {
+    let days = unix / 86_400;
+    let secs = unix % 86_400;
+    // Days since 0000-03-01, then the era of 400 years it falls in.
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let doe = z % 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + u64::from(month <= 2);
+    if year > 9999 {
+        return NEVER;
+    }
+    Civil {
+        year: year as u16,
+        month: month as u16,
+        day: day as u16,
+        hour: (secs / 3_600) as u16,
+        minute: (secs % 3_600 / 60) as u16,
+        second: (secs % 60) as u16,
+    }
+}
+
+/// A ban's reason as the wire carries it: printable ASCII, at most
+/// [`REFUSAL_REASON_MAX`] bytes. The client's strings on this message are
+/// single-byte, so a character outside ASCII is sent as `?`.
+fn refusal_reason(reason: &str) -> Vec<u8> {
+    reason
+        .chars()
+        .take(REFUSAL_REASON_MAX)
+        .map(|c| {
+            if c.is_ascii() && !c.is_ascii_control() {
+                c as u8
+            } else {
+                b'?'
+            }
+        })
+        .collect()
+}
+
+/// The answer the filter gives a login it refuses itself: the opcode and
+/// payload OpenSRO's server would answer `request_opcode` with for the same
+/// outcome, so the client shows its own message for it.
+///
+/// For [`OP_GATEWAY_LOGIN`] (`LoginAck.Encode`, `loginack.go`):
+///
+/// | refusal | payload |
+/// |---|---|
+/// | banned | `[2, 2, 1, reason, end time]`: blocked, with the reason and when it ends |
+/// | not from this address | `[2, 6]`: the generic failure |
+/// | too many logins of the account | `[2, 3]`: already connected |
+/// | too many accounts from the address | `[2, 8]`: the per-address limit |
+///
+/// The end time is six `u16` (year, month, day, hour, minute, second) and a
+/// `u32` fraction, in UTC; OpenSRO's server sends its own local time there.
+/// A ban until lifted is sent as ending 9999-12-31.
+///
+/// For [`OP_LOGIN`]: `[0, reason]`, the reason in words
+/// (`LoginResult`, `login.go`).
+pub fn login_refusal_answer(request_opcode: u16, refusal: &LoginRefusal) -> (u16, Vec<u8>) {
+    if request_opcode == OP_GATEWAY_LOGIN {
+        let mut out = vec![2u8];
+        match refusal {
+            LoginRefusal::Banned {
+                reason,
+                expires_unix,
+            } => {
+                out.extend_from_slice(&[LOGIN_ERR_BLOCKED, LOGIN_BLOCK_PUNISHED]);
+                put_string(&mut out, &refusal_reason(reason));
+                let end = expires_unix.map_or(NEVER, civil);
+                for field in [
+                    end.year, end.month, end.day, end.hour, end.minute, end.second,
+                ] {
+                    out.extend_from_slice(&field.to_le_bytes());
+                }
+                out.extend_from_slice(&0u32.to_le_bytes());
+            }
+            LoginRefusal::AddressNotAllowed => out.push(LOGIN_ERR_FAILED),
+            LoginRefusal::TooManySessions => out.push(LOGIN_ERR_ALREADY_CONNECTED),
+            LoginRefusal::TooManyAccounts => out.push(LOGIN_ERR_IP_LIMIT),
+        }
+        return (OP_GATEWAY_LOGIN_ACK, out);
+    }
+    let words = match refusal {
+        LoginRefusal::Banned {
+            reason,
+            expires_unix,
+        } => {
+            let mut words = String::from("account blocked");
+            let reason = String::from_utf8_lossy(&refusal_reason(reason)).into_owned();
+            if !reason.is_empty() {
+                words.push_str(": ");
+                words.push_str(&reason);
+            }
+            if let Some(at) = expires_unix {
+                let end = civil(*at);
+                words.push_str(&format!(
+                    " (until {:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC)",
+                    end.year, end.month, end.day, end.hour, end.minute, end.second
+                ));
+            }
+            words
+        }
+        LoginRefusal::AddressNotAllowed => "login failed".to_string(),
+        LoginRefusal::TooManySessions => "this account is already connected".to_string(),
+        LoginRefusal::TooManyAccounts => {
+            "too many accounts are connected from your address".to_string()
+        }
+    };
+    let mut out = vec![0u8];
+    put_string(&mut out, words.as_bytes());
+    (OP_LOGIN_RESULT, out)
 }
 
 /// The front-end theme an operator brands the client's login screen with:
@@ -683,6 +864,148 @@ mod tests {
         assert_eq!(gateway_login_ack_ok(&[]), None);
         assert_eq!(gateway_login_ack_ok(&[0]), None);
         assert_eq!(gateway_login_ack_ok(&[3]), None);
+    }
+
+    #[test]
+    fn tells_a_wrong_password_from_another_refusal() {
+        // [2, 1, u32 max, u32 used]: a wrong password.
+        assert!(gateway_login_ack_wrong_password(&[
+            2, 1, 3, 0, 0, 0, 1, 0, 0, 0
+        ]));
+        // Full, blocked, already connected: not a guess.
+        assert!(!gateway_login_ack_wrong_password(&[2, 5]));
+        assert!(!gateway_login_ack_wrong_password(&[2, 2, 2]));
+        assert!(!gateway_login_ack_wrong_password(&[2, 3]));
+        assert!(!gateway_login_ack_wrong_password(&[1, 1, 0, 0, 0]));
+        assert!(!gateway_login_ack_wrong_password(&[2]));
+        assert!(!gateway_login_ack_wrong_password(&[]));
+
+        let result = |ok: u8, reason: &str| {
+            let mut out = vec![ok];
+            put_string(&mut out, reason.as_bytes());
+            out
+        };
+        assert!(login_result_wrong_password(&result(
+            0,
+            "invalid username or password"
+        )));
+        assert!(login_result_wrong_password(&result(
+            0,
+            "invalid username or password (3 of 3 attempts: disconnected)"
+        )));
+        assert!(!login_result_wrong_password(&result(
+            0,
+            "this account is already connected"
+        )));
+        assert!(!login_result_wrong_password(&result(
+            1,
+            "invalid username or password"
+        )));
+        assert!(!login_result_wrong_password(&[0]));
+        assert!(!login_result_wrong_password(&[]));
+    }
+
+    #[test]
+    fn turns_unix_seconds_into_a_date() {
+        let at = |unix| {
+            let c = civil(unix);
+            (c.year, c.month, c.day, c.hour, c.minute, c.second)
+        };
+        assert_eq!(at(0), (1970, 1, 1, 0, 0, 0));
+        assert_eq!(at(86_399), (1970, 1, 1, 23, 59, 59));
+        assert_eq!(at(951_782_400), (2000, 2, 29, 0, 0, 0));
+        assert_eq!(at(951_868_800), (2000, 3, 1, 0, 0, 0));
+        assert_eq!(at(1_709_164_800), (2024, 2, 29, 0, 0, 0));
+        assert_eq!(at(1_735_689_599), (2024, 12, 31, 23, 59, 59));
+        assert_eq!(at(1_735_689_600), (2025, 1, 1, 0, 0, 0));
+        assert_eq!(at(4_102_444_800), (2100, 1, 1, 0, 0, 0));
+        assert_eq!(at(253_402_300_799), (9999, 12, 31, 23, 59, 59));
+        assert_eq!(at(253_402_300_800), (9999, 12, 31, 23, 59, 59));
+        assert_eq!(at(u64::MAX), (9999, 12, 31, 23, 59, 59));
+    }
+
+    #[test]
+    fn answers_a_refused_current_login_as_the_server_would() {
+        let banned = LoginRefusal::Banned {
+            reason: "botting".into(),
+            expires_unix: Some(1_735_689_600),
+        };
+        let (opcode, payload) = login_refusal_answer(OP_GATEWAY_LOGIN, &banned);
+        assert_eq!(opcode, OP_GATEWAY_LOGIN_ACK);
+        let mut want = vec![2, 2, 1, 7, 0];
+        want.extend_from_slice(b"botting");
+        for field in [2025u16, 1, 1, 0, 0, 0] {
+            want.extend_from_slice(&field.to_le_bytes());
+        }
+        want.extend_from_slice(&[0, 0, 0, 0]);
+        assert_eq!(payload, want);
+        assert_eq!(gateway_login_ack_ok(&payload), Some(false));
+        assert!(!gateway_login_ack_wrong_password(&payload));
+
+        let forever = LoginRefusal::Banned {
+            reason: String::new(),
+            expires_unix: None,
+        };
+        let (_, payload) = login_refusal_answer(OP_GATEWAY_LOGIN, &forever);
+        let mut want = vec![2, 2, 1, 0, 0];
+        for field in [9999u16, 12, 31, 23, 59, 59] {
+            want.extend_from_slice(&field.to_le_bytes());
+        }
+        want.extend_from_slice(&[0, 0, 0, 0]);
+        assert_eq!(payload, want);
+
+        for (refusal, want) in [
+            (LoginRefusal::AddressNotAllowed, [2u8, 6]),
+            (LoginRefusal::TooManySessions, [2, 3]),
+            (LoginRefusal::TooManyAccounts, [2, 8]),
+        ] {
+            assert_eq!(
+                login_refusal_answer(OP_GATEWAY_LOGIN, &refusal),
+                (OP_GATEWAY_LOGIN_ACK, want.to_vec())
+            );
+        }
+    }
+
+    #[test]
+    fn answers_a_refused_older_login_in_words() {
+        let words = |refusal: &LoginRefusal| {
+            let (opcode, payload) = login_refusal_answer(OP_LOGIN, refusal);
+            assert_eq!(opcode, OP_LOGIN_RESULT);
+            assert_eq!(login_result_ok(&payload), Some(false));
+            assert!(!login_result_wrong_password(&payload));
+            let (reason, rest) = take_string(&payload[1..]).unwrap();
+            assert!(rest.is_empty());
+            String::from_utf8(reason.to_vec()).unwrap()
+        };
+        assert_eq!(
+            words(&LoginRefusal::Banned {
+                reason: "botting".into(),
+                expires_unix: Some(1_735_689_600),
+            }),
+            "account blocked: botting (until 2025-01-01 00:00:00 UTC)"
+        );
+        assert_eq!(
+            words(&LoginRefusal::Banned {
+                reason: String::new(),
+                expires_unix: None,
+            }),
+            "account blocked"
+        );
+        assert_eq!(words(&LoginRefusal::AddressNotAllowed), "login failed");
+        assert_eq!(
+            words(&LoginRefusal::TooManySessions),
+            "this account is already connected"
+        );
+        assert_eq!(
+            words(&LoginRefusal::TooManyAccounts),
+            "too many accounts are connected from your address"
+        );
+    }
+
+    #[test]
+    fn a_ban_reason_is_sent_as_printable_ascii_and_cut() {
+        assert_eq!(refusal_reason("caf\u{e9} \u{1F600}\ttab"), b"caf? ??tab");
+        assert_eq!(refusal_reason(&"x".repeat(500)).len(), REFUSAL_REASON_MAX);
     }
 
     #[test]

@@ -275,6 +275,7 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
     let bans_path = config.state.dir.join("bans.json");
     let hub = Hub::new(policy, gate, Some(bans_path.clone()))
         .map_err(|e| format!("{}: {e}", bans_path.display()))?;
+    hub.set_accounts(config.accounts().map_err(|e| e.0)?);
 
     let (stop, stopped) = watch::channel(false);
     let mut tasks: JoinSet<()> = JoinSet::new();
