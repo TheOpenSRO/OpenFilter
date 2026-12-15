@@ -25,6 +25,10 @@ const state = {
   events: [],
   lastSeq: 0,
   paused: false,
+  chatView: 'log',
+  chatLines: [],
+  chatSeq: 0,
+  chatLogging: null,
   names: null,
   sort: {},
 };
@@ -121,6 +125,9 @@ const REASONS = {
   connect_rate: 'connecting too fast',
   account_banned: 'the account is banned',
   account_address: 'not an address this account may use',
+  chat_muted: 'muted',
+  chat_word: 'a blocked word',
+  chat_length: 'too long',
   account_sessions: 'the account is already logged in',
   address_accounts: 'too many accounts from the address',
   maintenance: 'maintenance',
@@ -499,6 +506,33 @@ function banDialog(kind, target) {
   });
 }
 
+const CHANNEL_TONE = { global: 'warn', whisper: 'good', notice: 'bad' };
+
+function muteDialog(kind, name) {
+  ask({
+    title: 'New mute',
+    text: 'Chat from a muted account or character is dropped. It stays connected and is not told.',
+    ok: 'Mute',
+    danger: true,
+    fields: [
+      { name: 'kind', label: 'Mute', value: kind, options: [['character', 'A character'], ['account', 'An account (all its characters)']] },
+      { name: 'name', label: 'Name', value: name || '', required: true, max: 64 },
+      { name: 'reason', label: 'Reason', placeholder: 'e.g. spam', max: 200, hint: 'For the other operators. The player never sees it.' },
+      {
+        name: 'length', label: 'For', value: '60',
+        options: [['10', '10 minutes'], ['60', '1 hour'], ['1440', '1 day'], ['10080', '7 days'], ['0', 'Until lifted']],
+      },
+    ],
+    run: async (v) => {
+      const body = { kind: v.kind, name: v.name, reason: v.reason };
+      const minutes = parseInt(v.length, 10);
+      if (minutes > 0) body.duration_secs = minutes * 60;
+      await api('/mutes', { method: 'POST', body: body });
+      toast(v.name + ' is muted.');
+    },
+  });
+}
+
 function confirmThen(title, text, ok, run) {
   ask({ title: title, text: text, ok: ok, danger: true, run: run });
 }
@@ -568,7 +602,7 @@ const pages = {
       return;
     }
     const s = await api('/sessions');
-    const rows = s.sessions.filter((r) => matches(needle, [r.username, r.ip, r.listener, '#' + r.id]));
+    const rows = s.sessions.filter((r) => matches(needle, [r.username, r.character, r.ip, r.listener, '#' + r.id]));
     $('players-count').textContent = rows.length + ' of ' + s.sessions.length;
     fill('players', grid('sessions', [
       { label: '#', get: (r) => r.id, cls: 'num' },
@@ -576,6 +610,7 @@ const pages = {
         label: 'Account', get: (r) => r.username || '',
         show: (r) => (r.username ? r.username : el('span', r.authenticated ? 'logged in' : 'not logged in', 'dim')),
       },
+      { label: 'Character', get: (r) => r.character || '', show: (r) => r.character || el('span', '–', 'dim') },
       { label: 'Address', get: (r) => r.ip, cls: 'mono' },
       { label: 'Connected', get: (r) => -r.opened_unix, show: (r) => span(nowUnix() - r.opened_unix), title: (r) => stamp(r.opened_unix) },
       { label: 'Sent', get: (r) => r.client_bytes, show: (r) => bytes(r.client_bytes), cls: 'num', title: (r) => num(r.client_frames) + ' frames' },
@@ -592,6 +627,9 @@ const pages = {
           'End connection #' + r.id + '?', (r.username || r.ip) + ' is disconnected and can connect again.', 'Kick',
           async () => { await api('/sessions/' + r.id, { method: 'DELETE' }); toast('Connection #' + r.id + ' was ended.'); }
         ), 'small'));
+        if (r.character || r.username) {
+          td.appendChild(button('Mute…', () => muteDialog(r.character ? 'character' : 'account', r.character || r.username), 'small'));
+        }
         td.appendChild(button('Ban…', () => banDialog(r.username ? 'account' : 'address', r.username || r.ip), 'small danger'));
       } : null,
     }));
@@ -632,6 +670,86 @@ const pages = {
         ), 'small'));
       } : null,
     }));
+  },
+
+  async chat() {
+    const needle = $('chat-filter').value.trim();
+    const showMutes = state.chatView === 'mutes';
+    $('chat-pause').hidden = showMutes;
+    if (showMutes) {
+      $('chat-help').textContent = 'A muted account or character stays connected, but nothing it types in chat reaches the server. It is not told.';
+      const got = await api('/mutes');
+      const rows = got.mutes.filter((r) => matches(needle, [r.name, r.reason, r.by]));
+      fill('chat', grid('mutes', [
+        { label: 'Who', get: (r) => r.name },
+        { label: 'Is', get: (r) => (r.kind === 'account' ? 'an account' : 'a character') },
+        { label: 'Reason', get: (r) => r.reason, cls: 'wrap' },
+        { label: 'By', get: (r) => r.by },
+        { label: 'Placed', get: (r) => -r.created_unix, show: (r) => ago(r.created_unix), title: (r) => stamp(r.created_unix) },
+        {
+          label: 'Ends', get: (r) => r.expires_unix || Number.MAX_SAFE_INTEGER,
+          show: (r) => until(r.expires_unix), title: (r) => stamp(r.expires_unix),
+        },
+      ], rows, {
+        none: 'Nobody is muted.',
+        acts: role === 'admin' ? (r, td) => {
+          td.appendChild(button('Lift', () => confirmThen(
+            'Lift the mute on ' + r.name + '?', '', 'Lift',
+            async () => {
+              await api('/mutes?kind=' + r.kind + '&name=' + encodeURIComponent(r.name), { method: 'DELETE' });
+              toast(r.name + ' can chat again.');
+            }
+          ), 'small'));
+        } : null,
+      }));
+      return;
+    }
+    let logging = state.chatLogging;
+    if (!state.paused) {
+      const got = state.chatSeq
+        ? await api('/chat?after=' + state.chatSeq + '&limit=1000')
+        : await api('/chat?limit=600');
+      logging = state.chatLogging = got.logging;
+      if (got.lines.length) {
+        state.chatLines = state.chatLines.concat(got.lines).slice(-3000);
+        state.chatSeq = state.chatLines[state.chatLines.length - 1].seq;
+      }
+    }
+    $('chat-help').textContent = !logging || !logging.public
+      ? 'The chat log is off. Set log = true under [chat] in the configuration and reload to keep what players say.'
+      : logging.private
+        ? 'Public and private chat is being kept: the last 5,000 lines in memory.'
+        : 'Public chat is being kept (the last 5,000 lines in memory). Whispers, party, guild, union and academy chat are not.';
+    const feed = el('div', null, 'feed');
+    let shown = 0;
+    for (let i = state.chatLines.length - 1; i >= 0 && shown < 400; i -= 1) {
+      const c = state.chatLines[i];
+      const who = c.character || c.account || c.ip;
+      if (!matches(needle, [c.character, c.account, c.ip, c.target, c.text, c.channel])) continue;
+      const line = el('div', null, c.refused ? 'line bad' : 'line');
+      const t = el('span', clock(c.unix), 't');
+      t.title = stamp(c.unix);
+      line.appendChild(t);
+      const cell = el('span', null, 'tagcell');
+      cell.appendChild(el('span', c.channel, 'tag ' + (CHANNEL_TONE[c.channel] || 'dim')));
+      line.appendChild(cell);
+      const what = el('span', null, 'what');
+      const name = el('b', who);
+      name.title = (c.account ? 'account ' + c.account + ', ' : '') + c.ip;
+      what.appendChild(name);
+      if (c.target) what.appendChild(document.createTextNode(' → ' + c.target));
+      what.appendChild(document.createTextNode(': ' + c.text));
+      if (c.refused) what.appendChild(el('span', '  (dropped: ' + reason(c.refused) + ')', 'dim'));
+      if (role === 'admin' && (c.character || c.account)) {
+        what.appendChild(document.createTextNode(' '));
+        what.appendChild(button('mute', () => muteDialog(c.character ? 'character' : 'account', c.character || c.account), 'link dim'));
+      }
+      line.appendChild(what);
+      feed.appendChild(line);
+      shown += 1;
+    }
+    if (!shown) feed.appendChild(el('p', 'No chat lines.', 'none'));
+    clear($('chat')).appendChild(feed);
   },
 
   async activity() {
@@ -808,6 +926,27 @@ function describe(e) {
       kind = 'login'; tag = ['refused', 'warn'];
       parts = [who(e.username), ' was refused at login from ', from(e.ip), ': ' + reason(e.reason)];
       break;
+    case 'character_entered':
+      kind = 'login'; tag = ['enter', 'good'];
+      parts = [who(e.character), ' entered the world' + (e.username ? ' (account ' + e.username + ')' : '') + ' from ', from(e.ip)];
+      break;
+    case 'chat_refused':
+      kind = 'trouble'; tag = ['chat', 'warn'];
+      parts = ['A ' + e.channel + ' chat line from ', who(e.character || e.username || e.ip), ' was dropped: ' + reason(e.reason)];
+      break;
+    case 'muted':
+      kind = 'ban'; tag = ['mute', 'bad'];
+      parts = [(e.mute.kind === 'account' ? 'Account ' : 'Character '), who(e.mute.name), ' muted by ' + e.mute.by + ' '
+        + until(e.mute.expires_unix).replace(/^in /, 'for ') + (e.mute.reason ? ': ' + e.mute.reason : '')];
+      break;
+    case 'unmuted':
+      kind = 'ban'; tag = ['lifted', 'good'];
+      parts = ['Mute on ', who(e.name), ' lifted by ' + e.by];
+      break;
+    case 'mute_expired':
+      kind = 'ban'; tag = ['expired', 'dim'];
+      parts = ['Mute on ', who(e.name), ' ran out'];
+      break;
     case 'banned':
       kind = 'ban'; tag = ['ban', 'bad'];
       parts = [from(e.ban.target), ' banned by ' + e.ban.by + ' ' + until(e.ban.expires_unix).replace(/^in /, 'for ')
@@ -883,6 +1022,7 @@ function frame(s) {
       + ago(m.since_unix) + (m.note ? ': "' + m.note + '"' : '.');
   }
   $('nav-players').textContent = s.stats.connections ? num(s.stats.connections) : '';
+  $('nav-chat').textContent = s.mutes ? num(s.mutes) + ' muted' : '';
   const bans = s.bans + s.account_bans;
   $('nav-bans').textContent = bans ? num(bans) : '';
   $('version').textContent = 'v' + s.version;
@@ -942,6 +1082,8 @@ function signOut(message) {
   $('signin-error').textContent = message || '';
   state.events = [];
   state.lastSeq = 0;
+  state.chatLines = [];
+  state.chatSeq = 0;
   state.names = null;
 }
 
@@ -981,6 +1123,13 @@ window.addEventListener('hashchange', () => {
 segment('range', 'minutes', state.minutes, (v) => { state.minutes = parseInt(v, 10); });
 segment('players-view', 'view', state.playersView, (v) => { state.playersView = v; });
 segment('bans-view', 'view', state.bansView, (v) => { state.bansView = v; });
+segment('chat-view', 'view', state.chatView, (v) => { state.chatView = v; });
+$('new-mute').addEventListener('click', () => muteDialog('character', ''));
+$('chat-pause').addEventListener('click', () => {
+  state.paused = !state.paused;
+  $('chat-pause').textContent = state.paused ? 'Resume' : 'Pause';
+  $('activity-pause').textContent = state.paused ? 'Resume' : 'Pause';
+});
 
 document.querySelectorAll('#activity-kinds button').forEach((b) => {
   b.classList.add('on');
@@ -991,7 +1140,7 @@ document.querySelectorAll('#activity-kinds button').forEach((b) => {
   });
 });
 
-['players-filter', 'bans-filter', 'activity-filter', 'traffic-filter'].forEach((id) => {
+['players-filter', 'bans-filter', 'chat-filter', 'activity-filter', 'traffic-filter'].forEach((id) => {
   $(id).addEventListener('input', refresh);
 });
 $('traffic-refused').addEventListener('change', refresh);
@@ -999,6 +1148,7 @@ $('traffic-refused').addEventListener('change', refresh);
 $('activity-pause').addEventListener('click', () => {
   state.paused = !state.paused;
   $('activity-pause').textContent = state.paused ? 'Resume' : 'Pause';
+  $('chat-pause').textContent = state.paused ? 'Resume' : 'Pause';
 });
 
 $('new-ban').addEventListener('click', () => banDialog(state.bansView === 'accounts' ? 'account' : 'address', ''));

@@ -31,6 +31,8 @@ pub(crate) struct Stats {
     pub login_failures: AtomicU64,
     pub login_refusals: AtomicU64,
     pub upstream_failures: AtomicU64,
+    pub chat_lines: AtomicU64,
+    pub chat_refused: AtomicU64,
     from_client: Box<[AtomicU64]>,
     from_server: Box<[AtomicU64]>,
     refused: Box<[AtomicU64]>,
@@ -62,6 +64,8 @@ impl Stats {
             login_failures: AtomicU64::new(0),
             login_refusals: AtomicU64::new(0),
             upstream_failures: AtomicU64::new(0),
+            chat_lines: AtomicU64::new(0),
+            chat_refused: AtomicU64::new(0),
             from_client: zeroed(OPCODES),
             from_server: zeroed(OPCODES),
             refused: zeroed(OPCODES),
@@ -137,6 +141,8 @@ impl Stats {
             login_failures: get(&self.login_failures),
             login_refusals: get(&self.login_refusals),
             upstream_failures: get(&self.upstream_failures),
+            chat_lines: get(&self.chat_lines),
+            chat_refused: get(&self.chat_refused),
         }
     }
 
@@ -207,6 +213,10 @@ pub struct StatsSnapshot {
     pub login_refusals: u64,
     /// Connections that could not reach the server.
     pub upstream_failures: u64,
+    /// Chat lines clients sent.
+    pub chat_lines: u64,
+    /// Chat lines the chat rules dropped.
+    pub chat_refused: u64,
 }
 
 /// One opcode's counters.

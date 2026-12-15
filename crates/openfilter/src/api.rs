@@ -39,6 +39,7 @@ use axum::{Extension, Json, Router};
 use futures_util::Stream;
 use openfilter_core::accounts::account_name_problem;
 use openfilter_core::bucket::{Rate, TokenBucket};
+use openfilter_core::chat::MuteKind;
 use openfilter_core::net::{any_contains, canonical, Cidr};
 use openfilter_proxy::Hub;
 use serde::{Deserialize, Serialize};
@@ -240,6 +241,9 @@ impl Admin {
             )
             .route("/accounts", get(accounts))
             .route("/accounts/{name}/sessions", delete(kick_account))
+            .route("/characters/{name}/sessions", delete(kick_character))
+            .route("/chat", get(chat))
+            .route("/mutes", get(mutes).post(mute).delete(unmute))
             .route("/maintenance", get(maintenance).put(set_maintenance))
             .route("/metrics", get(metrics))
             .route("/history", get(history))
@@ -365,6 +369,7 @@ async fn status(State(admin): State<Arc<Admin>>) -> Response {
         "listeners": listeners,
         "bans": admin.hub.bans().len(),
         "account_bans": admin.hub.account_bans().len(),
+        "mutes": admin.hub.mutes().len(),
         "maintenance": admin.hub.maintenance(),
         "packs": admin.packs.len(),
         "answers": {
@@ -547,6 +552,112 @@ async fn unban_account(
         Json(json!({ "unbanned": query.account })).into_response()
     } else {
         error(StatusCode::NOT_FOUND, "no ban on that account")
+    }
+}
+
+async fn kick_character(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    Path(name): Path<String>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    match admin.hub.kick_character(&name, &identity.name) {
+        0 => error(StatusCode::NOT_FOUND, "that character is not in the world"),
+        kicked => Json(json!({ "kicked": kicked })).into_response(),
+    }
+}
+
+/// The most chat lines one request lists.
+const MAX_CHAT: usize = 1000;
+
+async fn chat(State(admin): State<Arc<Admin>>, Query(query): Query<EventsQuery>) -> Response {
+    let limit = query.limit.unwrap_or(200).clamp(1, MAX_CHAT);
+    let lines = match query.after {
+        Some(after) => admin.hub.chat_after(after, limit),
+        None => admin.hub.recent_chat(limit),
+    };
+    let rules = admin.hub.chat_config();
+    Json(json!({
+        "lines": lines,
+        "logging": { "public": rules.log, "private": rules.log && rules.log_private },
+    }))
+    .into_response()
+}
+
+async fn mutes(State(admin): State<Arc<Admin>>) -> Response {
+    Json(json!({ "mutes": admin.hub.mutes() })).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MuteRequest {
+    /// `account` or `character`.
+    kind: MuteKind,
+    /// The account's or the character's name.
+    name: String,
+    /// Why. The player is not shown it.
+    #[serde(default)]
+    reason: String,
+    /// For how long (omit: until lifted).
+    duration_secs: Option<u64>,
+}
+
+async fn mute(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    body: Result<Json<MuteRequest>, JsonRejection>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    let Json(request) = match body {
+        Ok(body) => body,
+        Err(e) => return error(e.status(), &e.body_text()),
+    };
+    if request.duration_secs == Some(0) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "duration_secs must be above 0 (leave it out to mute until lifted)",
+        );
+    }
+    let reason: String = request
+        .reason
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_REASON)
+        .collect();
+    match admin.hub.mute(
+        request.kind,
+        request.name.trim(),
+        reason.trim(),
+        &identity.name,
+        request.duration_secs,
+    ) {
+        Ok(placed) => (StatusCode::CREATED, Json(json!({ "mute": placed }))).into_response(),
+        Err(why) => error(StatusCode::BAD_REQUEST, &why),
+    }
+}
+
+#[derive(Deserialize)]
+struct UnmuteQuery {
+    kind: MuteKind,
+    name: String,
+}
+
+async fn unmute(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    Query(query): Query<UnmuteQuery>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    if admin.hub.unmute(query.kind, &query.name, &identity.name) {
+        Json(json!({ "unmuted": query.name })).into_response()
+    } else {
+        error(StatusCode::NOT_FOUND, "no mute on that name")
     }
 }
 
@@ -786,6 +897,20 @@ fn metrics_text(admin: &Admin) -> String {
     );
     metric(
         m,
+        "chat_lines_total",
+        "counter",
+        "Chat lines clients sent.",
+        &one(s.chat_lines),
+    );
+    metric(
+        m,
+        "chat_refused_total",
+        "counter",
+        "Chat lines the chat rules dropped.",
+        &one(s.chat_refused),
+    );
+    metric(
+        m,
         "upstream_failures_total",
         "counter",
         "Connections that could not reach the server.",
@@ -920,9 +1045,10 @@ async fn reload(
         let policy = new.policy(admin.packs_answer.clone())?;
         let gate = new.gate()?;
         let accounts = new.accounts()?;
-        Ok((warnings, policy, gate, accounts))
+        let chat = new.chat()?;
+        Ok((warnings, policy, gate, accounts, chat))
     });
-    let (warnings, policy, gate, accounts) = match checked {
+    let (warnings, policy, gate, accounts, chat) = match checked {
         Ok(parts) => parts,
         // Nothing is changed: the running configuration stays in force.
         Err(e) => return error(StatusCode::UNPROCESSABLE_ENTITY, &e.0),
@@ -953,11 +1079,13 @@ async fn reload(
         running.session = new.session.clone();
         running.strikes = new.strikes.clone();
         running.accounts = new.accounts.clone();
+        running.chat = new.chat.clone();
         running.opcodes = new.opcodes.clone();
         running.theme = new.theme.clone();
         running.server = new.server.clone();
     }
     admin.hub.set_accounts(accounts);
+    admin.hub.set_chat(chat);
     admin.hub.reload(policy, gate, &identity.name);
     Json(json!({
         "reloaded": true,
@@ -1381,6 +1509,71 @@ role = "read"
         let (status, _, _) = call(&rig, kick(READER)).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         let (status, _, _) = call(&rig, kick(ADMIN)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn mutes_are_placed_listed_and_lifted() {
+        let rig = rig("mutes");
+        let post = |token, body| Call {
+            method: Method::POST,
+            path: "/api/v1/mutes",
+            from: "127.0.0.1",
+            token: Some(token),
+            body: Some(body),
+        };
+        let (status, _, _) = call(&rig, post(READER, r#"{"kind":"account","name":"Pain"}"#)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _, body) = call(
+            &rig,
+            post(
+                ADMIN,
+                r#"{"kind":"character","name":" Tobi ","reason":"spam\n","duration_secs":600}"#,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["mute"]["kind"], "character");
+        assert_eq!(body["mute"]["name"], "Tobi");
+        assert_eq!(body["mute"]["reason"], "spam");
+        assert_eq!(body["mute"]["by"], "owner");
+        for bad in [
+            r#"{"kind":"account","name":""}"#,
+            r#"{"kind":"guild","name":"x"}"#,
+            r#"{"kind":"account","name":"x","duration_secs":0}"#,
+            r#"{"kind":"account","name":"x","until":5}"#,
+        ] {
+            let (status, _, _) = call(&rig, post(ADMIN, bad)).await;
+            assert!(status.is_client_error(), "{bad}: {status}");
+        }
+        let (_, _, body) = call(&rig, get_as("/api/v1/mutes", READER)).await;
+        assert_eq!(body["mutes"].as_array().unwrap().len(), 1);
+        let (_, _, body) = call(&rig, get_as("/api/v1/status", READER)).await;
+        assert_eq!(body["mutes"], 1);
+
+        let lift = |token, path| Call {
+            method: Method::DELETE,
+            path,
+            from: "127.0.0.1",
+            token: Some(token),
+            body: None,
+        };
+        // An account's mute is not the character's.
+        let (status, _, _) = call(&rig, lift(ADMIN, "/api/v1/mutes?kind=account&name=Tobi")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _, _) =
+            call(&rig, lift(READER, "/api/v1/mutes?kind=character&name=tobi")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _, _) =
+            call(&rig, lift(ADMIN, "/api/v1/mutes?kind=character&name=tobi")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(rig.hub.mutes().is_empty());
+
+        let (status, _, body) = call(&rig, get_as("/api/v1/chat", READER)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["lines"], json!([]));
+        assert_eq!(body["logging"]["public"], false);
+        let (status, _, _) = call(&rig, lift(ADMIN, "/api/v1/characters/Tobi/sessions")).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
 

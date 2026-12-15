@@ -113,6 +113,23 @@ ban_secs = 900
 # accounts = ["YourGmAccount"]
 # allow = ["203.0.113.10", "198.51.100.0/24"]
 
+# --------------------------------------------------------------------- chat
+# What is done with the chat players send. Nothing is read or kept unless you
+# ask for it here. Mutes are placed from the panel or POST /api/v1/mutes.
+[chat]
+# Keep public chat (all, global, stall) for the panel's Chat page.
+# log = true
+# Keep whispers, party, guild, union and academy chat too. Think before you
+# turn this on: tell your players that private chat is read.
+# log_private = false
+# A line containing one of these is dropped. Matched anywhere in the text,
+# without regard to case.
+# blocked_words = ["gold4sale", "cheap silk"]
+# The most characters a line may have (0: no limit of the filter's).
+# max_chars = 200
+# To limit how fast a player may chat, add [[opcode]] rules for 0x00A5 (chat)
+# and 0x00A8 (global chat) with a `rate`.
+
 # ------------------------------------------------------------------- opcode
 # One rule per opcode: an action, a rate, a size range.
 [[opcode]]
@@ -227,3 +244,5 @@ level = "info"
 # one before, so at most twice that is kept. Changing these needs a restart.
 # events_file = "state/events.jsonl"
 # events_max_mb = 64
+# The chat log on disk, kept the same way (what is logged is set in [chat]).
+# chat_file = "state/chat.jsonl"

@@ -12,11 +12,13 @@ use openfilter_core::accounts::{
     account_key, AccountBan, Accounts, AccountsConfig, LoginRefusal, Maintenance,
 };
 use openfilter_core::bucket::{Rate, TokenBucket};
+use openfilter_core::chat::{Channel, ChatConfig, ChatRules, Mute, MuteKind};
 use openfilter_core::event::Event;
 use openfilter_core::gate::{Ban, GateConfig, Gatekeeper, Reject};
 use openfilter_core::guard::RefusedLogin;
 use openfilter_core::inspect::{Inspector, InspectorFactory};
 use openfilter_core::net::{any_contains, canonical, Cidr};
+use openfilter_core::opensro::ChatSent;
 use openfilter_core::policy::Policy;
 use serde::Serialize;
 use tokio::sync::{broadcast, Notify};
@@ -73,6 +75,8 @@ pub struct SessionInfo {
     pub authenticated: bool,
     /// The account's user name, once logged in.
     pub username: Option<String>,
+    /// The character in the world on it, once one has entered.
+    pub character: Option<String>,
     /// Frames the client has sent.
     pub client_frames: u64,
     /// Bytes the client has sent.
@@ -102,6 +106,8 @@ pub(crate) struct SessionShared {
     pub kick: Notify,
     /// Who asked, once somebody has.
     pub kicked_by: Mutex<Option<String>>,
+    /// The character in the world on it.
+    pub character: Mutex<Option<String>>,
 }
 
 impl SessionShared {
@@ -114,6 +120,7 @@ impl SessionShared {
             opened_unix: self.opened_unix,
             authenticated: self.authenticated.load(Ordering::Relaxed),
             username: lock(&self.username).clone(),
+            character: lock(&self.character).clone(),
             client_frames: self.client_frames.load(Ordering::Relaxed),
             client_bytes: self.client_bytes.load(Ordering::Relaxed),
             server_frames: self.server_frames.load(Ordering::Relaxed),
@@ -148,6 +155,47 @@ pub struct Hub {
     account_bans_path: Option<PathBuf>,
     account_bans_dirty: AtomicBool,
     maintenance_path: Option<PathBuf>,
+    chat: Mutex<ChatRules>,
+    chat_log: Mutex<ChatLog>,
+    chat_tx: broadcast::Sender<ChatEntry>,
+    mutes_path: Option<PathBuf>,
+    mutes_dirty: AtomicBool,
+}
+
+/// The mutes' file: beside the bans'.
+const MUTES_FILE: &str = "mutes.json";
+/// How many chat lines are kept in memory for the chat log.
+const CHAT_RING: usize = 5000;
+
+struct ChatLog {
+    next_seq: u64,
+    ring: VecDeque<ChatEntry>,
+}
+
+/// One chat line a client sent, as the chat log keeps it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ChatEntry {
+    /// The line's number: rises by one a line.
+    pub seq: u64,
+    /// When, in Unix seconds.
+    pub unix: u64,
+    /// The connection it came from.
+    pub session: u64,
+    /// The client's address.
+    pub ip: IpAddr,
+    /// The account.
+    pub account: Option<String>,
+    /// The character, when it has entered the world.
+    pub character: Option<String>,
+    /// The channel.
+    pub channel: Channel,
+    /// Who a whisper is for; empty otherwise.
+    pub target: String,
+    /// The text.
+    pub text: String,
+    /// Why the chat rules dropped it (`chat_muted`, `chat_word`,
+    /// `chat_length`); `None` when it was sent on to the server.
+    pub refused: Option<&'static str>,
 }
 
 /// The account bans' file: beside the address bans'.
@@ -218,7 +266,21 @@ impl Hub {
         if let Some(path) = &maintenance_path {
             accounts.set_maintenance(store::load_value::<Maintenance>(path)?);
         }
+        let mutes_path = bans_path.as_ref().map(|p| p.with_file_name(MUTES_FILE));
+        let mut chat = ChatRules::default();
+        if let Some(path) = &mutes_path {
+            let now = unix_now();
+            let loaded = store::load_bans::<Mute>(path)
+                .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+            for mute in loaded {
+                if !mute.expired(now) {
+                    // A name the file holds was accepted when it was placed.
+                    let _ = chat.mute(mute);
+                }
+            }
+        }
         let (event_tx, _) = broadcast::channel(EVENT_CHANNEL);
+        let (chat_tx, _) = broadcast::channel(EVENT_CHANNEL);
         Ok(Arc::new(Hub {
             started: Instant::now(),
             policy: RwLock::new(Arc::new(policy)),
@@ -241,7 +303,185 @@ impl Hub {
             account_bans_path,
             account_bans_dirty: AtomicBool::new(false),
             maintenance_path,
+            chat: Mutex::new(chat),
+            chat_log: Mutex::new(ChatLog {
+                next_seq: 1,
+                ring: VecDeque::new(),
+            }),
+            chat_tx,
+            mutes_path,
+            mutes_dirty: AtomicBool::new(false),
         }))
+    }
+
+    // --- chat ---
+
+    /// Puts chat rules in force: at start, and again at a reload. Mutes are
+    /// kept. The caller has validated them.
+    pub fn set_chat(&self, cfg: ChatConfig) {
+        lock(&self.chat).set_config(cfg);
+    }
+
+    /// The chat rules in force.
+    pub fn chat_config(&self) -> ChatConfig {
+        lock(&self.chat).config().clone()
+    }
+
+    /// A chat line a connection is sending: counted, put to the chat rules
+    /// and kept for the chat log when that is on. Returns whether it goes on
+    /// to the server.
+    pub(crate) fn chat(&self, shared: &SessionShared, line: &ChatSent) -> bool {
+        let account = lock(&shared.username).clone();
+        let character = lock(&shared.character).clone();
+        let channel = Channel::of(line.kind);
+        let (verdict, logged) = {
+            let rules = lock(&self.chat);
+            (
+                rules.check(account.as_deref(), character.as_deref(), line, unix_now()),
+                rules.logged(channel),
+            )
+        };
+        self.stats.chat_lines.fetch_add(1, Ordering::Relaxed);
+        let refused = verdict.err().map(|r| r.as_str());
+        if logged {
+            let entry = {
+                let mut log = lock(&self.chat_log);
+                let entry = ChatEntry {
+                    seq: log.next_seq,
+                    unix: unix_now(),
+                    session: shared.id,
+                    ip: shared.peer.ip(),
+                    account: account.clone(),
+                    character: character.clone(),
+                    channel,
+                    target: line.target.clone(),
+                    text: line.text.clone(),
+                    refused,
+                };
+                log.next_seq += 1;
+                if log.ring.len() == CHAT_RING {
+                    log.ring.pop_front();
+                }
+                log.ring.push_back(entry.clone());
+                entry
+            };
+            let _ = self.chat_tx.send(entry);
+        }
+        if let Some(reason) = refused {
+            self.stats.chat_refused.fetch_add(1, Ordering::Relaxed);
+            self.emit(Event::ChatRefused {
+                session: shared.id,
+                ip: shared.peer.ip(),
+                username: account,
+                character,
+                channel,
+                reason,
+            });
+        }
+        refused.is_none()
+    }
+
+    /// The chat lines numbered above `after`, oldest first, at most `limit`.
+    pub fn chat_after(&self, after: u64, limit: usize) -> Vec<ChatEntry> {
+        lock(&self.chat_log)
+            .ring
+            .iter()
+            .filter(|e| e.seq > after)
+            .take(limit)
+            .cloned()
+            .collect()
+    }
+
+    /// The most recent `limit` chat lines, oldest first.
+    pub fn recent_chat(&self, limit: usize) -> Vec<ChatEntry> {
+        let log = lock(&self.chat_log);
+        let skip = log.ring.len().saturating_sub(limit);
+        log.ring.iter().skip(skip).cloned().collect()
+    }
+
+    /// Chat lines as they are logged.
+    pub fn subscribe_chat(&self) -> broadcast::Receiver<ChatEntry> {
+        self.chat_tx.subscribe()
+    }
+
+    /// Mutes an account or a character: its chat is dropped until the mute
+    /// ends or is lifted. `Err` says why the name cannot be muted.
+    pub fn mute(
+        &self,
+        kind: MuteKind,
+        name: &str,
+        reason: &str,
+        by: &str,
+        duration_secs: Option<u64>,
+    ) -> Result<Mute, String> {
+        let now = unix_now();
+        let mute = Mute {
+            kind,
+            name: name.to_string(),
+            reason: reason.to_string(),
+            by: by.to_string(),
+            created_unix: now,
+            expires_unix: duration_secs.map(|d| now.saturating_add(d)),
+        };
+        lock(&self.chat).mute(mute.clone())?;
+        self.mutes_dirty.store(true, Ordering::Release);
+        self.emit(Event::Muted { mute: mute.clone() });
+        Ok(mute)
+    }
+
+    /// Lifts a mute. Returns whether there was one.
+    pub fn unmute(&self, kind: MuteKind, name: &str, by: &str) -> bool {
+        match lock(&self.chat).unmute(kind, name) {
+            Some(mute) => {
+                self.mutes_dirty.store(true, Ordering::Release);
+                self.emit(Event::Unmuted {
+                    kind,
+                    name: mute.name,
+                    by: by.to_string(),
+                });
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The mutes in force, the newest first.
+    pub fn mutes(&self) -> Vec<Mute> {
+        lock(&self.chat).mutes()
+    }
+
+    /// A character entered the world on a connection.
+    pub(crate) fn entered_world(&self, shared: &SessionShared, character: &str) {
+        *lock(&shared.character) = Some(character.to_string());
+        self.emit(Event::CharacterEntered {
+            session: shared.id,
+            ip: shared.peer.ip(),
+            username: lock(&shared.username).clone(),
+            character: character.to_string(),
+        });
+    }
+
+    /// Ends the connections a character is in the world on. Returns how
+    /// many.
+    pub fn kick_character(&self, character: &str, by: &str) -> usize {
+        let key = account_key(character);
+        let covered: Vec<Arc<SessionShared>> = lock(&self.sessions)
+            .values()
+            .filter(|s| {
+                lock(&s.character)
+                    .as_deref()
+                    .is_some_and(|c| account_key(c) == key)
+            })
+            .cloned()
+            .collect();
+        for shared in &covered {
+            self.kick_shared(shared, by);
+            self.emit(Event::Kicked {
+                session: shared.id,
+                by: by.to_string(),
+            });
+        }
+        covered.len()
     }
 
     /// Puts account rules in force: at start, and again at a reload. Who is
@@ -345,6 +585,7 @@ impl Hub {
             violations: AtomicU64::new(0),
             kick: Notify::new(),
             kicked_by: Mutex::new(None),
+            character: Mutex::new(None),
         });
         lock(&self.sessions).insert(shared.id, Arc::clone(&shared));
         self.emit(Event::SessionOpened {
@@ -696,6 +937,16 @@ impl Hub {
                 account: ban.account,
             });
         }
+        let expired = lock(&self.chat).sweep(unix_now());
+        if !expired.is_empty() {
+            self.mutes_dirty.store(true, Ordering::Release);
+        }
+        for mute in expired {
+            self.emit(Event::MuteExpired {
+                kind: mute.kind,
+                name: mute.name,
+            });
+        }
         if let Err(e) = self.persist() {
             tracing::error!(error = %e, "the bans could not be written to disk");
         }
@@ -721,7 +972,15 @@ impl Hub {
             }
             _ => Ok(()),
         };
-        addresses.and(accounts)
+        let mutes = match &self.mutes_path {
+            Some(path) if self.mutes_dirty.swap(false, Ordering::AcqRel) => {
+                store::save_bans(path, &self.mutes()).inspect_err(|_| {
+                    self.mutes_dirty.store(true, Ordering::Release);
+                })
+            }
+            _ => Ok(()),
+        };
+        addresses.and(accounts).and(mutes)
     }
 
     // --- counters and events ---
@@ -787,6 +1046,8 @@ impl Hub {
             | Event::AccountBanExpired { .. }
             | Event::LoginRefused { .. }
             | Event::Maintenance { .. }
+            | Event::Muted { .. }
+            | Event::Unmuted { .. }
             | Event::Kicked { .. }
             | Event::Reloaded { .. } => tracing::info!(event = ?stamped.event, "event"),
             _ => tracing::debug!(event = ?stamped.event, "event"),

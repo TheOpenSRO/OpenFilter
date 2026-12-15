@@ -9,10 +9,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use openfilter_core::accounts::{AccountsConfig, FailurePolicy, Restriction};
+use openfilter_core::chat::{Channel, ChatConfig, MuteKind};
 use openfilter_core::gate::GateConfig;
 use openfilter_core::opensro::{
-    PackManifest, OP_CLIENT_PACKS, OP_CLIENT_PACKS_REQUEST, OP_GATEWAY_LOGIN, OP_GATEWAY_LOGIN_ACK,
-    OP_LOGIN, OP_LOGIN_RESULT,
+    PackManifest, OP_CHAT_GLOBAL, OP_CHAT_SEND, OP_CLIENT_PACKS, OP_CLIENT_PACKS_REQUEST,
+    OP_GATEWAY_LOGIN, OP_GATEWAY_LOGIN_ACK, OP_LOGIN, OP_LOGIN_RESULT, OP_START, OP_START_RESULT,
 };
 use openfilter_core::policy::{Action, OpcodeRule, Policy, StrikePolicy};
 use openfilter_proxy::{serve, Hub, ListenerConfig, Mode};
@@ -119,6 +120,8 @@ async fn start_upstream(framed: bool) -> Upstream {
                                 Some(Frame::new(OP_GATEWAY_LOGIN_ACK, payload).unwrap())
                             }
                             ECHO => Some(Frame::new(ECHO_REPLY, frame.payload()).unwrap()),
+                            // Any character enters the world.
+                            OP_START => Some(Frame::new(OP_START_RESULT, &[1]).unwrap()),
                             _ => None,
                         };
                         if let Some(reply) = reply {
@@ -1025,6 +1028,136 @@ async fn an_account_is_kicked_from_every_connection_it_holds() {
     other.send(ECHO, &[1]).await;
     assert_eq!(other.recv().await.unwrap().opcode(), ECHO_REPLY);
     assert_eq!(rig.hub.kick_account("PAIN", "owner"), 0);
+}
+
+fn one_string(s: &str) -> Vec<u8> {
+    let mut p = (s.len() as u16).to_le_bytes().to_vec();
+    p.extend_from_slice(s.as_bytes());
+    p
+}
+
+/// A chat line of type `kind` as a client sends it.
+fn chat_payload(kind: u8, target: &str, text: &str) -> Vec<u8> {
+    let mut p = vec![kind, 0];
+    p.extend(one_string(target));
+    p.extend(one_string(text));
+    p
+}
+
+#[tokio::test]
+async fn chat_is_logged_filtered_and_muted_by_character() {
+    let rig = rig(Policy::default()).await;
+    rig.hub.set_chat(ChatConfig {
+        log: true,
+        blocked_words: vec!["gold4sale".into()],
+        ..ChatConfig::default()
+    });
+    let mut c = Client::connect(rig.addr).await;
+    c.send(OP_LOGIN, &login_payload("Pain", "hunter2")).await;
+    c.recv().await.unwrap();
+    c.send(OP_START, &one_string("Nagato")).await;
+    assert_eq!(c.recv().await.unwrap().opcode(), OP_START_RESULT);
+    let hub = Arc::clone(&rig.hub);
+    eventually("the character to be known", move || {
+        hub.sessions()
+            .iter()
+            .any(|s| s.character.as_deref() == Some("Nagato"))
+    })
+    .await;
+    assert!(rig.hub.recent_events(50).iter().any(|e| {
+        let v = serde_json::to_value(e).unwrap();
+        v["type"] == "character_entered" && v["character"] == "Nagato" && v["username"] == "Pain"
+    }));
+
+    let reached = |rig: &Rig, text: &str| {
+        let bytes = rig.upstream.received.lock().unwrap();
+        bytes.windows(text.len()).any(|w| w == text.as_bytes())
+    };
+    // An echo after each line shows the filter has dealt with the line.
+    async fn settle(c: &mut Client) {
+        c.send(ECHO, &[1]).await;
+        assert_eq!(c.recv().await.unwrap().opcode(), ECHO_REPLY);
+    }
+
+    c.send(OP_CHAT_SEND, &chat_payload(0x01, "", "hello world"))
+        .await;
+    c.send(OP_CHAT_SEND, &chat_payload(0x01, "", "buy GOLD4SALE now"))
+        .await;
+    // A whisper goes on, and is not logged: private chat was not asked for.
+    c.send(OP_CHAT_SEND, &chat_payload(0x02, "Konan", "psst secret"))
+        .await;
+    let mut global = 3i64.to_le_bytes().to_vec();
+    global.extend(one_string("wts sword"));
+    c.send(OP_CHAT_GLOBAL, &global).await;
+    settle(&mut c).await;
+    assert!(reached(&rig, "hello world"));
+    assert!(!reached(&rig, "GOLD4SALE"));
+    assert!(reached(&rig, "psst secret"));
+    assert!(reached(&rig, "wts sword"));
+
+    let lines = rig.hub.recent_chat(10);
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert_eq!(lines[0].text, "hello world");
+    assert_eq!(lines[0].account.as_deref(), Some("Pain"));
+    assert_eq!(lines[0].character.as_deref(), Some("Nagato"));
+    assert_eq!(lines[0].channel, Channel::All);
+    assert_eq!(lines[0].refused, None);
+    assert_eq!(lines[1].refused, Some("chat_word"));
+    assert_eq!(lines[2].channel, Channel::Global);
+    assert_eq!(rig.hub.chat_after(lines[1].seq, 10).len(), 1);
+
+    // Muted by character: nothing it says goes on, and it stays connected.
+    rig.hub
+        .mute(MuteKind::Character, "nagato", "spam", "owner", Some(600))
+        .unwrap();
+    c.send(OP_CHAT_SEND, &chat_payload(0x01, "", "can you hear me"))
+        .await;
+    settle(&mut c).await;
+    assert!(!reached(&rig, "can you hear me"));
+    assert_eq!(rig.hub.recent_chat(1)[0].refused, Some("chat_muted"));
+    assert!(rig.hub.unmute(MuteKind::Character, "Nagato", "owner"));
+    c.send(OP_CHAT_SEND, &chat_payload(0x01, "", "back again"))
+        .await;
+    settle(&mut c).await;
+    assert!(reached(&rig, "back again"));
+
+    let stats = rig.hub.stats();
+    assert_eq!(stats.chat_lines, 6);
+    assert_eq!(stats.chat_refused, 2);
+
+    // A frame that is not chat's shape is the server's to refuse.
+    c.send(OP_CHAT_SEND, &[1]).await;
+    settle(&mut c).await;
+    assert_eq!(rig.hub.stats().chat_lines, 6);
+
+    assert_eq!(rig.hub.kick_character("NAGATO", "owner"), 1);
+    c.expect_closed().await;
+}
+
+#[tokio::test]
+async fn mutes_are_written_and_read_back() {
+    let dir = std::env::temp_dir().join(format!("openfilter-e2e-mutes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("bans.json");
+    {
+        let hub = Hub::new(Policy::default(), GateConfig::default(), Some(path.clone())).unwrap();
+        hub.mute(MuteKind::Account, "Pain", "spam", "owner", None)
+            .unwrap();
+        hub.mute(MuteKind::Character, "Tobi", "", "owner", Some(3600))
+            .unwrap();
+        assert!(hub.mute(MuteKind::Account, "", "", "owner", None).is_err());
+        hub.housekeeping();
+    }
+    let hub = Hub::new(Policy::default(), GateConfig::default(), Some(path)).unwrap();
+    let mutes = hub.mutes();
+    assert_eq!(mutes.len(), 2);
+    assert!(mutes
+        .iter()
+        .any(|m| m.kind == MuteKind::Account && m.name == "Pain" && m.reason == "spam"));
+    assert!(mutes
+        .iter()
+        .any(|m| m.kind == MuteKind::Character && m.name == "Tobi" && m.expires_unix.is_some()));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]

@@ -31,6 +31,8 @@ else is claimed. Each document marks its statements **BUILT**, **DECIDED**,
 | Strikes: repeated violations end the connection and ban the address | BUILT |
 | Login tracking: account name per connection (never the password) | BUILT |
 | Account rules: account bans (timed or until lifted, shown to the player), accounts tied to addresses (GM whitelist), logins per account, accounts per address, bans for repeated wrong passwords | BUILT |
+| Chat: a chat log (public, and private if asked), a word filter, a length limit, mutes by account or character | BUILT |
+| Character names per connection; kick by character | BUILT |
 | Maintenance mode: players kept out with the game's own message, staff let in, no server restart | BUILT |
 | Block lists from files (`deny_files`) | BUILT |
 | Stats: counters, per-opcode counts, live session and account lists, event history, an events file, Prometheus metrics | BUILT |

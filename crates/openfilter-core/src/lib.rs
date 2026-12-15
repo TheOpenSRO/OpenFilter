@@ -23,6 +23,7 @@
 
 pub mod accounts;
 pub mod bucket;
+pub mod chat;
 pub mod event;
 pub mod gate;
 pub mod guard;

@@ -36,6 +36,11 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | DELETE | `/account-bans?account=...` | admin | lift an account's ban |
 | GET | `/accounts` | read | accounts logged in, with their connections |
 | DELETE | `/accounts/{name}/sessions` | admin | end every connection of an account |
+| DELETE | `/characters/{name}/sessions` | admin | end the connection a character is in the world on |
+| GET | `/chat` | read | the chat log (`?after=<seq>&limit=<n>`, at most 1000) |
+| GET | `/mutes` | read | mutes in force |
+| POST | `/mutes` | admin | mute an account or a character |
+| DELETE | `/mutes?kind=...&name=...` | admin | lift a mute |
 | GET | `/maintenance` | read | whether maintenance is on |
 | PUT | `/maintenance` | admin | turn maintenance on or off |
 | GET | `/metrics` | read | the counters in Prometheus' text format |
@@ -78,7 +83,7 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 ```json
 {"sessions": [{
   "id": 17, "listener": "game", "ip": "198.51.100.4", "port": 51234,
-  "opened_unix": 1797297000, "authenticated": true, "username": "Pain",
+  "opened_unix": 1797297000, "authenticated": true, "username": "Pain", "character": "Nagato",
   "client_frames": 420, "client_bytes": 9000,
   "server_frames": 800, "server_bytes": 64000, "violations": 0
 }]}
@@ -122,6 +127,41 @@ without passing the filter.
 One entry per account, names matched without regard to case, in name order.
 `DELETE /accounts/Pain/sessions` ends those connections and answers
 `{"kicked": 2}`, or `404` when the account is not logged in.
+
+### `GET /chat`
+
+```json
+{"lines": [{"seq": 12, "unix": 1797297565, "session": 17, "ip": "198.51.100.4",
+  "account": "Pain", "character": "Nagato", "channel": "all", "target": "",
+  "text": "hello world", "refused": null}],
+ "logging": {"public": true, "private": false}}
+```
+
+The chat players sent, oldest first; pass the last `seq` as `after` to
+continue. Nothing is kept unless `[chat] log = true`, and private channels
+(`whisper`, `party`, `guild`, `union`, `academy`) only with `log_private = true`
+as well; `logging` says which is on. `channel` is one of those or `all`,
+`global`, `stall`, `notice`, `other`. `refused` is why the chat rules dropped
+the line (`chat_muted`, `chat_word`, `chat_length`), or `null` when it went on
+to the server: the server may still have refused it for its own reasons. The
+text is cut at 512 characters. The last 5,000 lines are kept in memory; with
+`[log] chat_file` they are also appended to a file, as the events are.
+
+### `POST /mutes`
+
+```json
+{"kind": "character", "name": "Nagato", "reason": "spam", "duration_secs": 3600}
+```
+
+`kind` is `character` or `account` (every character of the account).
+`duration_secs` is optional; without it the mute holds until lifted. Chat from
+a muted account or character is dropped by the filter: it stays connected and
+is told nothing. Answers `201` with `{"mute": {...}}`. Mutes are kept in
+`mutes.json` in the state folder. `DELETE /mutes?kind=character&name=Nagato`
+lifts one.
+
+The filter learns a character's name when it enters the world; a character
+mute does not apply before that.
 
 ### `PUT /maintenance`
 
@@ -183,7 +223,10 @@ Types: `session_opened`, `session_closed`, `rejected`, `violation`, `login`,
 (the filter refused the login: `reason` is `account_banned`,
 `account_address`, `account_sessions`, `address_accounts` or `maintenance`),
 `banned`, `unbanned`, `ban_expired`, `account_banned`, `account_unbanned`,
-`account_ban_expired`, `kicked`, `maintenance` (turned on or off: `on`, `by`,
+`account_ban_expired`, `character_entered` (a character entered the world:
+`username`, `character`), `chat_refused` (the chat rules dropped a line:
+`channel`, `reason`; the text is only in the chat log), `muted`, `unmuted`,
+`mute_expired`, `kicked`, `maintenance` (turned on or off: `on`, `by`,
 `kicked`), `reloaded`. `seq` rises by one
 per event; pass the last one seen as `after` to continue. The history keeps the
 most recent 2,000. An event never carries a payload, a password or a token.

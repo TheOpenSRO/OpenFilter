@@ -9,7 +9,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use openfilter_proxy::Stamped;
+use serde::Serialize;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tokio::sync::{broadcast, watch};
 
@@ -82,8 +82,8 @@ async fn stopped(shutdown: &mut watch::Receiver<bool>) {
 /// events of the filter's own stopping are in the file too. An error is
 /// logged once and writing goes on at the next event: a full disk must not
 /// stop the filter.
-pub async fn run(
-    mut events: broadcast::Receiver<Stamped>,
+pub async fn run<T: Serialize + Clone>(
+    mut events: broadcast::Receiver<T>,
     mut file: EventFile,
     mut shutdown: watch::Receiver<bool>,
 ) {

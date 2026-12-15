@@ -88,6 +88,26 @@ A wrong password is recognised by `0xA102` `[2, 1, ..]`, and for the older
 login by the words OpenSRO's server writes (`LegacyReason`,
 `server/internal/session/loginservice.go`): "invalid username or password".
 
+After login the filter reads, and never changes (BUILT):
+
+| Message | Layout | From |
+| --- | --- | --- |
+| `0x7001` enter the world | `string name` | `StartRequest`, `server/internal/session/lobby.go` |
+| `0xB001` its answer | `[1]`, or `[2, u16 code]` | `StartResult`, the same file |
+| `0x0020` enter the world | `string name`, nothing after it | `EnterWorldRequest`, `server/internal/session/world.go` |
+| `0x0021` its answer | first byte not zero: entered | `EnterWorldResult`, the same file |
+| `0x00A5` chat | `u8 type, u8 index, string target, string message` | `ChatSendRequest`, `server/internal/session/chat.go` |
+| `0x00A8` global chat | 8-byte inventory slot, `string message` | `ChatGlobalRequest`, the same file |
+
+The chat types are OpenSRO's (`ChatAll` 0x01, `ChatWhisper` 0x02, `ChatAllGM`
+0x03, `ChatParty` 0x04, `ChatGuild` 0x05, `ChatGlobal` 0x06, `ChatNotice`
+0x07, `ChatStall` 0x09, `ChatUnion` 0x0b, `ChatAcademy` 0x10). A character's
+name is taken as known only once the server's answer says it entered. A chat
+line the filter's rules refuse is dropped, not answered: the filter writes
+nothing into the stream of a connection that is in the game (DECIDED, at
+OpenSRO's request; notices and the like are to go through the server's
+control API when it exists).
+
 Account names are matched without regard to ASCII case. OpenSRO's account
 store matches a name exactly (`server/internal/account/sqlstore.go`), so two
 accounts that differ only in case are one account to the filter's rules.

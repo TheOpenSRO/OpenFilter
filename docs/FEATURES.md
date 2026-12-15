@@ -67,7 +67,7 @@ do, not how; nothing here was taken from their code.
 | Metrics for Prometheus | BUILT | `/metrics`, text format, behind a token like every other route |
 | Ban by address or range, timed or until lifted | BUILT | kept across restarts |
 | Ban by account | BUILT | timed or until lifted, kept across restarts; the login is refused before it reaches the server and the player is shown the reason and the end time. The filter's own list, not the server's account store |
-| Ban by character | PROPOSED | needs the character a connection selects, read from OpenSRO's lobby messages |
+| Ban by character | PROPOSED | the name is known now; refusing the character needs an answer the client understands at world entry, or the server's control API |
 | Event history and live stream | BUILT | `/events`, `/events/stream` |
 | Counters and per-opcode statistics | BUILT | |
 | A day of history, a sample a minute | BUILT | `/history`; in memory, so it starts with the filter |
@@ -77,7 +77,12 @@ do, not how; nothing here was taken from their code.
 | GM address whitelist | BUILT | `[[accounts.restricted]]`: the accounts named log in only from the addresses named |
 | Notices, scheduled events, rankings | PROPOSED | need game messages or the database |
 | Discord and other integrations | via the API | the event stream is made for this |
-| Chat filter, chat log, mute | PROPOSED | OpenSRO's server has its own abuse filter (`OPENSRO_ABUSE_FILTER`) |
+| Character names | BUILT | read when a character enters the world (`0x7001`, `0x0020`); shown on the players page, in events and in the chat log; kick by character |
+| Chat log | BUILT | `[chat] log`, and `log_private` for whispers, party, guild, union and academy; `/chat`, the panel's Chat page, and `[log] chat_file`. Off unless asked for |
+| Chat word filter and length limit | BUILT | `[chat] blocked_words`, `max_chars`: a line that breaks them is dropped. Plain substring matching, so it is easily got around; OpenSRO's server has its own abuse filter for names (`OPENSRO_ABUSE_FILTER`) |
+| Mute by account or character | BUILT | timed or until lifted, kept across restarts. The line is dropped and the sender is not told (DECIDED: the filter does not write frames into a running game stream) |
+| Chat spam limit | BUILT | an `[[opcode]]` `rate` on `0x00A5` and `0x00A8` |
+| Level requirement and cooldown for global chat | NEEDS OPENSRO | the filter does not know a character's level; being built in the server as settings |
 
 ## Client and branding
 

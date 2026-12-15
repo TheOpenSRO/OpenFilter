@@ -8,6 +8,7 @@ use std::net::IpAddr;
 use serde::Serialize;
 
 use crate::accounts::AccountBan;
+use crate::chat::{Channel, Mute, MuteKind};
 use crate::gate::{Ban, Reject};
 use crate::guard::Reason;
 
@@ -95,6 +96,54 @@ pub enum Event {
         ip: IpAddr,
         /// The account that was tried, when the login payload could be read.
         username: Option<String>,
+    },
+    /// A character entered the world.
+    CharacterEntered {
+        /// The connection.
+        session: u64,
+        /// The client's address.
+        ip: IpAddr,
+        /// The account.
+        username: Option<String>,
+        /// The character.
+        character: String,
+    },
+    /// The chat rules dropped a chat line. The line is in the chat log when
+    /// that is kept, never here.
+    ChatRefused {
+        /// The connection.
+        session: u64,
+        /// The client's address.
+        ip: IpAddr,
+        /// The account.
+        username: Option<String>,
+        /// The character, when it has entered the world.
+        character: Option<String>,
+        /// The channel the line was for.
+        channel: Channel,
+        /// Why: `chat_muted`, `chat_word` or `chat_length`.
+        reason: &'static str,
+    },
+    /// A mute was placed.
+    Muted {
+        /// The mute.
+        mute: Mute,
+    },
+    /// A mute was lifted by an operator.
+    Unmuted {
+        /// Whether `name` is an account or a character.
+        kind: MuteKind,
+        /// Who was muted.
+        name: String,
+        /// Who lifted it.
+        by: String,
+    },
+    /// A mute ran out.
+    MuteExpired {
+        /// Whether `name` is an account or a character.
+        kind: MuteKind,
+        /// Who was muted.
+        name: String,
     },
     /// An account ban was placed.
     AccountBanned {

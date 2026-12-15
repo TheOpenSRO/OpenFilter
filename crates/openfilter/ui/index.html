@@ -28,6 +28,7 @@
       <button type="button" data-page="overview">Overview</button>
       <button type="button" data-page="players">Players <span id="nav-players" class="count"></span></button>
       <button type="button" data-page="bans">Bans <span id="nav-bans" class="count"></span></button>
+      <button type="button" data-page="chat">Chat <span id="nav-chat" class="count"></span></button>
       <button type="button" data-page="activity">Activity</button>
       <button type="button" data-page="traffic">Traffic</button>
       <button type="button" data-page="packs">Client packs</button>
@@ -104,7 +105,7 @@
           <button type="button" data-view="connections">Connections</button>
           <button type="button" data-view="accounts">Accounts</button>
         </div>
-        <input id="players-filter" type="search" placeholder="Filter by account or address">
+        <input id="players-filter" type="search" placeholder="Filter by account, character or address">
         <span id="players-count" class="dim"></span>
       </div>
       <div id="players"></div>
@@ -121,6 +122,20 @@
       </div>
       <p id="bans-help" class="dim"></p>
       <div id="bans"></div>
+    </section>
+
+    <section id="page-chat" class="page" hidden>
+      <div class="toolbar">
+        <div id="chat-view" class="seg">
+          <button type="button" data-view="log">Chat log</button>
+          <button type="button" data-view="mutes">Mutes</button>
+        </div>
+        <input id="chat-filter" type="search" placeholder="Filter by character, account or text">
+        <button id="chat-pause" type="button">Pause</button>
+        <button id="new-mute" type="button" class="primary admin-only">New mute</button>
+      </div>
+      <p id="chat-help" class="dim"></p>
+      <div id="chat"></div>
     </section>
 
     <section id="page-activity" class="page" hidden>

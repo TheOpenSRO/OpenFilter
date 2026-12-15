@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use openfilter_core::accounts::{AccountsConfig, FailurePolicy, Restriction};
 use openfilter_core::bucket::Rate;
+use openfilter_core::chat::ChatConfig;
 use openfilter_core::gate::GateConfig;
 use openfilter_core::net::{parse_cidr_list, Cidr, CidrSet};
 use openfilter_core::opensro::Theme;
@@ -83,6 +84,9 @@ pub struct Config {
     /// The rules that go by account.
     #[serde(default)]
     pub accounts: AccountsSection,
+    /// Rules for chat.
+    #[serde(default)]
+    pub chat: ChatSection,
     /// Per-opcode rules.
     #[serde(default, rename = "opcode")]
     pub opcodes: Vec<OpcodeSection>,
@@ -246,6 +250,26 @@ pub struct AccountsSection {
     /// The accounts that may still log in while maintenance is on.
     #[serde(default)]
     pub maintenance_accounts: Vec<String>,
+}
+
+/// `[chat]`: what is done with the chat players send.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatSection {
+    /// Keep public chat (all, global, stall) for the chat log.
+    #[serde(default)]
+    pub log: bool,
+    /// Keep private chat (whisper, party, guild, union, academy) too. It
+    /// does nothing without `log`.
+    #[serde(default)]
+    pub log_private: bool,
+    /// Words and phrases a line may not contain, matched without regard to
+    /// case anywhere in the text. A line with one is dropped.
+    #[serde(default)]
+    pub blocked_words: Vec<String>,
+    /// The most characters a line may have (0: no limit of the filter's).
+    #[serde(default)]
+    pub max_chars: usize,
 }
 
 /// One `[[accounts.restricted]]`.
@@ -487,8 +511,13 @@ pub struct LogSection {
     pub events_file: Option<PathBuf>,
     /// The size the events file may reach, in megabytes, before it is
     /// renamed to `<name>.1` (replacing the one before) and started again.
+    /// The chat file is held to the same size.
     #[serde(default = "default_events_max_mb")]
     pub events_max_mb: u64,
+    /// A file every logged chat line is appended to, one JSON object a line
+    /// (omit: the chat log is kept in memory only). What is logged is set in
+    /// `[chat]`.
+    pub chat_file: Option<PathBuf>,
 }
 
 fn default_events_max_mb() -> u64 {
@@ -505,6 +534,7 @@ impl Default for LogSection {
             level: default_log_level(),
             events_file: None,
             events_max_mb: default_events_max_mb(),
+            chat_file: None,
         }
     }
 }
@@ -547,7 +577,10 @@ impl Config {
                 packs.dir = base.join(&packs.dir);
             }
         }
-        if let Some(log) = &mut config.log.events_file {
+        for log in [&mut config.log.events_file, &mut config.log.chat_file]
+            .into_iter()
+            .flatten()
+        {
             if log.is_relative() {
                 *log = base.join(&*log);
             }
@@ -589,7 +622,20 @@ impl Config {
         Ok(gate)
     }
 
-    /// The account rules.
+    /// The chat rules of `[chat]`.
+    pub fn chat(&self) -> Result<ChatConfig, ConfigError> {
+        let chat = ChatConfig {
+            log: self.chat.log,
+            log_private: self.chat.log_private,
+            blocked_words: self.chat.blocked_words.clone(),
+            max_chars: self.chat.max_chars,
+        };
+        chat.validate()
+            .map_err(|why| ConfigError(format!("[chat]: {why}")))?;
+        Ok(chat)
+    }
+
+    /// The account rules of `[accounts]`.
     pub fn accounts(&self) -> Result<AccountsConfig, ConfigError> {
         let a = &self.accounts;
         let accounts = AccountsConfig {
@@ -753,6 +799,16 @@ impl Config {
         let listeners = self.listeners()?;
         self.gate()?;
         self.policy(None)?;
+        let chat = self.chat()?;
+        if chat.log_private && !chat.log {
+            warnings.push("[chat]: log_private does nothing without log = true".to_string());
+        }
+        if chat != ChatConfig::default() && self.listeners.iter().all(|l| l.mode == Mode::Opaque) {
+            warnings.push(
+                "[chat]: every listener is opaque, so no chat is read and no chat rule applies"
+                    .to_string(),
+            );
+        }
         let accounts = self.accounts()?;
         let has_account_rules = accounts != AccountsConfig::default();
         if has_account_rules && self.listeners.iter().all(|l| l.mode == Mode::Opaque) {
@@ -1023,6 +1079,30 @@ ban_secs = 900
         std::fs::remove_file(dir.join("lists/b.txt")).unwrap();
         assert!(Config::load(&path).unwrap_err().0.contains("b.txt"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_the_chat_rules() {
+        let c =
+            with("[chat]\nlog = true\nblocked_words = [\"gold4sale\"]\nmax_chars = 120\n").unwrap();
+        assert!(c.validate().unwrap().is_empty());
+        let chat = c.chat().unwrap();
+        assert!(chat.log && !chat.log_private);
+        assert_eq!(chat.blocked_words, ["gold4sale"]);
+        assert_eq!(chat.max_chars, 120);
+        // Nothing is read or refused unless asked.
+        assert_eq!(with("").unwrap().chat().unwrap(), ChatConfig::default());
+
+        assert!(invalid("[chat]\nlogs = true").contains("logs"));
+        assert!(invalid("[chat]\nblocked_words = [\" \"]").contains("[chat]"));
+        let warned = with("[chat]\nlog_private = true\n")
+            .unwrap()
+            .validate()
+            .unwrap();
+        assert!(
+            warned.iter().any(|w| w.contains("log_private")),
+            "{warned:?}"
+        );
     }
 
     #[test]

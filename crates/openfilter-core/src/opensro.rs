@@ -147,6 +147,118 @@ pub fn login_result_ok(payload: &[u8]) -> Option<bool> {
     payload.first().map(|&b| b != 0)
 }
 
+/// A character entering the world, by name (`OpStart`,
+/// `server/internal/session/lobby.go`): one string.
+pub const OP_START: u16 = 0x7001;
+/// The answer to [`OP_START`] (`OpStartResult`): `[1]`, or `[2, u16 code]`.
+pub const OP_START_RESULT: u16 = 0xB001;
+/// A character entering the world, by name (`OpEnterWorld`,
+/// `server/internal/session/world.go`): one string and nothing after it.
+pub const OP_ENTER_WORLD: u16 = 0x0020;
+/// The answer to [`OP_ENTER_WORLD`] (`OpEnterWorldResult`): its first byte is
+/// not zero when the character entered.
+pub const OP_ENTER_WORLD_RESULT: u16 = 0x0021;
+/// A chat line from a client (`OpChatSend`,
+/// `server/internal/session/chat.go`): `u8 type, u8 index, string target,
+/// string message`.
+pub const OP_CHAT_SEND: u16 = 0x00A5;
+/// A global chat line from a client (`OpChatGlobal`, the same file): the
+/// 8-byte inventory slot of the item that pays for it, then the message.
+pub const OP_CHAT_GLOBAL: u16 = 0x00A8;
+/// The chat type OpenSRO's server gives a global line (`ChatGlobal`).
+pub const CHAT_TYPE_GLOBAL: u8 = 0x06;
+
+/// The longest chat text kept for the chat log, in characters. A longer one
+/// is cut for the log; the frame itself is forwarded or refused whole.
+pub const CHAT_TEXT_DISPLAY_MAX: usize = 512;
+
+/// Text made safe to show: cut to `max` characters, control characters
+/// replaced.
+fn display_text(text: &[u8], max: usize) -> String {
+    String::from_utf8_lossy(text)
+        .chars()
+        .take(max)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+/// The character named by an [`OP_START`] or [`OP_ENTER_WORLD`] payload, for
+/// display. `None` for another opcode or a payload that is not one string.
+pub fn entering_character(opcode: u16, payload: &[u8]) -> Option<String> {
+    if opcode != OP_START && opcode != OP_ENTER_WORLD {
+        return None;
+    }
+    let (name, rest) = take_string(payload)?;
+    if name.is_empty() || !rest.is_empty() {
+        return None;
+    }
+    Some(display_name(name))
+}
+
+/// Whether an [`OP_START_RESULT`] or [`OP_ENTER_WORLD_RESULT`] payload says
+/// the character entered. `None` for another opcode or an empty payload.
+pub fn entered_world(opcode: u16, payload: &[u8]) -> Option<bool> {
+    let first = *payload.first()?;
+    match opcode {
+        OP_START_RESULT => match first {
+            1 => Some(true),
+            2 => Some(false),
+            _ => None,
+        },
+        OP_ENTER_WORLD_RESULT => Some(first != 0),
+        _ => None,
+    }
+}
+
+/// One chat line a client sent, as read from the wire for the chat rules and
+/// the chat log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatSent {
+    /// OpenSRO's chat type byte; [`CHAT_TYPE_GLOBAL`] for an
+    /// [`OP_CHAT_GLOBAL`].
+    pub kind: u8,
+    /// Who a whisper is for; empty otherwise.
+    pub target: String,
+    /// The text, made safe to show.
+    pub text: String,
+}
+
+/// The chat line of an [`OP_CHAT_SEND`] or [`OP_CHAT_GLOBAL`] payload, in the
+/// shape OpenSRO's server requires (`DecodeChatSendRequest`,
+/// `DecodeChatGlobalRequest`). `None` for another opcode or another shape:
+/// the server refuses those itself.
+pub fn chat_sent(opcode: u16, payload: &[u8]) -> Option<ChatSent> {
+    match opcode {
+        OP_CHAT_SEND => {
+            let (&kind, rest) = payload.split_first()?;
+            let (_index, rest) = rest.split_first()?;
+            let (target, rest) = take_string(rest)?;
+            let (text, rest) = take_string(rest)?;
+            if !rest.is_empty() {
+                return None;
+            }
+            Some(ChatSent {
+                kind,
+                target: display_name(target),
+                text: display_text(text, CHAT_TEXT_DISPLAY_MAX),
+            })
+        }
+        OP_CHAT_GLOBAL => {
+            let rest = payload.get(8..)?;
+            let (text, rest) = take_string(rest)?;
+            if !rest.is_empty() {
+                return None;
+            }
+            Some(ChatSent {
+                kind: CHAT_TYPE_GLOBAL,
+                target: String::new(),
+                text: display_text(text, CHAT_TEXT_DISPLAY_MAX),
+            })
+        }
+        _ => None,
+    }
+}
+
 /// The error code of an [`OP_GATEWAY_LOGIN_ACK`] that refuses a login for a
 /// wrong name or password (`LoginErrPassword`, `loginack.go`).
 const LOGIN_ERR_PASSWORD: u8 = 1;
@@ -792,6 +904,80 @@ mod tests {
         put_string(&mut out, name);
         put_string(&mut out, password);
         out
+    }
+
+    fn string(s: &str) -> Vec<u8> {
+        let mut out = Vec::new();
+        put_string(&mut out, s.as_bytes());
+        out
+    }
+
+    #[test]
+    fn reads_the_character_entering_the_world() {
+        for opcode in [OP_START, OP_ENTER_WORLD] {
+            assert_eq!(
+                entering_character(opcode, &string("Pain")),
+                Some("Pain".to_string())
+            );
+            // Anything after the name, or no name, is not that message.
+            let mut extra = string("Pain");
+            extra.push(0);
+            assert_eq!(entering_character(opcode, &extra), None);
+            assert_eq!(entering_character(opcode, &string("")), None);
+            assert_eq!(entering_character(opcode, &[4, 0, b'P']), None);
+        }
+        assert_eq!(entering_character(OP_LOGIN, &string("Pain")), None);
+
+        assert_eq!(entered_world(OP_START_RESULT, &[1]), Some(true));
+        assert_eq!(entered_world(OP_START_RESULT, &[2, 5, 0]), Some(false));
+        assert_eq!(entered_world(OP_START_RESULT, &[9]), None);
+        assert_eq!(entered_world(OP_ENTER_WORLD_RESULT, &[1, 0, 0]), Some(true));
+        assert_eq!(
+            entered_world(OP_ENTER_WORLD_RESULT, &[0, 3, 0]),
+            Some(false)
+        );
+        assert_eq!(entered_world(OP_ENTER_WORLD_RESULT, &[]), None);
+        assert_eq!(entered_world(OP_LOGIN_RESULT, &[1]), None);
+    }
+
+    #[test]
+    fn reads_a_chat_line() {
+        let mut payload = vec![0x02, 7];
+        payload.extend(string("Konan"));
+        payload.extend(string("hello\nthere"));
+        assert_eq!(
+            chat_sent(OP_CHAT_SEND, &payload),
+            Some(ChatSent {
+                kind: 0x02,
+                target: "Konan".into(),
+                text: "hello there".into(),
+            })
+        );
+        payload.push(0);
+        assert_eq!(chat_sent(OP_CHAT_SEND, &payload), None);
+        assert_eq!(chat_sent(OP_CHAT_SEND, &[1]), None);
+
+        let mut global = 13i64.to_le_bytes().to_vec();
+        global.extend(string("selling sword"));
+        assert_eq!(
+            chat_sent(OP_CHAT_GLOBAL, &global),
+            Some(ChatSent {
+                kind: CHAT_TYPE_GLOBAL,
+                target: String::new(),
+                text: "selling sword".into(),
+            })
+        );
+        assert_eq!(chat_sent(OP_CHAT_GLOBAL, &global[..7]), None);
+        assert_eq!(chat_sent(OP_LOGIN, &global), None);
+
+        // A long line is cut for the log.
+        let mut long = vec![0x01, 0];
+        long.extend(string(""));
+        long.extend(string(&"x".repeat(2000)));
+        assert_eq!(
+            chat_sent(OP_CHAT_SEND, &long).unwrap().text.chars().count(),
+            CHAT_TEXT_DISPLAY_MAX
+        );
     }
 
     #[test]

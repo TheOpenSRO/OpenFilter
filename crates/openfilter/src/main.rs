@@ -277,6 +277,7 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
     let hub = Hub::new(policy, gate, Some(bans_path.clone()))
         .map_err(|e| format!("{}: {e}", bans_path.display()))?;
     hub.set_accounts(config.accounts().map_err(|e| e.0)?);
+    hub.set_chat(config.chat().map_err(|e| e.0)?);
 
     let (stop, stopped) = watch::channel(false);
     let mut tasks: JoinSet<()> = JoinSet::new();
@@ -294,6 +295,20 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
                 hub.subscribe(),
                 log,
                 events_stopped,
+            )))
+        }
+        None => None,
+    };
+    let chat_task = match &config.log.chat_file {
+        Some(file) => {
+            let max_bytes = config.log.events_max_mb.saturating_mul(1 << 20);
+            let log = eventlog::EventFile::open(file, max_bytes)
+                .map_err(|e| format!("[log] chat_file {}: {e}", file.display()))?;
+            tracing::info!(file = %file.display(), "writing the chat log");
+            Some(tokio::spawn(eventlog::run(
+                hub.subscribe_chat(),
+                log,
+                stop_events.subscribe(),
             )))
         }
         None => None,
@@ -415,7 +430,7 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
     // The bans as they stand now.
     hub.housekeeping();
     let _ = stop_events.send(true);
-    if let Some(task) = events_task {
+    for task in [events_task, chat_task].into_iter().flatten() {
         let _ = task.await;
     }
     Ok(())

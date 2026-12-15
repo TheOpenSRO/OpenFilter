@@ -10,10 +10,10 @@ use serde::Serialize;
 use crate::bucket::TokenBucket;
 use crate::inspect::{Decision, Inspector, SessionView};
 use crate::opensro::{
-    gateway_login_ack_ok, gateway_login_ack_wrong_password, gateway_login_username,
-    login_result_ok, login_result_wrong_password, login_username, OP_CLIENT_PACKS,
-    OP_CLIENT_PACKS_REQUEST, OP_FRONT_END_THEME, OP_FRONT_END_THEME_REQUEST, OP_GATEWAY_LOGIN,
-    OP_GATEWAY_LOGIN_ACK, OP_LOGIN, OP_LOGIN_RESULT,
+    entered_world, entering_character, gateway_login_ack_ok, gateway_login_ack_wrong_password,
+    gateway_login_username, login_result_ok, login_result_wrong_password, login_username,
+    OP_CLIENT_PACKS, OP_CLIENT_PACKS_REQUEST, OP_FRONT_END_THEME, OP_FRONT_END_THEME_REQUEST,
+    OP_GATEWAY_LOGIN, OP_GATEWAY_LOGIN_ACK, OP_LOGIN, OP_LOGIN_RESULT,
 };
 use crate::policy::{Action, Penalty, Policy};
 
@@ -149,6 +149,12 @@ pub struct SessionGuard {
     pending_username: Option<String>,
     /// The last login the server refused, until the proxy takes it.
     refused_login: Option<RefusedLogin>,
+    /// The character in the world on this connection.
+    character: Option<String>,
+    /// The character of the last enter-world request, until it is answered.
+    pending_character: Option<String>,
+    /// Set when a character has just entered, until the proxy takes it.
+    entered: bool,
     pre_auth_frames: u32,
     theme_answered: bool,
     packs_answered: bool,
@@ -178,6 +184,9 @@ impl SessionGuard {
             username: None,
             pending_username: None,
             refused_login: None,
+            character: None,
+            pending_character: None,
+            entered: false,
             pre_auth_frames: 0,
             theme_answered: false,
             packs_answered: false,
@@ -229,6 +238,22 @@ impl SessionGuard {
     /// on, so no answer to it will come.
     pub fn forget_login(&mut self) {
         self.pending_username = None;
+    }
+
+    /// The character in the world on this connection: the name of the last
+    /// enter-world request the server accepted.
+    pub fn character(&self) -> Option<&str> {
+        self.character.as_deref()
+    }
+
+    /// The character that has just entered the world, once: the proxy takes
+    /// it after [`SessionGuard::on_server_frame`].
+    pub fn take_entered(&mut self) -> Option<&str> {
+        if std::mem::take(&mut self.entered) {
+            self.character.as_deref()
+        } else {
+            None
+        }
     }
 
     /// The login the server last refused, once: the proxy takes it after
@@ -498,6 +523,13 @@ impl SessionGuard {
             }
         }
 
+        // A character asking to enter the world: remember which.
+        if self.authenticated {
+            if let Some(name) = entering_character(opcode, frame.payload()) {
+                self.pending_character = Some(name);
+            }
+        }
+
         // 7. The added rules.
         if !self.inspectors.is_empty() {
             let mut inspectors = std::mem::take(&mut self.inspectors);
@@ -573,6 +605,16 @@ impl SessionGuard {
                 }
                 _ => {}
             }
+        }
+        match entered_world(frame.opcode(), frame.payload()) {
+            Some(true) => {
+                if let Some(name) = self.pending_character.take() {
+                    self.character = Some(name);
+                    self.entered = true;
+                }
+            }
+            Some(false) => self.pending_character = None,
+            None => {}
         }
         if !self.inspectors.is_empty() {
             let mut inspectors = std::mem::take(&mut self.inspectors);
@@ -725,6 +767,44 @@ mod tests {
             reason(&strict.on_client_frame(&bad, 0)),
             Some(Reason::MalformedLogin)
         );
+    }
+
+    #[test]
+    fn learns_the_character_when_the_server_lets_it_in() {
+        use crate::opensro::{OP_ENTER_WORLD, OP_ENTER_WORLD_RESULT, OP_START, OP_START_RESULT};
+        let enter = |opcode: u16, name: &str| {
+            let mut p = (name.len() as u16).to_le_bytes().to_vec();
+            p.extend_from_slice(name.as_bytes());
+            Frame::new(opcode, &p).unwrap()
+        };
+        let mut g = guard(Policy::default());
+        // Before login the name is not taken from anyone.
+        g.on_client_frame(&enter(OP_START, "Ghost"), 0);
+        g.on_server_frame(&Frame::new(OP_START_RESULT, &[1]).unwrap(), 0);
+        assert_eq!(g.character(), None);
+
+        g.on_client_frame(&login_frame("Pain", "x"), 1);
+        g.on_server_frame(&login_ok(), 2);
+        // Refused: nobody entered.
+        g.on_client_frame(&enter(OP_START, "Nagato"), 3);
+        g.on_server_frame(&Frame::new(OP_START_RESULT, &[2, 1, 0]).unwrap(), 4);
+        assert_eq!(g.character(), None);
+        assert_eq!(g.take_entered(), None);
+        // An answer with no request before it names nobody.
+        g.on_server_frame(&Frame::new(OP_START_RESULT, &[1]).unwrap(), 5);
+        assert_eq!(g.character(), None);
+
+        g.on_client_frame(&enter(OP_START, "Nagato"), 6);
+        g.on_server_frame(&Frame::new(OP_START_RESULT, &[1]).unwrap(), 7);
+        assert_eq!(g.character(), Some("Nagato"));
+        assert_eq!(g.take_entered(), Some("Nagato"));
+        assert_eq!(g.take_entered(), None);
+
+        // The other enter-world message, and a second character later.
+        g.on_client_frame(&enter(OP_ENTER_WORLD, "Yahiko"), 8);
+        g.on_server_frame(&Frame::new(OP_ENTER_WORLD_RESULT, &[1, 0, 0]).unwrap(), 9);
+        assert_eq!(g.take_entered(), Some("Yahiko"));
+        assert_eq!(g.character(), Some("Yahiko"));
     }
 
     #[test]

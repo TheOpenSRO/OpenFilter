@@ -16,7 +16,7 @@ use std::time::Duration;
 use openfilter_core::event::Event;
 use openfilter_core::guard::{Reason, SessionGuard, Verdict, Violation};
 use openfilter_core::net::Cidr;
-use openfilter_core::opensro::{login_refusal_answer, OP_GATEWAY_LOGIN, OP_LOGIN};
+use openfilter_core::opensro::{chat_sent, login_refusal_answer, OP_GATEWAY_LOGIN, OP_LOGIN};
 use openfilter_wire::{Frame, FrameReader};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -223,6 +223,19 @@ impl Framed<'_> {
         Some((answer, refusal.as_str()))
     }
 
+    /// For a frame the guard has let through: `false` when it is a chat line
+    /// the chat rules refuse. Chat is read only once logged in, and only in
+    /// the shape the server accepts.
+    fn chat_allowed(&mut self, frame: &Frame) -> bool {
+        if !self.guard.authenticated() {
+            return true;
+        }
+        match chat_sent(frame.opcode(), frame.payload()) {
+            Some(line) => self.hub.chat(self.shared, &line),
+            None => true,
+        }
+    }
+
     /// Everything the client has sent so far: decides each whole frame and
     /// writes on what is to be written. `Err` ends the session.
     async fn client_sent(
@@ -272,6 +285,14 @@ impl Framed<'_> {
                     Some((answer, why)) => {
                         to_client.extend_from_slice(answer.as_bytes());
                         end = Some(Close::LoginRefused(why));
+                    }
+                    // A chat line the chat rules refuse is dropped: the
+                    // server never sees it and the sender is told nothing.
+                    None if !self.chat_allowed(&frame) => {
+                        self.hub
+                            .stats
+                            .refused_frames
+                            .fetch_add(1, Ordering::Relaxed);
                     }
                     None => {
                         to_server.extend_from_slice(frame.as_bytes());
@@ -401,6 +422,9 @@ impl Framed<'_> {
                 self.hub.logged_in(self.shared, username);
             } else if let Some(refused) = self.guard.take_refused_login() {
                 self.hub.login_failed(self.shared, refused);
+            }
+            if let Some(character) = self.guard.take_entered() {
+                self.hub.entered_world(self.shared, character);
             }
             to_client.extend_from_slice(frame.as_bytes());
         }
