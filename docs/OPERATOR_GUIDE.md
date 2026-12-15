@@ -136,6 +136,12 @@ characters, the PCs it has used (a short tag, never the full identifier), its
 bans and mutes, and its recent activity and chat. You can look up an account
 that is offline with the box at the top.
 
+With `[control]` set, the account page also has **Silk…** (give or take any of
+its three balances, online or not), and while a character is in the world,
+**Item…** (into its bag, by the item's id or code name; a full bag gets
+nothing) and **Message…** (a notice line, a whisper or a banner to that player
+alone). Each is in the audit trail, and clicking twice gives once.
+
 Under **Where it played from** are every address, PC and character the
 account has used, with when each was first and last seen, kept across
 restarts for `remember_days` (180 by default, under `[state]`). **Other
@@ -165,7 +171,9 @@ stay connected.
 ### Activity
 
 Everything that happened, newest first, with filters for connections, logins,
-violations, bans and operators. It holds the last 2,000 events; set
+violations, bans, the game and operators. **Game** is what the game server
+reports from play (OpenSRO v0.1.690 and later, with `[control]`): uniques
+appearing and killed, player kills, trades, stall sales, high plus, levels. It holds the last 2,000 events; set
 `events_file` under `[log]` to keep all of them on disk.
 
 ### Audit trail
@@ -210,7 +218,9 @@ Rate events and notices need `[control]`; maintenance does not.
 Rules of your own: when something happens (a blocked chat line, a wrong
 password, a GM command, something the game server reports), perhaps a few
 times for the same character, account or address, do something about it:
-mute, kick, ban, send a notice, or tell staff. **New automation** starts from
+mute, kick, ban, send a notice, or tell staff; or, from what happens in the
+game (a unique killed, a level reached, a high plus), reward the player with
+silk or an item, message them, or announce it. **New automation** starts from
 a recipe you can change. **Only when** narrows it to events with certain
 details: the names are the ones Activity shows when you open an event.
 
@@ -220,7 +230,9 @@ what an automation did. All of them together act at most 30 times a minute,
 so one written wrong cannot ban everybody. What they do is in the audit trail
 under their name. **Pause** keeps a rule without it acting.
 
-### TrafficEvery kind of message seen since the filter started, by name, busiest first,
+### Traffic
+
+Every kind of message seen since the filter started, by name, busiest first,
 with how many were refused. A kind of message your server has no use for is a
 candidate for an `[[opcode]]` rule.
 

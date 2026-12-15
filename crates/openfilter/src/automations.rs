@@ -1,7 +1,9 @@
 //! Carries out automations (`openfilter_core::automation`): every event the
 //! filter records is put to the rules, and what a rule that fires asks for
 //! is done here, signed `automation: <name>`. Kicks, mutes and bans are the
-//! filter's own; a notice goes to the game server's control API.
+//! filter's own; a notice, a message, silk and items go to the game server's
+//! control API, each with a `request_id` made from the rule and the event, so
+//! the server gives a grant once however often it is asked.
 //!
 //! The rules are kept in `automations.json` in the state directory. What
 //! they are counting is not: a restart starts every count again.
@@ -86,11 +88,13 @@ impl Automator {
     }
 
     fn check(&self, rule: &Rule) -> Result<(), String> {
-        if self.control.is_none() && rule.then.iter().any(|d| matches!(d, Do::Notice { .. })) {
-            return Err(
-                "a notice goes through the game server's control API, which is not set up ([control])"
-                    .to_string(),
-            );
+        if let Some(action) = rule.then.iter().find(|d| d.needs_control()) {
+            if self.control.is_none() {
+                return Err(format!(
+                    "{} goes through the game server's control API, which is not set up ([control])",
+                    action.kind()
+                ));
+            }
         }
         Ok(())
     }
@@ -173,11 +177,11 @@ impl Automator {
             outcomes
         };
         for outcome in outcomes {
-            self.carry_out(outcome).await;
+            self.carry_out(outcome, stamped.seq).await;
         }
     }
 
-    async fn carry_out(&self, outcome: Outcome) {
+    async fn carry_out(&self, outcome: Outcome, seq: u64) {
         let (id, name, subject, count, actions) = match outcome {
             Outcome::Held { id, name } => {
                 self.hub.emit(Event::Automation {
@@ -207,8 +211,10 @@ impl Automator {
         };
         let by = format!("{BY_PREFIX}{name}");
         let (mut did, mut failed, mut text) = (Vec::new(), Vec::new(), None);
-        for action in actions {
-            match self.act(&action, &subject, &by).await {
+        for (n, action) in actions.into_iter().enumerate() {
+            // The same rule, event and action ask the server once.
+            let request_id = format!("of-auto-{id}-{seq}-{n}");
+            match self.act(&action, &subject, &by, &request_id).await {
                 Ok(done) if done.is_empty() => {}
                 Ok(done) => did.push(done),
                 Err(why) => failed.push(format!("{}: {why}", action.kind())),
@@ -231,22 +237,92 @@ impl Automator {
         });
     }
 
-    async fn act(&self, action: &Do, s: &Subject, by: &str) -> Result<String, String> {
+    async fn grant(&self, by: &str, what: &'static str, body: Value) -> Result<Value, String> {
+        crate::control::request(
+            &self.hub,
+            self.control.as_ref(),
+            by,
+            what,
+            "POST",
+            what,
+            Some(body),
+        )
+        .await
+    }
+
+    async fn act(
+        &self,
+        action: &Do,
+        s: &Subject,
+        by: &str,
+        request_id: &str,
+    ) -> Result<String, String> {
         let secs = |m: &Option<u64>| m.map(|m| m.saturating_mul(60));
         match action {
+            Do::Message { text, shown } => {
+                let (field, name) = match (&s.character, &s.account) {
+                    (Some(c), _) => ("character", c),
+                    (None, Some(a)) => ("account", a),
+                    (None, None) => return Err("the event names no character or account".into()),
+                };
+                let mut body =
+                    json!({ "text": text, "as": shown.as_str(), "request_id": request_id });
+                body[field] = json!(name);
+                self.grant(by, "message", body).await?;
+                Ok(format!("sent {name} a message"))
+            }
+            Do::Silk {
+                amount,
+                balance,
+                reason,
+            } => {
+                let (field, name) = match (&s.account, &s.character) {
+                    (Some(a), _) => ("account", a),
+                    (None, Some(c)) => ("character", c),
+                    (None, None) => return Err("the event names no account or character".into()),
+                };
+                let mut body = json!({
+                    "amount": amount,
+                    "kind": balance.as_str(),
+                    "reason": reason,
+                    "request_id": request_id,
+                });
+                body[field] = json!(name);
+                let answer = self.grant(by, "silk", body).await?;
+                if answer["duplicate"] == true {
+                    return Ok(format!("{name} already had this silk"));
+                }
+                let changed = answer["changed"].as_i64().unwrap_or(*amount);
+                Ok(if changed < 0 {
+                    format!("took {} {} from {name}", -changed, balance.as_str())
+                } else {
+                    format!("gave {name} {changed} {}", balance.as_str())
+                })
+            }
+            Do::Item { item, count, plus } => {
+                let character = s
+                    .character
+                    .as_deref()
+                    .ok_or("the event names no character")?;
+                let mut body = json!({
+                    "character": character,
+                    "item": item,
+                    "count": count,
+                    "request_id": request_id,
+                });
+                if *plus > 0 {
+                    body["plus"] = json!(plus);
+                }
+                let answer = self.grant(by, "items", body).await?;
+                if answer["duplicate"] == true {
+                    return Ok(format!("{character} already had this item"));
+                }
+                Ok(format!("gave {character} {count} x {item}"))
+            }
             // Its text is the event's own.
             Do::Alert { .. } => Ok(String::new()),
             Do::Notice { text } => {
-                crate::control::request(
-                    &self.hub,
-                    self.control.as_ref(),
-                    by,
-                    "notice",
-                    "POST",
-                    "notice",
-                    Some(json!({ "text": text })),
-                )
-                .await?;
+                self.grant(by, "notice", json!({ "text": text })).await?;
                 Ok("sent a notice".to_string())
             }
             Do::Kick => {

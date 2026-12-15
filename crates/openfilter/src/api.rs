@@ -3304,6 +3304,20 @@ role = "read"
             body["error"].as_str().unwrap().contains("[control]"),
             "{body}"
         );
+        // So does silk, behind a game event.
+        let reward = r#"{"name": "Bounty", "when": {"event": "game", "match": {"kind": "unique_killed"}},
+            "then": [{"kind": "alert", "text": "{character} got it"}, {"kind": "silk", "amount": 50}]}"#;
+        let mut add = as_(Method::POST, "/api/v1/automations", ADMIN);
+        add.body = Some(reward);
+        let (status, _, body) = call(&rig, add).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("silk goes through"),
+            "{body}"
+        );
 
         let mut add = as_(Method::POST, "/api/v1/automations", ADMIN);
         add.body = Some(guessers);

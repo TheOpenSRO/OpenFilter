@@ -104,7 +104,9 @@ do, not how; nothing here was taken from their code.
 | GM command permissions | BUILT | `[gm] accounts` (only these may send commands), `blocked_commands` (nobody may), `[[gm.limited]]` (helpers held to a list of commands). A second lock: the server's own GM list still decides who is a GM. A refused line is dropped and the sender is not told |
 | Event schedule: rate events ("double experience this weekend"), maintenance and notices planned ahead, once or repeating, with warnings before the start, undone by themselves at the end | BUILT | the Schedule page and `/api/v1/schedule`, kept in `schedule.json`. A rate event keeps the rules as they were and puts them back; maintenance it started ends with it; a start more than an hour late is recorded as missed, not made up; two plans on the same rule do not run at once. Rates and notices go through the game server's control API (`[control]`) |
 | Automations ("conditionals"): when an event happens, perhaps a number of times for the same address, account or character, do something: a notice, a kick, a mute, a ban, an alert | BUILT | the Automations page and `/api/v1/automations`, with recipes (mute chat spammers, ban password guessers, tell staff about refused GM commands, greet characters). Signed with the rule's name in the audit trail; an automation's own doing never sets one off; all together at most 30 actions a minute. Game events such as kills and trades come with OpenSRO's round 921 (PROPOSED there) |
-| Rankings, unique and plus notices | PROPOSED | need game events the server does not report yet |
+| Unique, plus, level and PvP notices; rewards for them | BUILT | OpenSRO v0.1.690 reports them (round 921); the filter shows them in Activity under Game and offers them to automations, which can announce them, message the player, or give silk or an item (recipes: reward unique kills, announce high plus, congratulate milestone levels) |
+| Give or take silk, give items, message a player | BUILT | from an account's page and from automations, through OpenSRO's `POST /v1/silk`, `/v1/items`, `/v1/message` (round 921), each with a `request_id` so it is given once. Taking items, gold, levels and the rest: OpenSRO round 924 (PROPOSED there) |
+| Rankings | PROPOSED | can be counted from the game events; not built |
 | Discord and other integrations | via the API | the event stream is made for this |
 | Character names | BUILT | read when a character enters the world (`0x7001`, `0x0020`); shown on the players page, in events and in the chat log; kick by character |
 | Chat log | BUILT | `[chat] log`, and `log_private` for whispers, party, guild, union and academy; `/chat`, the panel's Chat page, and `[log] chat_file`. Off unless asked for |
@@ -200,8 +202,8 @@ skills, items and jobs everywhere with its own answer to the player (round
 
 | Feature | State | Notes |
 | --- | --- | --- |
-| Silk per hour: on or off, level minimum, how often, how much | PROPOSED | the filter's to decide, through OpenSRO's `POST /v1/silk` (round 921, in progress) with a request id so a retry never pays twice; online time and level from `GET /v1/players` |
-| Rewards for capture the flag kills and wins, battle arena results by mode | NEEDS OPENSRO | hook: events for those results; then an automation gives the reward |
+| Silk per hour: on or off, level minimum, how often, how much | PROPOSED | the filter's to decide, through OpenSRO's `POST /v1/silk` (round 921, live since v0.1.690) with a request id so a retry never pays twice; online time and level from `GET /v1/players` |
+| Rewards for capture the flag kills and wins, battle arena results by mode | NEEDS OPENSRO | hook: events for those results; then an automation gives the reward, as it already can for unique kills, levels and plus |
 
 ### Chat
 

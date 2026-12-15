@@ -21,7 +21,7 @@ const state = {
   samples: [],
   playersView: 'connections',
   bansView: 'addresses',
-  kinds: { door: true, login: true, trouble: true, ban: true, staff: true },
+  kinds: { door: true, login: true, trouble: true, ban: true, game: true, staff: true },
   events: [],
   lastSeq: 0,
   paused: false,
@@ -924,6 +924,18 @@ const TRIGGERS = [
   ['banned', 'an address is banned'],
   ['account_banned', 'an account is banned'],
 ];
+// The game server's facts of play (OpenSRO round 921): kept as the event
+// "game" with a "kind", offered here as triggers of their own.
+const GAME_TRIGGERS = [
+  ['game:level_up', 'a character gains a level'],
+  ['game:unique_killed', 'a unique is killed'],
+  ['game:unique_spawned', 'a unique appears'],
+  ['game:pvp_kill', 'a player kills a player'],
+  ['game:plus_reached', 'an item reaches a high plus'],
+  ['game:stall_sold', 'a stall sells an item'],
+  ['game:exchange_done', 'two players trade'],
+];
+TRIGGERS.push(...GAME_TRIGGERS, ['game', 'anything in the game']);
 const ACTIONS = [
   ['', 'nothing'],
   ['alert', 'tell staff (event list and alerts)'],
@@ -932,7 +944,12 @@ const ACTIONS = [
   ['mute', 'mute the character (or account)'],
   ['ban_account', 'ban the account'],
   ['ban_address', 'ban the address'],
+  ['message', 'send the player a message'],
+  ['silk', 'give (or take) silk'],
+  ['item', 'give an item'],
 ];
+const SILK_KINDS = { silk: 'silk', gift: 'gift silk', point: 'silk points' };
+const SHOWN = [['system', 'as a notice line'], ['whisper', 'as a whisper'], ['banner', 'as a banner across the screen']];
 const PER = [['character', 'the same character'], ['account', 'the same account'], ['address', 'the same address'], ['everyone', 'anyone']];
 
 const RECIPES = {
@@ -954,6 +971,24 @@ const RECIPES = {
     then: [{ kind: 'alert', text: '{username} ({ip}) tried a GM command: {line}' }],
     cooldown_secs: 60,
   },
+  unique: {
+    name: 'Reward unique kills',
+    when: { event: 'game', match: { kind: 'unique_killed', code: 'kill' }, count: { at_least: 1, within_secs: 60, per: 'character' } },
+    then: [{ kind: 'silk', amount: 50, balance: 'gift', reason: 'killed {monster.name}' }, { kind: 'notice', text: '{character} has slain {monster.name}!' }],
+    cooldown_secs: 0,
+  },
+  plus: {
+    name: 'Announce high plus',
+    when: { event: 'game', match: { kind: 'plus_reached' }, count: { at_least: 1, within_secs: 60, per: 'character' } },
+    then: [{ kind: 'notice', text: '{character} reached +{item.plus} on {item.code}!' }],
+    cooldown_secs: 0,
+  },
+  levels: {
+    name: 'Congratulate milestone levels',
+    when: { event: 'game', match: { kind: 'level_up', to: [50, 80, 100] }, count: { at_least: 1, within_secs: 60, per: 'character' } },
+    then: [{ kind: 'notice', text: '{character} reached level {to}!' }, { kind: 'silk', amount: 100, balance: 'gift', reason: 'reached level {to}' }],
+    cooldown_secs: 0,
+  },
   greet: {
     name: 'Greet each character once a day',
     when: { event: 'character_entered', count: { at_least: 1, within_secs: 60, per: 'character' } },
@@ -965,6 +1000,17 @@ const RECIPES = {
 function triggerName(event) {
   const t = TRIGGERS.find((x) => x[0] === event);
   return t ? t[1] : event.replace(/_/g, ' ');
+}
+
+// A rule's trigger as the dialog offers it, and the rest of its match.
+function triggerOf(when) {
+  const match = Object.assign({}, when.match || {});
+  if (when.event === 'game' && typeof match.kind === 'string' && GAME_TRIGGERS.some((g) => g[0] === 'game:' + match.kind)) {
+    const kind = match.kind;
+    delete match.kind;
+    return ['game:' + kind, match];
+  }
+  return [when.event, match];
 }
 
 function matchText(match) {
@@ -988,8 +1034,9 @@ function parseMatch(text) {
 
 function whenText(r) {
   const c = r.when.count;
-  let s = 'When ' + triggerName(r.when.event);
-  const m = matchText(r.when.match);
+  const [trigger, rest] = triggerOf(r.when);
+  let s = 'When ' + triggerName(trigger);
+  const m = matchText(rest);
   if (m) s += ' (' + m + ')';
   if (c && c.at_least > 1) s += ', ' + c.at_least + ' times in ' + span(c.within_secs) + ' for ' + (PER.find((p) => p[0] === c.per) || ['', c.per])[1];
   return s;
@@ -1004,6 +1051,9 @@ function actionText(a) {
     case 'mute': return 'mute' + minutes(a.minutes);
     case 'ban_account': return 'ban the account' + minutes(a.minutes);
     case 'ban_address': return 'ban the address' + minutes(a.minutes);
+    case 'message': return 'message' + (a.as && a.as !== 'system' ? ' (' + a.as + ')' : '') + ': ' + a.text;
+    case 'silk': return (a.amount < 0 ? 'take ' + num(-a.amount) : 'give ' + num(a.amount)) + ' ' + SILK_KINDS[a.balance || 'silk'];
+    case 'item': return 'give ' + (a.count > 1 ? a.count + ' × ' : '') + a.item + (a.plus ? ' +' + a.plus : '');
     default: return a.kind;
   }
 }
@@ -1013,11 +1063,12 @@ function automationDialog(entry, recipe) {
     name: '', when: { event: 'chat_refused', count: { at_least: 1, within_secs: 60, per: 'character' } }, then: [{ kind: 'alert', text: '' }], cooldown_secs: 300,
   });
   const c = r.when.count || { at_least: 1, within_secs: 60, per: 'everyone' };
+  const [trigger, rest] = triggerOf(r.when);
   const fields = [
     { name: 'name', label: 'Name', required: true, max: 64, value: r.name },
-    { name: 'event', label: 'When', options: TRIGGERS, value: r.when.event },
+    { name: 'event', label: 'When', options: TRIGGERS, value: trigger },
     {
-      name: 'match', label: 'Only when', value: matchText(r.when.match), placeholder: 'e.g. reason=chat_word, chat_link',
+      name: 'match', label: 'Only when', value: matchText(rest), placeholder: 'e.g. reason=chat_word, chat_link',
       hint: 'Fields the event must have, as the Activity details show them: field=value, or several values with commas; separate fields with ;. Empty for any.',
     },
     { name: 'times', label: 'How many times', value: String(c.at_least), hint: '1 is every time.' },
@@ -1032,10 +1083,16 @@ function automationDialog(entry, recipe) {
       name: n + '_minutes', label: 'For how many minutes', value: a.minutes ? String(a.minutes) : '', placeholder: 'empty: until lifted',
       showIf: (v) => ['mute', 'ban_account', 'ban_address'].includes(v[n]),
     });
+    fields.push({ name: n + '_amount', label: 'How much (below 0 takes away)', value: String(a.amount || 100), showIf: (v) => v[n] === 'silk' });
+    fields.push({ name: n + '_balance', label: 'Which', options: Object.keys(SILK_KINDS).map((k) => [k, SILK_KINDS[k]]), value: a.balance || 'silk', showIf: (v) => v[n] === 'silk' });
+    fields.push({ name: n + '_item', label: 'Item (its id or code name)', max: 64, value: a.item || '', showIf: (v) => v[n] === 'item' });
+    fields.push({ name: n + '_count', label: 'How many', value: String(a.count || 1), showIf: (v) => v[n] === 'item' });
+    fields.push({ name: n + '_plus', label: 'Plus', value: String(a.plus || 0), showIf: (v) => v[n] === 'item' });
+    fields.push({ name: n + '_as', label: 'Shown', options: SHOWN, value: a.as || 'system', showIf: (v) => v[n] === 'message' });
     fields.push({
       name: n + '_text', label: 'Text', max: 500, value: a.text || a.reason || '',
-      showIf: (v) => v[n] && v[n] !== 'kick',
-      hint: i ? '' : 'For a mute or a ban, the reason. {character}, {username}, {ip}, {count} and any field of the event are filled in.',
+      showIf: (v) => v[n] && v[n] !== 'kick' && v[n] !== 'item',
+      hint: i ? '' : 'For a mute, a ban or silk, the reason. {character}, {username}, {ip}, {count} and any field of the event (as {monster.name}) are filled in.',
     });
   });
   fields.push({ name: 'cooldown', label: 'Then wait, in minutes', value: String(r.cooldown_secs / 60), hint: 'Before it acts again for the same character, account or address.' });
@@ -1055,8 +1112,8 @@ function automationDialog(entry, recipe) {
         name: v.name,
         enabled: entry ? entry.rule.enabled : true,
         when: {
-          event: v.event,
-          match: parseMatch(v.match),
+          event: v.event.indexOf('game:') === 0 ? 'game' : v.event,
+          match: v.event.indexOf('game:') === 0 ? Object.assign({ kind: v.event.slice(5) }, parseMatch(v.match)) : parseMatch(v.match),
           count: { at_least: times, within_secs: times > 1 ? Math.round(num0(v.within, 'Within', 0.1) * 60) : 60, per: v.per },
         },
         then: [],
@@ -1070,7 +1127,17 @@ function automationDialog(entry, recipe) {
         const minutes = v['do' + i + '_minutes'] ? Math.round(num0(v['do' + i + '_minutes'], 'Minutes', 1)) : null;
         if (kind === 'kick') rule.then.push({ kind: kind });
         else if (kind === 'notice' || kind === 'alert') rule.then.push({ kind: kind, text: text });
-        else rule.then.push({ kind: kind, minutes: minutes, reason: text });
+        else if (kind === 'message') rule.then.push({ kind: kind, text: text, as: v['do' + i + '_as'] });
+        else if (kind === 'silk') {
+          const amount = Math.round(Number(v['do' + i + '_amount']));
+          if (!amount) throw new Error('How much silk: a whole number, not 0.');
+          rule.then.push({ kind: kind, amount: amount, balance: v['do' + i + '_balance'], reason: text });
+        } else if (kind === 'item') {
+          rule.then.push({
+            kind: kind, item: v['do' + i + '_item'].trim(),
+            count: Math.round(num0(v['do' + i + '_count'], 'How many', 1)), plus: Math.round(num0(v['do' + i + '_plus'], 'Plus', 0)),
+          });
+        } else rule.then.push({ kind: kind, minutes: minutes, reason: text });
       });
       if (entry) {
         await api('/automations/' + entry.id, { method: 'PUT', body: rule });
@@ -1083,15 +1150,81 @@ function automationDialog(entry, recipe) {
   });
 }
 
-function newAutomation() {
+// One id per dialog: the game server gives a grant once however often the
+// same request is sent (OpenSRO's request_id).
+function requestId() {
+  return 'panel-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+}
+
+function silkDialog(account) {
+  const id = requestId();
   ask({
+    title: 'Silk for ' + account,
+    text: 'Added to the account at once, online or not. A negative amount takes away, never below 0.',
+    ok: 'Change',
+    fields: [
+      { name: 'amount', label: 'How much', value: '100', required: true },
+      { name: 'kind', label: 'Which', value: 'silk', options: Object.keys(SILK_KINDS).map((k) => [k, SILK_KINDS[k]]) },
+      { name: 'reason', label: 'Why', max: 256, placeholder: 'kept in the audit trail' },
+    ],
+    run: async (v) => {
+      const amount = Math.round(Number(v.amount));
+      if (!amount || Math.abs(amount) > 1000000) throw new Error('How much: a whole number, not 0, at most 1,000,000 either way.');
+      const r = await api('/server/silk', { method: 'POST', body: { account: account, amount: amount, kind: v.kind, reason: v.reason, request_id: id } });
+      toast(r.duplicate ? 'Already done; nothing changed.' : account + ' now has ' + num(r.balance) + ' ' + SILK_KINDS[v.kind] + '.');
+    },
+  });
+}
+
+function itemDialog(characters) {
+  const id = requestId();
+  ask({
+    title: 'Give an item',
+    text: 'Put in the bag of a character in the world. If the bag is full, nothing is given.',
+    ok: 'Give',
+    fields: [
+      { name: 'character', label: 'Character', value: characters[0], options: characters.map((c) => [c, c]) },
+      { name: 'item', label: 'Item (its id or code name)', required: true, max: 64 },
+      { name: 'count', label: 'How many', value: '1' },
+      { name: 'plus', label: 'Plus (equipment)', value: '0' },
+    ],
+    run: async (v) => {
+      const body = { character: v.character, item: v.item.trim(), count: Math.max(1, Math.round(Number(v.count) || 1)), request_id: id };
+      const plus = Math.round(Number(v.plus) || 0);
+      if (plus > 0) body.plus = plus;
+      const r = await api('/server/items', { method: 'POST', body: body });
+      toast(r.duplicate ? 'Already given; nothing changed.' : v.character + ' got ' + v.item.trim() + '.');
+    },
+  });
+}
+
+function messageDialog(characters) {
+  const id = requestId();
+  ask({
+    title: 'Message a player',
+    ok: 'Send',
+    fields: [
+      { name: 'character', label: 'Character', value: characters[0], options: characters.map((c) => [c, c]) },
+      { name: 'as', label: 'Shown', value: 'system', options: SHOWN },
+      { name: 'text', label: 'Text', required: true, max: 512 },
+    ],
+    run: async (v) => {
+      await api('/server/message', { method: 'POST', body: { character: v.character, as: v.as, text: v.text, request_id: id } });
+      toast('Sent to ' + v.character + '.');
+    },
+  });
+}
+
+function newAutomation() {  ask({
     title: 'New automation',
     text: 'Start from one of these and change what you like, or from nothing.',
     ok: 'Next',
     fields: [{
       name: 'recipe', label: 'Start from', value: 'spam', options: [
         ['spam', RECIPES.spam.name], ['guessers', RECIPES.guessers.name], ['gm', RECIPES.gm.name],
-        ['greet', RECIPES.greet.name + ' (needs [control])'], ['', 'Nothing'],
+        ['greet', RECIPES.greet.name + ' (needs [control])'],
+        ['unique', RECIPES.unique.name + ' (needs [control])'], ['plus', RECIPES.plus.name + ' (needs [control])'],
+        ['levels', RECIPES.levels.name + ' (needs [control])'], ['', 'Nothing'],
       ],
     }],
     run: async (v) => {
@@ -1385,6 +1518,14 @@ const pages = {
           'Kick ' + p.account + '?', 'Every connection logged in as this account is ended. It can log in again.', 'Kick',
           async () => { await api('/accounts/' + encodeURIComponent(p.account) + '/sessions', { method: 'DELETE' }); toast(p.account + ' was kicked.'); }
         )));
+      }
+      if (state.status.control) {
+        const online = p.sessions.map((s) => s.character).filter((c) => c);
+        acts.appendChild(button('Silk…', () => silkDialog(p.account)));
+        if (online.length) {
+          acts.appendChild(button('Item…', () => itemDialog(online)));
+          acts.appendChild(button('Message…', () => messageDialog(online)));
+        }
       }
       acts.appendChild(button('Mute…', () => muteDialog('account', p.account)));
       if (p.ban) {
@@ -2059,6 +2200,62 @@ function setting(value) {
 }
 
 // One event as a line of the feed.
+// The game server's facts of play and grants (OpenSRO round 921): the tag,
+// its colour, and the Activity group.
+const GAME_EVENTS = {
+  unique_spawned: ['unique', 'dim', 'game'],
+  unique_killed: ['unique', 'good', 'game'],
+  pvp_kill: ['pvp', 'warn', 'game'],
+  exchange_done: ['trade', 'dim', 'game'],
+  stall_sold: ['stall', 'dim', 'game'],
+  plus_reached: ['plus', 'good', 'game'],
+  level_up: ['level', 'dim', 'game'],
+  message_sent: ['message', 'dim', 'staff'],
+  silk_granted: ['silk', 'warn', 'staff'],
+  item_granted: ['item', 'warn', 'staff'],
+};
+const PVP_KINDS = { free_pvp: 'free PvP', job: 'job', guild_war: 'guild war', murder: 'murder' };
+
+function gameParts(e, who) {
+  const p = (x) => who(x && x.character);
+  const thing = (i) => (!i ? 'an item' : (i.count > 1 ? num(i.count) + ' × ' : '') + (i.code || 'item ' + i.id) + (i.plus ? ' +' + i.plus : ''));
+  const mob = (m) => (m ? m.name || m.code : 'a unique');
+  const where = e.zone ? ' in ' + zoneName(e.zone) : '';
+  const by = (e.by || '').replace(/^(gm|control):/, '');
+  switch (e.kind) {
+    case 'unique_spawned':
+      return [mob(e.monster) + ' appeared' + where + (e.code === 'gm' ? ' (spawned by a GM)' : '')];
+    case 'unique_killed': {
+      if (!e.killer) return [mob(e.monster) + ' died' + where + (e.code === 'gm' ? ' (killed by a GM)' : '')];
+      const others = (e.party || []).filter((n) => n !== e.killer.character);
+      return [p(e.killer), ' killed ' + mob(e.monster) + where + (others.length ? ' with ' + others.join(', ') : '')];
+    }
+    case 'pvp_kill':
+      return [p(e.killer), ' killed ', p(e.victim), ' (' + (PVP_KINDS[e.code] || e.code) + ')' + where];
+    case 'exchange_done': {
+      const s = e.sides || [];
+      const gave = (x) => [x.gold ? num(x.gold) + ' gold' : ''].concat((x.items || []).map(thing)).filter((v) => v).join(', ') || 'nothing';
+      if (s.length !== 2) return ['An exchange was made'];
+      return [p(s[0]), ' traded with ', p(s[1]), ': gave ' + gave(s[0]) + ', got ' + gave(s[1])];
+    }
+    case 'stall_sold':
+      return [p(e.buyer), ' bought ' + thing(e.item) + ' from ', p(e.seller), ' for ' + num(e.price) + ' gold' + (e.code === 'stall_network' ? ' (stall network)' : '')];
+    case 'plus_reached':
+      return [who(e.character), ' reached ' + thing(e.item) + (e.item && e.item.adv_elixir ? ' (advanced elixir +' + e.item.adv_elixir + ')' : '')];
+    case 'level_up':
+      return [who(e.character), ' reached level ' + e.to + (e.to - e.from > 1 ? ' (from ' + e.from + ')' : '')];
+    case 'message_sent':
+      return [who(by), ' sent ', who(e.character || e.account), ' a message (' + (e.as || e.code) + ')'];
+    case 'silk_granted':
+      return [who(by), (e.changed < 0 ? ' took ' + num(-e.changed) + ' ' : ' gave ' + num(e.changed) + ' ') + (SILK_KINDS[e.code] || e.code) + (e.changed < 0 ? ' from ' : ' to '),
+        who(e.account), ', now ' + num(e.balance) + (e.reason ? ': ' + e.reason : '')];
+    case 'item_granted':
+      return [who(by), ' gave ', who(e.character), ' ' + thing(e.item)];
+    default:
+      return ['The game reported ' + e.kind.replace(/_/g, ' ')];
+  }
+}
+
 function describe(e) {
   const who = (name) => ({ b: name || 'someone' });
   const from = (ip) => ({ m: ip });
@@ -2158,8 +2355,13 @@ function describe(e) {
         + (e.suppressed ? ' (and ' + num(e.suppressed) + ' more like it)' : ''));
       break;
     }
-    case 'server_control':
-      kind = 'staff'; tag = ['server', e.refused ? 'bad' : 'warn'];
+    case 'game': {
+      const g = GAME_EVENTS[e.kind] || [e.kind.replace(/_/g, ' '), 'dim', 'game'];
+      kind = g[2]; tag = [g[0], g[1]];
+      parts = gameParts(e, who);
+      break;
+    }
+    case 'server_control':      kind = 'staff'; tag = ['server', e.refused ? 'bad' : 'warn'];
       bad = !!e.refused;
       parts = [who(e.by), ' asked the game server: ', { m: e.detail }, e.refused ? ' – refused: ' + e.refused : ''];
       break;

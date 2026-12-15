@@ -44,6 +44,66 @@ pub const FIRINGS_PER_MINUTE: usize = 30;
 pub const TRACKED_MAX: usize = 10_000;
 /// How the actions of an automation are signed: `automation: <name>`.
 pub const BY_PREFIX: &str = "automation: ";
+/// The most silk one action gives or takes: OpenSRO's own bound
+/// (`POST /v1/silk`, docs/CONTROL_API.md "Grants (round 921)").
+pub const SILK_MAX: i64 = 1_000_000;
+/// The most items one action gives. The game server holds a grant to the
+/// item's stack size; this is only a bound on what is kept.
+pub const ITEM_COUNT_MAX: u32 = 10_000;
+/// The highest plus an item may be given with: OpenSRO's `max_plus` range.
+pub const PLUS_MAX: u8 = 250;
+
+/// How a message is shown to its player (OpenSRO's `as`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shown {
+    /// A "(Notice):" line and the notice banner, to that player alone.
+    #[default]
+    System,
+    /// A whisper from the server's name.
+    Whisper,
+    /// OpenSRO's big notice across the screen.
+    Banner,
+}
+
+impl Shown {
+    /// The name the game server's API gives it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Shown::System => "system",
+            Shown::Whisper => "whisper",
+            Shown::Banner => "banner",
+        }
+    }
+}
+
+/// Which of an account's balances silk goes to (OpenSRO's silk `kind`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Balance {
+    /// The account's own silk.
+    #[default]
+    Silk,
+    /// Gift silk.
+    Gift,
+    /// The Item Mall's silk points.
+    Point,
+}
+
+impl Balance {
+    /// The name the game server's API gives it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Balance::Silk => "silk",
+            Balance::Gift => "gift",
+            Balance::Point => "point",
+        }
+    }
+}
+
+fn one() -> u32 {
+    1
+}
 
 /// Whom a count is kept for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,6 +187,39 @@ pub enum Do {
         /// The text.
         text: String,
     },
+    /// A line to the event's character (or a character of its account) in
+    /// the game, through the game server.
+    Message {
+        /// The text.
+        text: String,
+        /// How it is shown.
+        #[serde(default, rename = "as")]
+        shown: Shown,
+    },
+    /// Give (or, below 0, take) silk to the event's account, through the
+    /// game server. It need not be online.
+    Silk {
+        /// How much: not 0, at most [`SILK_MAX`] either way.
+        amount: i64,
+        /// Which balance.
+        #[serde(default)]
+        balance: Balance,
+        /// Why, for the server's audit line and event.
+        #[serde(default)]
+        reason: String,
+    },
+    /// Put an item in the event's character's bag, through the game
+    /// server. The character must be in the world, with room.
+    Item {
+        /// The item: its id in the item table, or its code name.
+        item: String,
+        /// How many (the server holds it to the stack size).
+        #[serde(default = "one")]
+        count: u32,
+        /// Its plus, on equipment.
+        #[serde(default)]
+        plus: u8,
+    },
 }
 
 impl Do {
@@ -139,16 +232,30 @@ impl Do {
             Do::BanAccount { .. } => "ban_account",
             Do::BanAddress { .. } => "ban_address",
             Do::Alert { .. } => "alert",
+            Do::Message { .. } => "message",
+            Do::Silk { .. } => "silk",
+            Do::Item { .. } => "item",
         }
+    }
+
+    /// Whether it goes through the game server's control API.
+    pub fn needs_control(&self) -> bool {
+        matches!(
+            self,
+            Do::Notice { .. } | Do::Message { .. } | Do::Silk { .. } | Do::Item { .. }
+        )
     }
 
     fn texts(&self) -> Vec<(&'static str, &str)> {
         match self {
-            Do::Notice { text } | Do::Alert { text } => vec![("text", text)],
+            Do::Notice { text } | Do::Alert { text } | Do::Message { text, .. } => {
+                vec![("text", text)]
+            }
             Do::Mute { reason, .. }
             | Do::BanAccount { reason, .. }
-            | Do::BanAddress { reason, .. } => vec![("reason", reason)],
-            Do::Kick => vec![],
+            | Do::BanAddress { reason, .. }
+            | Do::Silk { reason, .. } => vec![("reason", reason)],
+            Do::Kick | Do::Item { .. } => vec![],
         }
     }
 
@@ -179,6 +286,20 @@ impl Do {
                 minutes: *minutes,
                 reason: r(reason),
             },
+            Do::Message { text, shown } => Do::Message {
+                text: r(text),
+                shown: *shown,
+            },
+            Do::Silk {
+                amount,
+                balance,
+                reason,
+            } => Do::Silk {
+                amount: *amount,
+                balance: *balance,
+                reason: r(reason),
+            },
+            Do::Item { .. } => self.clone(),
         }
     }
 }
@@ -290,10 +411,36 @@ impl Rule {
         for action in &self.then {
             for (what, text) in action.texts() {
                 one_line(what, text)?;
-                if text.trim().is_empty() && matches!(action, Do::Notice { .. } | Do::Alert { .. })
+                if text.trim().is_empty()
+                    && matches!(
+                        action,
+                        Do::Notice { .. } | Do::Alert { .. } | Do::Message { .. }
+                    )
                 {
                     return Err(format!("{}: the text is empty", action.kind()));
                 }
+            }
+            match action {
+                Do::Silk { amount, .. } if *amount == 0 || amount.abs() > SILK_MAX => {
+                    return Err(format!(
+                        "silk: amount not 0, from -{SILK_MAX} to {SILK_MAX}"
+                    ));
+                }
+                Do::Item { item, count, plus } => {
+                    let named = !item.is_empty()
+                        && item.len() <= 64
+                        && item.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+                    if !named {
+                        return Err("item: an item's id or code name".to_string());
+                    }
+                    if *count == 0 || *count > ITEM_COUNT_MAX {
+                        return Err(format!("item: count 1 to {ITEM_COUNT_MAX}"));
+                    }
+                    if *plus > PLUS_MAX {
+                        return Err(format!("item: plus 0 to {PLUS_MAX}"));
+                    }
+                }
+                _ => {}
             }
             if action.minutes().is_some_and(|m| m == 0 || m > MINUTES_MAX) {
                 return Err(format!(
@@ -355,11 +502,16 @@ impl Subject {
                 .filter(|s| !s.is_empty() && *s != "-")
                 .map(str::to_string)
         };
+        // A game event names its player as the killer or the seller.
+        let actor =
+            |field: &str| text(&event["killer"][field]).or_else(|| text(&event["seller"][field]));
         Subject {
             session: event["session"].as_u64(),
             ip: text(&event["ip"]),
-            account: text(&event["username"]).or_else(|| text(&event["account"])),
-            character: text(&event["character"]),
+            account: text(&event["username"])
+                .or_else(|| text(&event["account"]))
+                .or_else(|| actor("account")),
+            character: text(&event["character"]).or_else(|| actor("character")),
         }
     }
 
@@ -565,6 +717,20 @@ impl Automations {
             return Vec::new();
         };
         let subject = Subject::of(event);
+        // `{character}`, `{account}` and `{username}` in a text are whom the
+        // event is about, also where it names them otherwise (a killer).
+        let mut filled = event.clone();
+        if let Value::Object(map) = &mut filled {
+            for (field, value) in [
+                ("character", &subject.character),
+                ("account", &subject.account),
+                ("username", &subject.account),
+            ] {
+                if let (None, Some(value)) = (map.get(field), value) {
+                    map.insert(field.to_string(), Value::String(value.clone()));
+                }
+            }
+        }
         let mut out = Vec::new();
         for entry in &mut self.entries {
             let rule = &entry.rule;
@@ -642,7 +808,7 @@ impl Automations {
                 name: rule.name.clone(),
                 subject: subject.clone(),
                 count,
-                actions: rule.then.iter().map(|a| a.render(event, count)).collect(),
+                actions: rule.then.iter().map(|a| a.render(&filled, count)).collect(),
             };
             entry.fired += 1;
             entry.last_fired_unix = Some(now);
@@ -657,7 +823,14 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const KNOWN: &[&str] = &["chat_refused", "login_failed", "server", "banned", "kicked"];
+    const KNOWN: &[&str] = &[
+        "chat_refused",
+        "login_failed",
+        "server",
+        "game",
+        "banned",
+        "kicked",
+    ];
 
     fn nobody(_: &Subject) -> bool {
         false
@@ -917,6 +1090,76 @@ mod tests {
         for t in 0..3 {
             assert!(b.on_event(&ev, &nobody, t).is_empty());
         }
+    }
+
+    #[test]
+    fn a_kill_is_about_its_killer_and_rewards_are_checked() {
+        let mut a = Automations::default();
+        a.add(
+            rule(r#"{"name": "Unique bounty", "when": {"event": "game", "match": {"kind": "unique_killed"}},
+                     "then": [{"kind": "silk", "amount": 50, "balance": "gift", "reason": "killed {monster.name}"},
+                              {"kind": "message", "as": "whisper", "text": "Well done, {character}"},
+                              {"kind": "item", "item": "ITEM_ETC_SCROLL", "count": 2}]}"#),
+            "owner",
+            KNOWN,
+            0,
+        )
+        .unwrap();
+        let ev = json!({"type": "game", "kind": "unique_killed", "code": "kill",
+                        "monster": {"id": 9, "ref_id": 1954, "code": "MOB_TIGERWOMAN", "name": "Tiger Girl"},
+                        "killer": {"character": "Aria", "account": "bob"}, "party": ["Aria", "Bram"]});
+        let out = a.on_event(&ev, &nobody, 5);
+        let Outcome::Fire {
+            subject, actions, ..
+        } = &out[0]
+        else {
+            panic!("it fired: {out:?}");
+        };
+        assert_eq!(subject.character.as_deref(), Some("Aria"));
+        assert_eq!(subject.account.as_deref(), Some("bob"));
+        assert_eq!(
+            actions,
+            &vec![
+                Do::Silk {
+                    amount: 50,
+                    balance: Balance::Gift,
+                    reason: "killed Tiger Girl".into()
+                },
+                Do::Message {
+                    text: "Well done, Aria".into(),
+                    shown: Shown::Whisper
+                },
+                Do::Item {
+                    item: "ITEM_ETC_SCROLL".into(),
+                    count: 2,
+                    plus: 0
+                },
+            ]
+        );
+        let bad = |then: &str| {
+            rule(&format!(
+                r#"{{"name": "R", "when": {{"event": "game"}}, "then": [{then}]}}"#
+            ))
+            .validate(KNOWN)
+            .unwrap_err()
+        };
+        assert!(bad(r#"{"kind": "silk", "amount": 0}"#).contains("amount"));
+        assert!(bad(r#"{"kind": "silk", "amount": -1000001}"#).contains("amount"));
+        assert!(bad(r#"{"kind": "item", "item": "a b"}"#).contains("item"));
+        assert!(bad(r#"{"kind": "item", "item": "7001", "count": 0}"#).contains("count"));
+        assert!(bad(r#"{"kind": "item", "item": "7001", "plus": 251}"#).contains("plus"));
+        assert!(bad(r#"{"kind": "message", "text": " "}"#).contains("empty"));
+        assert!(serde_json::from_str::<Rule>(
+            r#"{"name": "R", "when": {"event": "game"}, "then": [{"kind": "message", "text": "x", "as": "shout"}]}"#
+        )
+        .is_err());
+        assert!(Do::Silk {
+            amount: 1,
+            balance: Balance::Silk,
+            reason: String::new()
+        }
+        .needs_control());
+        assert!(!Do::Kick.needs_control());
     }
 
     #[test]

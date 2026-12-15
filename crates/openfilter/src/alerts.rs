@@ -24,7 +24,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::broadcast::Receiver;
 
 /// Every kind of event there is, by the name the API gives it.
-pub const KNOWN_EVENTS: [&str; 30] = [
+pub const KNOWN_EVENTS: [&str; 31] = [
     "session_opened",
     "session_closed",
     "rejected",
@@ -54,6 +54,7 @@ pub const KNOWN_EVENTS: [&str; 30] = [
     "automation",
     "automation_changed",
     "server",
+    "game",
     "server_control",
 ];
 
@@ -308,6 +309,80 @@ fn lasting(placed: &Value) -> String {
     }
 }
 
+/// A game event (OpenSRO round 921) as a sentence.
+fn game_sentence(e: &Value) -> String {
+    let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let n = |v: &Value| v.as_i64().map_or(String::new(), |n| n.to_string());
+    let player = |p: &Value| s(&p["character"]);
+    let item = |i: &Value| {
+        let name = s(&i["code"]);
+        let plus = i["plus"].as_u64().unwrap_or(0);
+        let count = i["count"].as_u64().unwrap_or(1);
+        format!(
+            "{}{name}{}",
+            if count > 1 {
+                format!("{count} x ")
+            } else {
+                String::new()
+            },
+            if plus > 0 {
+                format!(" +{plus}")
+            } else {
+                String::new()
+            }
+        )
+    };
+    let monster = || {
+        let m = &e["monster"];
+        let name = s(&m["name"]);
+        if name.is_empty() {
+            s(&m["code"])
+        } else {
+            name
+        }
+    };
+    let by = s(&e["by"]).replace("control:", "");
+    match s(&e["kind"]).as_str() {
+        "unique_spawned" => format!("{} appeared in {}", monster(), s(&e["zone"])),
+        "unique_killed" if e["killer"].is_object() => {
+            format!("{} killed {}", player(&e["killer"]), monster())
+        }
+        "unique_killed" => format!("{} died", monster()),
+        "pvp_kill" => format!(
+            "{} killed {} ({})",
+            player(&e["killer"]),
+            player(&e["victim"]),
+            s(&e["code"]).replace('_', " ")
+        ),
+        "exchange_done" => {
+            let sides: Vec<String> = e["sides"]
+                .as_array()
+                .map(|l| l.iter().map(player).collect())
+                .unwrap_or_default();
+            format!("{} traded", sides.join(" and "))
+        }
+        "stall_sold" => format!(
+            "{} bought {} from {} for {} gold",
+            player(&e["buyer"]),
+            item(&e["item"]),
+            player(&e["seller"]),
+            n(&e["price"])
+        ),
+        "plus_reached" => format!("{} reached {}", s(&e["character"]), item(&e["item"])),
+        "level_up" => format!("{} reached level {}", s(&e["character"]), n(&e["to"])),
+        "message_sent" => format!("{by} sent {} a message", s(&e["character"])),
+        "silk_granted" => format!(
+            "{by} changed {}'s {} by {} (now {})",
+            s(&e["account"]),
+            s(&e["code"]),
+            n(&e["changed"]),
+            n(&e["balance"])
+        ),
+        "item_granted" => format!("{by} gave {} {}", s(&e["character"]), item(&e["item"])),
+        other => format!("Game: {}", other.replace('_', " ")),
+    }
+}
+
 /// One event as a sentence, from the object the API writes for it.
 pub fn sentence(e: &Value) -> String {
     let s = |v: &Value| v.as_str().unwrap_or("").to_string();
@@ -476,6 +551,7 @@ pub fn sentence(e: &Value) -> String {
                 because(&e["reason"])
             )
         }
+        "game" => game_sentence(e),
         "scheduled" => format!(
             "Schedule: {} {}{}",
             s(&e["name"]),
@@ -724,6 +800,19 @@ mod tests {
         assert_eq!(
             sentence(&server),
             "Game server: Shark kicked (kick) by gm:GM_One: afk"
+        );
+        let kill = json!({"type": "game", "kind": "pvp_kill", "code": "free_pvp",
+                          "killer": {"character": "Aria"}, "victim": {"character": "Bram"}});
+        assert_eq!(sentence(&kill), "Aria killed Bram (free pvp)");
+        let sold = json!({"type": "game", "kind": "stall_sold", "seller": {"character": "S"},
+                          "buyer": {"character": "B"}, "price": 900,
+                          "item": {"code": "ITEM_X", "plus": 7, "count": 1}});
+        assert_eq!(sentence(&sold), "B bought ITEM_X +7 from S for 900 gold");
+        let silk = json!({"type": "game", "kind": "silk_granted", "code": "gift", "account": "bob",
+                          "changed": -5, "balance": 0, "by": "control:openfilter"});
+        assert_eq!(
+            sentence(&silk),
+            "openfilter changed bob's gift by -5 (now 0)"
         );
         let rule = json!({"type": "server", "kind": "rule_refused", "code": "job_limit_ip",
             "action": "job_suit", "character": "Mule", "subject": "thief", "limit": 2, "by": "server"});

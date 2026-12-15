@@ -247,7 +247,10 @@ OpenSRO's control API as `/v1/<path>`, under the filter's own token for it,
 and the server's answer comes back as it is. The routes, bodies and answers
 are OpenSRO's (`docs/CONTROL_API.md` there): `status`, `settings`, `players`,
 `notice`, `notices/schedule`, `kick`, `mute`, `unmute`, `ban`, `unban`,
-`bans`. Nothing else is passed on.
+`bans`, and round 921's grants: `message` (a line to one player), `silk`
+(give or take an account's silk, online or not) and `items` (an item into a
+character's bag). Nothing else is passed on. A grant takes a `request_id`:
+sent again, it is given once. The panel makes one per dialog.
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:15790/api/v1/server/settings
@@ -364,8 +367,18 @@ takes and for whom they are counted, and what to do then:
   `[control]`), `kick` (the event's connection, else its account's or
   character's), `mute` (its character, else its account), `ban_account`,
   `ban_address` (each with `reason` and `minutes`, left out for until
-  lifted), and `alert` (`text`, for the operators). In a text, `{field}` is
-  the event's field of that name and `{count}` the number of events it took.
+  lifted), `alert` (`text`, for the operators), and through the game server
+  (`[control]`): `message` (`text` and `as`: `system`, `whisper` or `banner`,
+  to the event's character), `silk` (`amount`, not 0 and at most 1,000,000
+  either way, below 0 to take; `balance`: `silk`, `gift` or `point`;
+  `reason`; to its account, online or not) and `item` (`item`, an id or code
+  name; `count`; `plus`; into its character's bag, in the world and with
+  room). Each grant is sent with a `request_id` made of the rule, the event
+  and the action, so the server gives it once. In a text, `{field}` is the
+  event's field of that name (`{monster.name}` for one inside another) and
+  `{count}` the number of events it took; `{character}`, `{account}` and
+  `{username}` are whom the event is about, the killer of a kill and the
+  seller of a sale included.
 - `cooldown_secs` (default 300): after firing for someone, it waits this
   long before it fires for them again. `spare_staff` (default true): events
   about a maintenance account or an address the gate allows are left alone.
@@ -384,7 +397,9 @@ The rules are kept in `automations.json` in the state folder; what they are
 counting is not, so a restart starts every count again. Events missed
 because the automations fell behind are skipped, with a line in the log.
 
-### `GET /metrics`The counters of `/status` as Prometheus text (`text/plain; version=0.0.4`),
+### `GET /metrics`
+
+The counters of `/status` as Prometheus text (`text/plain; version=0.0.4`),
 each named `openfilter_...`: gauges for `connections`, `addresses`,
 `accounts`, `bans`, `account_bans`, `maintenance` and `uptime_seconds`, and
 counters ending in `_total`. `rejected_total` and `violations_total` carry a
@@ -468,7 +483,15 @@ always for a dropped line), `server_control` (see `/server/<path>`),
 `time`; the kinds and codes are OpenSRO's, in its `docs/CONTROL_API.md`: a
 `rule_refused` for a blocked skill, item or job names it in `subject` (and
 the skill's or item's id in `subject_id`), and one for a job limit gives the
-`limit`), `kicked`, `maintenance` (turned on or off: `on`, `by`,
+`limit`), `game` (round 921: something that happened in the game, or a grant
+made through the control API, read from the same feed: `kind`
+(`unique_spawned`, `unique_killed`, `pvp_kill`, `exchange_done`,
+`stall_sold`, `plus_reached`, `level_up`, `message_sent`, `silk_granted`,
+`item_granted`), `code`, `time`, and the server's own fields under its names,
+such as `killer`, `victim`, `monster`, `item`, `sides`, `price`, `from` and
+`to`; text is cleaned and lists are cut at 50. These are kept apart from
+`server` so that an alert following the server's refusals is not sent every
+level gained), `kicked`, `maintenance` (turned on or off: `on`, `by`,
 `kicked`), `reloaded`, `config_edited` (settings changed through
 `PATCH /config`: `by`, `changes`), `scheduled` (a plan did something: `id`,
 `name`, `step`, which is `warned`, `started`, `ended`, `missed`, `conflict`

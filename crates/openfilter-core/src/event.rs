@@ -4,6 +4,7 @@
 //! An event never carries a password or a token, and no payload but one: the
 //! line of a GM console command, which is what an operator audits.
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 use serde::Serialize;
@@ -293,6 +294,26 @@ pub enum Event {
         suppressed: u64,
         /// When, by the server's clock, as it wrote it.
         time: String,
+    },
+    /// Something that happened in the game, from the game server's event
+    /// feed (OpenSRO round 921): a unique appeared or was killed, a player
+    /// killed a player, an exchange, a stall sale, a high plus, a level
+    /// gained; and what was given through its control API (a message, silk,
+    /// an item).
+    Game {
+        /// `unique_spawned`, `unique_killed`, `pvp_kill`, `exchange_done`,
+        /// `stall_sold`, `plus_reached`, `level_up`, `message_sent`,
+        /// `silk_granted` or `item_granted`.
+        kind: String,
+        /// The server's code for it.
+        code: String,
+        /// When, by the server's clock, as it wrote it.
+        time: String,
+        /// The server's other fields, under its names (`character`,
+        /// `killer`, `item`, `from`, `to`, ...): text without control
+        /// characters and cut short, lists and depth bounded.
+        #[serde(flatten)]
+        fields: BTreeMap<String, serde_json::Value>,
     },
     /// The schedule did something, or could not.
     Scheduled {

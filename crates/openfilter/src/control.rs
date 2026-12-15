@@ -55,6 +55,10 @@ pub fn route(method: &str, path: &str) -> Option<Access> {
         ("POST", "mute") => Change("mute"),
         ("POST", "unmute") | ("DELETE", "mute") => Change("unmute"),
         ("POST", "ban") => Change("ban"),
+        // Round 921's grants.
+        ("POST", "message") => Change("message"),
+        ("POST", "silk") => Change("silk"),
+        ("POST", "items") => Change("items"),
         ("POST", "unban") | ("DELETE", "ban") => Change("unban"),
         ("DELETE", _) => {
             let id = path.strip_prefix("notices/schedule/")?;
@@ -244,6 +248,77 @@ fn feed_text(event: &serde_json::Value, key: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+/// The feed's kinds that are facts of play or grants (OpenSRO round 921,
+/// docs/CONTROL_API.md "The kinds"): each becomes a `game` event rather than
+/// a `server` one, so that what follows the server's refusals and
+/// punishments is not handed every level gained.
+pub const GAME_KINDS: [&str; 10] = [
+    "unique_spawned",
+    "unique_killed",
+    "pvp_kill",
+    "exchange_done",
+    "stall_sold",
+    "plus_reached",
+    "level_up",
+    "message_sent",
+    "silk_granted",
+    "item_granted",
+];
+
+/// The most fields of a game event kept, and of each object in it.
+const GAME_FIELDS_MAX: usize = 32;
+/// The most entries of a list in a game event kept (an exchange's items).
+const GAME_LIST_MAX: usize = 50;
+/// How deep a game event's objects are followed.
+const GAME_DEPTH_MAX: u8 = 4;
+
+/// A feed value as kept: text without control characters and cut at 300,
+/// lists, objects and depth bounded.
+fn clean(value: &serde_json::Value, depth: u8) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::String(s) => {
+            Value::String(s.chars().filter(|c| !c.is_control()).take(300).collect())
+        }
+        Value::Array(list) if depth < GAME_DEPTH_MAX => Value::Array(
+            list.iter()
+                .take(GAME_LIST_MAX)
+                .map(|v| clean(v, depth + 1))
+                .collect(),
+        ),
+        Value::Object(map) if depth < GAME_DEPTH_MAX => Value::Object(
+            map.iter()
+                .take(GAME_FIELDS_MAX)
+                .map(|(k, v)| (k.chars().take(40).collect(), clean(v, depth + 1)))
+                .collect(),
+        ),
+        Value::Array(_) | Value::Object(_) => Value::Null,
+        other => other.clone(),
+    }
+}
+
+/// A game event of the feed, with its fields as the server wrote them.
+fn game_event(e: &serde_json::Value, kind: String) -> Event {
+    let fields = e
+        .as_object()
+        .map(|map| {
+            map.iter()
+                // The feed's own bookkeeping, and the name the event's own
+                // type is written under.
+                .filter(|(k, _)| !matches!(k.as_str(), "id" | "kind" | "code" | "time" | "type"))
+                .take(GAME_FIELDS_MAX)
+                .map(|(k, v)| (k.chars().take(40).collect(), clean(v, 0)))
+                .collect()
+        })
+        .unwrap_or_default();
+    Event::Game {
+        kind,
+        code: feed_text(e, "code").unwrap_or_default(),
+        time: feed_text(e, "time").unwrap_or_default(),
+        fields,
+    }
+}
+
 /// Reads a page of the event feed. An event without a kind is left out.
 pub fn read_feed(body: &[u8]) -> Result<FeedPage, String> {
     let page: serde_json::Value =
@@ -264,8 +339,12 @@ pub fn read_feed(body: &[u8]) -> Result<FeedPage, String> {
         .map(|list| {
             list.iter()
                 .filter_map(|e| {
+                    let kind = feed_text(e, "kind")?;
+                    if GAME_KINDS.contains(&kind.as_str()) {
+                        return Some(game_event(e, kind));
+                    }
                     Some(Event::Server {
-                        kind: feed_text(e, "kind")?,
+                        kind,
                         code: feed_text(e, "code").unwrap_or_default(),
                         action: feed_text(e, "action"),
                         character: feed_text(e, "character"),
@@ -518,6 +597,9 @@ mod tests {
         assert_eq!(route("GET", "notices/schedule"), Some(Access::Read));
         assert_eq!(route("PATCH", "settings"), Some(Access::Change("settings")));
         assert_eq!(route("POST", "notice"), Some(Access::Change("notice")));
+        assert_eq!(route("POST", "silk"), Some(Access::Change("silk")));
+        assert_eq!(route("POST", "items"), Some(Access::Change("items")));
+        assert_eq!(route("POST", "message"), Some(Access::Change("message")));
         assert_eq!(
             route("PUT", "notices/schedule"),
             Some(Access::Change("schedule"))
@@ -677,6 +759,38 @@ mod tests {
         {"id":8,"time":"x"},
         {"id":9,"time":"2026-12-15T08:00:09Z","kind":"rule_refused","code":"blocked_skill","action":"skill_use","character":"Bram","subject":"SKILL_EXAMPLE_01","subject_id":7001,"message_key":"UIIT_EXAMPLE","by":"server"},
         {"id":10,"time":"2026-12-15T08:00:10Z","kind":"rule_refused","code":"job_limit_ip","action":"job_suit","character":"Mule","subject":"thief","limit":2}]}"#;
+
+    #[test]
+    fn game_facts_are_game_events_with_the_servers_fields() {
+        let page = read_feed(
+            br#"{"boot":"0123456789abcdef","next":3,"events":[
+            {"id":1,"time":"2026-12-15T23:00:00Z","kind":"pvp_kill","code":"murder","type":"x",
+             "killer":{"character":"Aria","account":"bob"},"victim":{"character":"Bram"},
+             "zone":"jangan","region":24998,"x":1.5,"z":-3},
+            {"id":2,"time":"2026-12-15T23:00:01Z","kind":"level_up","code":"level","character":"Aria\u0007","account":"bob","from":31,"to":33},
+            {"id":3,"time":"2026-12-15T23:00:02Z","kind":"exchange_done","code":"exchange",
+             "sides":[{"character":"A","gold":5,"items":[{"id":1,"code":"ITEM_A","plus":0,"count":1,"deep":{"deeper":{"deepest":1}}}]}]}]}"#,
+        )
+        .unwrap();
+        let kill = serde_json::to_value(&page.events[0]).unwrap();
+        assert_eq!(kill["type"], "game");
+        assert_eq!(kill["kind"], "pvp_kill");
+        assert_eq!(kill["code"], "murder");
+        assert_eq!(kill["killer"]["account"], "bob");
+        assert_eq!(kill["victim"]["character"], "Bram");
+        assert_eq!(kill["region"], 24998);
+        assert_eq!(kill.get("id"), None);
+        let level = serde_json::to_value(&page.events[1]).unwrap();
+        assert_eq!(level["character"], "Aria");
+        assert_eq!(level["to"], 33);
+        let trade = serde_json::to_value(&page.events[2]).unwrap();
+        assert_eq!(trade["sides"][0]["items"][0]["code"], "ITEM_A");
+        // Past the depth kept, an object is dropped.
+        assert_eq!(
+            trade["sides"][0]["items"][0]["deep"],
+            serde_json::Value::Null
+        );
+    }
 
     #[test]
     fn reads_a_page_of_the_event_feed() {
