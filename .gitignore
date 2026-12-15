@@ -1,0 +1,15 @@
+/target
+**/*.rs.bk
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Game data is never committed (AGENTS.md). Operators bring their own.
+*.pk2
+*.pk3
+
+# An operator's own configuration and state: token hashes, addresses, bans.
+/openfilter.toml
+/state/
+/packs/

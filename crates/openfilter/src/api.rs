@@ -1,0 +1,1121 @@
+//! The REST API and the web panel.
+//!
+//! Everything an operator can do, the panel does through this API, and so
+//! can any other program: another filter's tooling, a Discord bot, a web
+//! site. `docs/API.md` describes every route.
+//!
+//! Who may use it is decided in three steps, in this order:
+//!
+//! 1. **The address.** A request from an address outside `[admin] allow` is
+//!    refused before anything else is looked at.
+//! 2. **The token.** Every route but `/api/v1/health` needs
+//!    `Authorization: Bearer <token>`. Tokens are random, shown once by
+//!    `openfilter token`, and only their SHA-256 is in the configuration.
+//!    There is no "no token on loopback" mode: a page open in the operator's
+//!    browser can make requests to loopback, and without a token it could
+//!    place bans.
+//! 3. **The role.** A `read` token reads; only an `admin` token changes
+//!    anything.
+//!
+//! An address that keeps presenting wrong tokens is refused for a while
+//! without its tokens being looked at.
+
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, Request, State};
+use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Extension, Json, Router};
+use futures_util::Stream;
+use openfilter_core::bucket::{Rate, TokenBucket};
+use openfilter_core::net::{any_contains, canonical, Cidr};
+use openfilter_proxy::Hub;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::watch;
+
+use crate::config::{Config, Role};
+use crate::packs::PackInfo;
+
+/// The filter's version.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Wrong tokens one address may present: ten at once, then one every six
+/// seconds.
+const AUTH_FAILURES: Rate = Rate {
+    burst: 10,
+    per_second: 1.0 / 6.0,
+};
+
+/// The largest request body the API reads.
+const MAX_BODY: usize = 16 * 1024;
+/// The most events one request lists.
+const MAX_EVENTS: usize = 1_000;
+/// The longest ban reason kept.
+const MAX_REASON: usize = 200;
+
+const INDEX_HTML: &str = include_str!("../ui/index.html");
+const APP_JS: &str = include_str!("../ui/app.js");
+const APP_CSS: &str = include_str!("../ui/app.css");
+
+/// Who a request comes from.
+#[derive(Clone, Debug)]
+pub struct Identity {
+    /// The token's name.
+    pub name: String,
+    /// What it may do.
+    pub role: Role,
+}
+
+struct Token {
+    name: String,
+    sha256: [u8; 32],
+    role: Role,
+}
+
+/// The API's state.
+pub struct Admin {
+    hub: Arc<Hub>,
+    config_path: PathBuf,
+    /// The configuration in force, for `/config` and to tell what a reload
+    /// could not apply.
+    running: Mutex<Config>,
+    allow: Vec<Cidr>,
+    tokens: Vec<Token>,
+    packs: Vec<PackInfo>,
+    /// The pack manifest's payload, carried over a reload.
+    packs_answer: Option<Vec<u8>>,
+    failures: Mutex<HashMap<IpAddr, TokenBucket>>,
+    started: Instant,
+    shutdown: watch::Receiver<bool>,
+}
+
+fn sha256(bytes: &[u8]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    out.copy_from_slice(Sha256::digest(bytes).as_slice());
+    out
+}
+
+/// The SHA-256 of a token, in hex: what the configuration stores.
+pub fn token_hash_hex(token: &str) -> String {
+    crate::packs::hex(&sha256(token.as_bytes()))
+}
+
+fn unhex(s: &str) -> Option<[u8; 32]> {
+    if s.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, pair) in s.as_bytes().chunks(2).enumerate() {
+        let hi = (pair[0] as char).to_digit(16)?;
+        let lo = (pair[1] as char).to_digit(16)?;
+        out[i] = (hi * 16 + lo) as u8;
+    }
+    Some(out)
+}
+
+/// Compares two hashes in time that does not depend on where they differ.
+fn same(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+fn error(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({ "error": message }))).into_response()
+}
+
+impl Admin {
+    /// The API's state for a validated `config`.
+    pub fn new(
+        hub: Arc<Hub>,
+        config_path: PathBuf,
+        config: Config,
+        packs: Vec<PackInfo>,
+        packs_answer: Option<Vec<u8>>,
+        shutdown: watch::Receiver<bool>,
+    ) -> Arc<Admin> {
+        let tokens = config
+            .admin
+            .tokens
+            .iter()
+            .filter_map(|t| {
+                Some(Token {
+                    name: t.name.clone(),
+                    sha256: unhex(&t.sha256)?,
+                    role: t.role,
+                })
+            })
+            .collect();
+        Arc::new(Admin {
+            hub,
+            config_path,
+            allow: config.admin.allow.clone(),
+            tokens,
+            running: Mutex::new(config),
+            packs,
+            packs_answer,
+            failures: Mutex::new(HashMap::new()),
+            started: Instant::now(),
+            shutdown,
+        })
+    }
+
+    fn authenticate(&self, ip: IpAddr, headers: &HeaderMap) -> Result<Identity, Response> {
+        let now = self.started.elapsed().as_millis() as u64;
+        {
+            let mut failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(bucket) = failures.get_mut(&ip) {
+                if bucket.available(&AUTH_FAILURES, now) < 1.0 {
+                    return Err(error(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "too many wrong tokens from this address; wait a minute",
+                    ));
+                }
+            }
+        }
+        let presented = headers
+            .get(AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .map(str::trim);
+        let Some(presented) = presented else {
+            // No token at all is not a guess: the panel's first request.
+            return Err(error(
+                StatusCode::UNAUTHORIZED,
+                "send Authorization: Bearer <token>",
+            ));
+        };
+        let hash = sha256(presented.as_bytes());
+        // Every token is compared, so the time taken does not say which.
+        let mut found: Option<&Token> = None;
+        for token in &self.tokens {
+            if same(&token.sha256, &hash) {
+                found = Some(token);
+            }
+        }
+        match found {
+            Some(token) => Ok(Identity {
+                name: token.name.clone(),
+                role: token.role,
+            }),
+            None => {
+                let mut failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
+                if failures.len() >= 10_000 {
+                    failures.retain(|_, b| !b.is_full(&AUTH_FAILURES, now));
+                }
+                failures
+                    .entry(ip)
+                    .or_insert_with(|| TokenBucket::new(&AUTH_FAILURES, now))
+                    .try_take(&AUTH_FAILURES, now, 1.0);
+                tracing::warn!(ip = %ip, "a wrong API token was presented");
+                Err(error(StatusCode::UNAUTHORIZED, "unknown token"))
+            }
+        }
+    }
+
+    /// The router for the API and the panel.
+    pub fn router(self: &Arc<Self>) -> Router {
+        let api = Router::new()
+            .route("/health", get(health))
+            .route("/whoami", get(whoami))
+            .route("/status", get(status))
+            .route("/sessions", get(sessions))
+            .route("/sessions/{id}", delete(kick))
+            .route("/bans", get(bans).post(ban).delete(unban))
+            .route("/opcodes", get(opcodes))
+            .route("/events", get(events))
+            .route("/events/stream", get(events_stream))
+            .route("/packs", get(packs))
+            .route("/config", get(config))
+            .route("/reload", post(reload))
+            .fallback(|| async { error(StatusCode::NOT_FOUND, "no such route") });
+        Router::new()
+            .route(
+                "/",
+                get(|| async { asset("text/html; charset=utf-8", INDEX_HTML) }),
+            )
+            .route(
+                "/app.js",
+                get(|| async { asset("text/javascript; charset=utf-8", APP_JS) }),
+            )
+            .route(
+                "/app.css",
+                get(|| async { asset("text/css; charset=utf-8", APP_CSS) }),
+            )
+            .nest("/api/v1", api)
+            .fallback(|| async { error(StatusCode::NOT_FOUND, "no such route") })
+            .layer(DefaultBodyLimit::max(MAX_BODY))
+            .layer(middleware::from_fn_with_state(Arc::clone(self), guard))
+            .with_state(Arc::clone(self))
+    }
+}
+
+fn asset(content_type: &'static str, body: &'static str) -> Response {
+    ([(CONTENT_TYPE, content_type)], body).into_response()
+}
+
+/// The door: the address, then the token, then the handler; and the headers
+/// every answer carries.
+async fn guard(
+    State(admin): State<Arc<Admin>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let ip = canonical(peer.ip());
+    let path = request.uri().path().to_string();
+    let mut response = if !any_contains(&admin.allow, ip) {
+        tracing::warn!(ip = %ip, "an address outside [admin] allow tried the API");
+        error(StatusCode::FORBIDDEN, "this address may not use the API")
+    } else if path.starts_with("/api/") && path != "/api/v1/health" {
+        match admin.authenticate(ip, request.headers()) {
+            Ok(identity) => {
+                request.extensions_mut().insert(identity);
+                next.run(request).await
+            }
+            Err(refused) => refused,
+        }
+    } else {
+        next.run(request).await
+    };
+    let headers = response.headers_mut();
+    for (name, value) in [
+        (
+            "content-security-policy",
+            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        ),
+        ("x-frame-options", "DENY"),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "no-referrer"),
+    ] {
+        headers.insert(name, HeaderValue::from_static(value));
+    }
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn admin_only(identity: &Identity) -> Result<(), Response> {
+    match identity.role {
+        Role::Admin => Ok(()),
+        Role::Read => Err(error(
+            StatusCode::FORBIDDEN,
+            "this token may read but not change anything",
+        )),
+    }
+}
+
+async fn health() -> Response {
+    Json(json!({ "status": "ok", "version": VERSION })).into_response()
+}
+
+async fn whoami(Extension(identity): Extension<Identity>) -> Response {
+    Json(json!({ "name": identity.name, "role": identity.role })).into_response()
+}
+
+#[derive(Serialize)]
+struct ListenerView {
+    name: String,
+    bind: SocketAddr,
+    upstream: String,
+    mode: openfilter_proxy::Mode,
+    proxy_header: bool,
+}
+
+async fn status(State(admin): State<Arc<Admin>>) -> Response {
+    let listeners: Vec<ListenerView> = admin
+        .running
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .listeners
+        .iter()
+        .map(|l| ListenerView {
+            name: l.name.clone(),
+            bind: l.bind,
+            upstream: l.upstream.clone(),
+            mode: l.mode,
+            proxy_header: l.proxy_header,
+        })
+        .collect();
+    let policy = admin.hub.policy();
+    Json(json!({
+        "version": VERSION,
+        "now_unix": admin.hub.now_unix(),
+        "stats": admin.hub.stats(),
+        "listeners": listeners,
+        "bans": admin.hub.bans().len(),
+        "packs": admin.packs.len(),
+        "answers": {
+            "theme": policy.edge_theme.is_some(),
+            "packs": policy.edge_packs.is_some(),
+        },
+    }))
+    .into_response()
+}
+
+async fn sessions(State(admin): State<Arc<Admin>>) -> Response {
+    Json(json!({ "sessions": admin.hub.sessions() })).into_response()
+}
+
+async fn kick(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    Path(id): Path<u64>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    if admin.hub.kick(id, &identity.name) {
+        Json(json!({ "kicked": id })).into_response()
+    } else {
+        error(StatusCode::NOT_FOUND, "no such session")
+    }
+}
+
+async fn bans(State(admin): State<Arc<Admin>>) -> Response {
+    Json(json!({ "bans": admin.hub.bans() })).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BanRequest {
+    /// An address or a range.
+    target: String,
+    /// Why.
+    #[serde(default)]
+    reason: String,
+    /// For how long (omit: until lifted).
+    duration_secs: Option<u64>,
+}
+
+async fn ban(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    body: Result<Json<BanRequest>, JsonRejection>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    let Json(request) = match body {
+        Ok(body) => body,
+        // The rejection's own status: 413 for a body past the limit, 415 for
+        // a body that is not JSON, 400 or 422 for JSON that does not fit.
+        Err(e) => return error(e.status(), &e.body_text()),
+    };
+    let target: Cidr = match request.target.parse() {
+        Ok(target) => target,
+        Err(why) => return error(StatusCode::BAD_REQUEST, &why),
+    };
+    // A ban on everybody is a typing error, not a ban.
+    if target.prefix() == 0 {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "a /0 range is every address; to refuse everybody, stop the listener",
+        );
+    }
+    if request.duration_secs == Some(0) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "duration_secs must be above 0 (leave it out to ban until lifted)",
+        );
+    }
+    let reason: String = request
+        .reason
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_REASON)
+        .collect();
+    let placed = admin
+        .hub
+        .ban(target, reason.trim(), &identity.name, request.duration_secs);
+    (StatusCode::CREATED, Json(json!({ "ban": placed }))).into_response()
+}
+
+#[derive(Deserialize)]
+struct UnbanQuery {
+    target: String,
+}
+
+async fn unban(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    Query(query): Query<UnbanQuery>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    let target: Cidr = match query.target.parse() {
+        Ok(target) => target,
+        Err(why) => return error(StatusCode::BAD_REQUEST, &why),
+    };
+    if admin.hub.unban(&target, &identity.name) {
+        Json(json!({ "unbanned": target })).into_response()
+    } else {
+        error(StatusCode::NOT_FOUND, "no ban on exactly that target")
+    }
+}
+
+async fn opcodes(State(admin): State<Arc<Admin>>) -> Response {
+    Json(json!({ "opcodes": admin.hub.opcodes() })).into_response()
+}
+
+#[derive(Deserialize)]
+struct EventsQuery {
+    /// List the events numbered above this.
+    after: Option<u64>,
+    /// At most this many.
+    limit: Option<usize>,
+}
+
+async fn events(State(admin): State<Arc<Admin>>, Query(query): Query<EventsQuery>) -> Response {
+    let limit = query.limit.unwrap_or(200).clamp(1, MAX_EVENTS);
+    let list = match query.after {
+        Some(after) => admin.hub.events_after(after, limit),
+        None => admin.hub.recent_events(limit),
+    };
+    Json(json!({ "events": list })).into_response()
+}
+
+async fn stopped(shutdown: &mut watch::Receiver<bool>) {
+    loop {
+        if *shutdown.borrow() {
+            return;
+        }
+        if shutdown.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn events_stream(
+    State(admin): State<Arc<Admin>>,
+) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
+    let state = (admin.hub.subscribe(), admin.shutdown.clone());
+    let stream = futures_util::stream::unfold(state, |(mut events, mut shutdown)| async move {
+        let next = tokio::select! {
+            got = events.recv() => got,
+            // The filter is stopping: end the stream so the listener can.
+            _ = stopped(&mut shutdown) => return None,
+        };
+        let event = match next {
+            Ok(stamped) => SseEvent::default()
+                .id(stamped.seq.to_string())
+                .json_data(&stamped)
+                .unwrap_or_else(|_| SseEvent::default().comment("an event could not be encoded")),
+            // The reader was too slow: say how many it missed, and go on.
+            Err(RecvError::Lagged(missed)) => {
+                SseEvent::default().event("lagged").data(missed.to_string())
+            }
+            Err(RecvError::Closed) => return None,
+        };
+        Some((Ok(event), (events, shutdown)))
+    });
+    Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+async fn packs(State(admin): State<Arc<Admin>>) -> Response {
+    Json(json!({ "packs": admin.packs })).into_response()
+}
+
+/// The configuration with what must not leave the machine taken out.
+fn redacted(config: &Config) -> Config {
+    let mut shown = config.clone();
+    for token in &mut shown.admin.tokens {
+        token.sha256 = "(hidden)".to_string();
+    }
+    shown
+}
+
+async fn config(State(admin): State<Arc<Admin>>) -> Response {
+    let running = admin.running.lock().unwrap_or_else(|e| e.into_inner());
+    Json(json!({ "config": redacted(&running) })).into_response()
+}
+
+fn differs<T: Serialize>(a: &T, b: &T) -> bool {
+    serde_json::to_value(a).ok() != serde_json::to_value(b).ok()
+}
+
+async fn reload(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    let path = admin.config_path.clone();
+    // Reading a file blocks: keep it off the request threads.
+    let loaded = tokio::task::spawn_blocking(move || Config::load(&path)).await;
+    let new = match loaded {
+        Ok(Ok(config)) => config,
+        Ok(Err(e)) => return error(StatusCode::UNPROCESSABLE_ENTITY, &e.0),
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "the file could not be read",
+            )
+        }
+    };
+    let checked = new.validate().and_then(|warnings| {
+        let policy = new.policy(admin.packs_answer.clone())?;
+        let gate = new.gate()?;
+        Ok((warnings, policy, gate))
+    });
+    let (warnings, policy, gate) = match checked {
+        Ok(parts) => parts,
+        // Nothing is changed: the running configuration stays in force.
+        Err(e) => return error(StatusCode::UNPROCESSABLE_ENTITY, &e.0),
+    };
+
+    // What only a restart can apply: sockets, tokens, the pack set.
+    let mut restart: Vec<&str> = Vec::new();
+    {
+        let mut running = admin.running.lock().unwrap_or_else(|e| e.into_inner());
+        if differs(&running.listeners, &new.listeners) {
+            restart.push("listener");
+        }
+        if differs(&running.admin, &new.admin) {
+            restart.push("admin");
+        }
+        if differs(&running.packs, &new.packs) {
+            restart.push("packs");
+        }
+        if differs(&running.state, &new.state) {
+            restart.push("state");
+        }
+        if differs(&running.log, &new.log) {
+            restart.push("log");
+        }
+        // The parts that are in force now replace the running ones; the
+        // rest stay as they are until the restart.
+        running.gate = new.gate.clone();
+        running.session = new.session.clone();
+        running.strikes = new.strikes.clone();
+        running.opcodes = new.opcodes.clone();
+        running.theme = new.theme.clone();
+        running.server = new.server.clone();
+    }
+    admin.hub.reload(policy, gate, &identity.name);
+    Json(json!({
+        "reloaded": true,
+        "warnings": warnings,
+        "restart_needed_for": restart,
+    }))
+    .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::{to_bytes, Body};
+    use axum::http::{Method, Request as HttpRequest};
+    use openfilter_core::gate::GateConfig;
+    use openfilter_core::policy::Policy;
+    use tower::ServiceExt;
+
+    const ADMIN: &str = "of_admin_token";
+    const READER: &str = "of_reader_token";
+
+    struct Rig {
+        admin: Arc<Admin>,
+        hub: Arc<Hub>,
+        dir: PathBuf,
+        _shutdown: watch::Sender<bool>,
+    }
+
+    fn config_text(extra: &str) -> String {
+        format!(
+            r#"
+[[listener]]
+name = "game"
+bind = "127.0.0.1:15779"
+upstream = "127.0.0.1:15778"
+
+[admin]
+listen = "127.0.0.1:15790"
+allow = ["127.0.0.1", "198.51.100.0/24"]
+
+[[admin.token]]
+name = "owner"
+sha256 = "{}"
+
+[[admin.token]]
+name = "viewer"
+sha256 = "{}"
+role = "read"
+
+{extra}
+"#,
+            token_hash_hex(ADMIN),
+            token_hash_hex(READER)
+        )
+    }
+
+    fn rig(name: &str) -> Rig {
+        let dir =
+            std::env::temp_dir().join(format!("openfilter-api-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("openfilter.toml");
+        std::fs::write(&path, config_text("")).unwrap();
+        let config = Config::load(&path).unwrap();
+        config.validate().unwrap();
+        let hub = Hub::new(Policy::default(), GateConfig::default(), None).unwrap();
+        let (tx, rx) = watch::channel(false);
+        let admin = Admin::new(Arc::clone(&hub), path, config, Vec::new(), None, rx);
+        Rig {
+            admin,
+            hub,
+            dir,
+            _shutdown: tx,
+        }
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    struct Call<'a> {
+        method: Method,
+        path: &'a str,
+        from: &'a str,
+        token: Option<&'a str>,
+        body: Option<&'a str>,
+    }
+
+    fn get_as<'a>(path: &'a str, token: &'a str) -> Call<'a> {
+        Call {
+            method: Method::GET,
+            path,
+            from: "127.0.0.1",
+            token: Some(token),
+            body: None,
+        }
+    }
+
+    async fn call(rig: &Rig, call: Call<'_>) -> (StatusCode, HeaderMap, serde_json::Value) {
+        let mut request = HttpRequest::builder().method(call.method).uri(call.path);
+        if let Some(token) = call.token {
+            request = request.header(AUTHORIZATION, format!("Bearer {token}"));
+        }
+        let body = match call.body {
+            Some(body) => {
+                request = request.header(CONTENT_TYPE, "application/json");
+                Body::from(body.to_string())
+            }
+            None => Body::empty(),
+        };
+        let mut request = request.body(body).unwrap();
+        let peer: SocketAddr = format!("{}:40000", call.from).parse().unwrap();
+        request.extensions_mut().insert(ConnectInfo(peer));
+        let response = rig.admin.router().oneshot(request).await.unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        let value = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+        (status, headers, value)
+    }
+
+    #[tokio::test]
+    async fn an_address_outside_the_list_reaches_nothing() {
+        let rig = rig("outside");
+        for path in ["/", "/app.js", "/api/v1/health", "/api/v1/status"] {
+            let (status, _, _) = call(
+                &rig,
+                Call {
+                    from: "203.0.113.5",
+                    ..get_as(path, ADMIN)
+                },
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        }
+        // An address inside an allowed range, with the token, is served.
+        let (status, _, _) = call(
+            &rig,
+            Call {
+                from: "198.51.100.9",
+                ..get_as("/api/v1/status", ADMIN)
+            },
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn every_route_but_health_needs_a_token() {
+        let rig = rig("token");
+        let anon = |path| Call {
+            method: Method::GET,
+            path,
+            from: "127.0.0.1",
+            token: None,
+            body: None,
+        };
+        let (status, _, body) = call(&rig, anon("/api/v1/health")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["status"], "ok");
+        for path in [
+            "/api/v1/status",
+            "/api/v1/sessions",
+            "/api/v1/bans",
+            "/api/v1/opcodes",
+            "/api/v1/events",
+            "/api/v1/events/stream",
+            "/api/v1/packs",
+            "/api/v1/config",
+            "/api/v1/whoami",
+            "/api/v1/nothing-here",
+        ] {
+            let (status, _, _) = call(&rig, anon(path)).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+        }
+        let (status, _, _) = call(&rig, get_as("/api/v1/status", "of_wrong")).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        // The panel's own files are not secret.
+        let (status, headers, _) = call(&rig, anon("/")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(headers[CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/html"));
+    }
+
+    #[tokio::test]
+    async fn names_the_caller() {
+        let rig = rig("whoami");
+        let (_, _, body) = call(&rig, get_as("/api/v1/whoami", ADMIN)).await;
+        assert_eq!(body, json!({ "name": "owner", "role": "admin" }));
+        let (_, _, body) = call(&rig, get_as("/api/v1/whoami", READER)).await;
+        assert_eq!(body, json!({ "name": "viewer", "role": "read" }));
+    }
+
+    #[tokio::test]
+    async fn a_read_token_changes_nothing() {
+        let rig = rig("read");
+        let (status, _, _) = call(&rig, get_as("/api/v1/bans", READER)).await;
+        assert_eq!(status, StatusCode::OK);
+        for (method, path, body) in [
+            (
+                Method::POST,
+                "/api/v1/bans",
+                Some(r#"{"target":"203.0.113.7"}"#),
+            ),
+            (Method::DELETE, "/api/v1/bans?target=203.0.113.7", None),
+            (Method::DELETE, "/api/v1/sessions/1", None),
+            (Method::POST, "/api/v1/reload", None),
+        ] {
+            let (status, _, _) = call(
+                &rig,
+                Call {
+                    method,
+                    path,
+                    from: "127.0.0.1",
+                    token: Some(READER),
+                    body,
+                },
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        }
+        assert!(rig.hub.bans().is_empty());
+    }
+
+    #[tokio::test]
+    async fn places_lists_and_lifts_a_ban() {
+        let rig = rig("bans");
+        let post = |body| Call {
+            method: Method::POST,
+            path: "/api/v1/bans",
+            from: "127.0.0.1",
+            token: Some(ADMIN),
+            body: Some(body),
+        };
+        let (status, _, body) = call(
+            &rig,
+            post(r#"{"target":"203.0.113.0/24","reason":"flood\u0007","duration_secs":600}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(body["ban"]["target"], "203.0.113.0/24");
+        assert_eq!(body["ban"]["by"], "owner");
+        assert_eq!(
+            body["ban"]["reason"], "flood",
+            "control characters are removed"
+        );
+        let created = body["ban"]["created_unix"].as_u64().unwrap();
+        assert_eq!(body["ban"]["expires_unix"], created + 600);
+
+        let (_, _, body) = call(&rig, get_as("/api/v1/bans", READER)).await;
+        assert_eq!(body["bans"].as_array().unwrap().len(), 1);
+
+        for bad in [
+            r#"{"target":"nope"}"#,
+            r#"{"target":"0.0.0.0/0"}"#,
+            r#"{"target":"::/0"}"#,
+            r#"{"target":"203.0.113.9","duration_secs":0}"#,
+            r#"{"target":"203.0.113.9","forever":true}"#,
+            r#"{"reason":"no target"}"#,
+            "not json",
+        ] {
+            let (status, _, body) = call(&rig, post(bad)).await;
+            assert!(status.is_client_error(), "{bad}: {status}");
+            assert!(body["error"].is_string(), "{bad}");
+        }
+        assert_eq!(rig.hub.bans().len(), 1);
+
+        let lift = |path| Call {
+            method: Method::DELETE,
+            path,
+            from: "127.0.0.1",
+            token: Some(ADMIN),
+            body: None,
+        };
+        let (status, _, _) = call(&rig, lift("/api/v1/bans?target=203.0.113.1")).await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "a ban is lifted by its exact target"
+        );
+        let (status, _, _) = call(&rig, lift("/api/v1/bans?target=203.0.113.0%2F24")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(rig.hub.bans().is_empty());
+        let (status, _, _) = call(&rig, lift("/api/v1/bans?target=garbage")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn a_body_past_the_limit_is_refused() {
+        let rig = rig("body");
+        let big = format!(
+            r#"{{"target":"203.0.113.9","reason":"{}"}}"#,
+            "x".repeat(MAX_BODY)
+        );
+        let (status, _, _) = call(
+            &rig,
+            Call {
+                method: Method::POST,
+                path: "/api/v1/bans",
+                from: "127.0.0.1",
+                token: Some(ADMIN),
+                body: Some(&big),
+            },
+        )
+        .await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert!(rig.hub.bans().is_empty());
+    }
+
+    #[tokio::test]
+    async fn wrong_tokens_lock_the_address_out_for_a_while() {
+        let rig = rig("lockout");
+        for _ in 0..10 {
+            let (status, _, _) = call(&rig, get_as("/api/v1/status", "of_guess")).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+        }
+        // Now even the right token is not looked at from that address...
+        let (status, _, _) = call(&rig, get_as("/api/v1/status", ADMIN)).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        // ...while another allowed address is not affected.
+        let (status, _, _) = call(
+            &rig,
+            Call {
+                from: "198.51.100.9",
+                ..get_as("/api/v1/status", ADMIN)
+            },
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_request_without_a_token_is_not_counted_as_a_guess() {
+        let rig = rig("nogess");
+        for _ in 0..50 {
+            let (status, _, _) = call(
+                &rig,
+                Call {
+                    method: Method::GET,
+                    path: "/api/v1/status",
+                    from: "127.0.0.1",
+                    token: None,
+                    body: None,
+                },
+            )
+            .await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+        }
+        let (status, _, _) = call(&rig, get_as("/api/v1/status", ADMIN)).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn every_answer_carries_the_security_headers() {
+        let rig = rig("headers");
+        for (path, token) in [
+            ("/", None),
+            ("/api/v1/status", Some(ADMIN)),
+            ("/api/v1/status", None),
+        ] {
+            let (_, headers, _) = call(
+                &rig,
+                Call {
+                    method: Method::GET,
+                    path,
+                    from: "127.0.0.1",
+                    token,
+                    body: None,
+                },
+            )
+            .await;
+            assert_eq!(headers["x-frame-options"], "DENY", "{path}");
+            assert_eq!(headers["x-content-type-options"], "nosniff");
+            assert_eq!(headers["referrer-policy"], "no-referrer");
+            assert_eq!(headers[CACHE_CONTROL], "no-store");
+            let csp = headers["content-security-policy"].to_str().unwrap();
+            assert!(csp.contains("default-src 'none'"));
+            assert!(csp.contains("frame-ancestors 'none'"));
+            assert!(!csp.contains("unsafe-inline"));
+        }
+    }
+
+    #[tokio::test]
+    async fn the_panel_has_no_inline_script_or_style() {
+        // The content security policy refuses them, so the page must not
+        // need them.
+        assert!(!INDEX_HTML.contains("<script>"));
+        assert!(!INDEX_HTML.contains("<style"));
+        assert!(!INDEX_HTML.contains(" style="));
+        assert!(!INDEX_HTML.contains("onclick"));
+        assert!(INDEX_HTML.contains("src=\"app.js\""));
+        assert!(INDEX_HTML.contains("href=\"app.css\""));
+        assert!(
+            !APP_JS.contains("innerHTML"),
+            "the panel builds nodes, never markup"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_configuration_is_shown_without_the_token_hashes() {
+        let rig = rig("config");
+        let (status, _, body) = call(&rig, get_as("/api/v1/config", READER)).await;
+        assert_eq!(status, StatusCode::OK);
+        let text = body.to_string();
+        assert!(!text.contains(&token_hash_hex(ADMIN)));
+        assert!(!text.contains(&token_hash_hex(READER)));
+        assert_eq!(body["config"]["admin"]["token"][0]["name"], "owner");
+        assert_eq!(body["config"]["listener"][0]["name"], "game");
+    }
+
+    #[tokio::test]
+    async fn a_reload_applies_the_file_or_changes_nothing() {
+        let rig = rig("reload");
+        let path = rig.dir.join("openfilter.toml");
+        let post = || Call {
+            method: Method::POST,
+            path: "/api/v1/reload",
+            from: "127.0.0.1",
+            token: Some(ADMIN),
+            body: None,
+        };
+
+        std::fs::write(
+            &path,
+            config_text("[gate]\nmax_per_ip = 3\n[session]\nmax_payload = 1000"),
+        )
+        .unwrap();
+        let (status, _, body) = call(&rig, post()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["restart_needed_for"], json!([]));
+        assert_eq!(rig.hub.policy().max_payload, 1000);
+        assert_eq!(rig.hub.gate_config().max_per_ip, 3);
+
+        // A file with a mistake is refused whole.
+        std::fs::write(&path, config_text("[session]\nmax_payload = 99999")).unwrap();
+        let (status, _, body) = call(&rig, post()).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(body["error"].as_str().unwrap().contains("max_payload"));
+        assert_eq!(rig.hub.policy().max_payload, 1000);
+
+        // A changed listener is reported, not applied.
+        let moved = config_text("").replace("127.0.0.1:15778", "127.0.0.1:15999");
+        std::fs::write(&path, moved).unwrap();
+        let (status, _, body) = call(&rig, post()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["restart_needed_for"], json!(["listener"]));
+        assert_eq!(rig.hub.policy().max_payload, openfilter_wire::MAX_PAYLOAD);
+        let (_, _, shown) = call(&rig, get_as("/api/v1/config", ADMIN)).await;
+        assert_eq!(
+            shown["config"]["listener"][0]["upstream"],
+            "127.0.0.1:15778"
+        );
+    }
+
+    #[tokio::test]
+    async fn lists_events_and_counters() {
+        let rig = rig("events");
+        rig.hub
+            .ban("203.0.113.9".parse().unwrap(), "a", "owner", None);
+        rig.hub.unban(&"203.0.113.9".parse().unwrap(), "owner");
+        let (_, _, body) = call(&rig, get_as("/api/v1/events", READER)).await;
+        let events = body["events"].as_array().unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["type"], "banned");
+        assert_eq!(events[1]["type"], "unbanned");
+        let first = events[0]["seq"].as_u64().unwrap();
+        let (_, _, body) = call(
+            &rig,
+            get_as(&format!("/api/v1/events?after={first}&limit=5"), READER),
+        )
+        .await;
+        assert_eq!(body["events"].as_array().unwrap().len(), 1);
+
+        let (_, _, body) = call(&rig, get_as("/api/v1/status", READER)).await;
+        assert_eq!(body["version"], VERSION);
+        assert_eq!(body["stats"]["connections"], 0);
+        assert_eq!(body["listeners"][0]["name"], "game");
+        assert_eq!(body["answers"]["theme"], false);
+        let (_, _, body) = call(&rig, get_as("/api/v1/opcodes", READER)).await;
+        assert_eq!(body["opcodes"], json!([]));
+        let (_, _, body) = call(&rig, get_as("/api/v1/sessions", READER)).await;
+        assert_eq!(body["sessions"], json!([]));
+        let (status, _, _) = call(
+            &rig,
+            Call {
+                method: Method::DELETE,
+                path: "/api/v1/sessions/42",
+                from: "127.0.0.1",
+                token: Some(ADMIN),
+                body: None,
+            },
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn hashes_compare_and_decode() {
+        let a = sha256(b"a");
+        assert!(same(&a, &sha256(b"a")));
+        assert!(!same(&a, &sha256(b"b")));
+        assert_eq!(unhex(&token_hash_hex("a")), Some(a));
+        assert_eq!(unhex("abc"), None);
+        assert_eq!(unhex(&"zz".repeat(32)), None);
+        // SHA-256("abc"), FIPS 180-2's own example.
+        assert_eq!(
+            token_hash_hex("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+}

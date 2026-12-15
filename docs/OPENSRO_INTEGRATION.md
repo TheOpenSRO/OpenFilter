@@ -1,0 +1,165 @@
+# OpenFilter with OpenSRO
+
+What is said here about OpenSRO comes from its source and documents
+(`server/README.md`, `docs/protocol/`, `server/internal/rates`). Statements are
+marked **BUILT**, **DECIDED**, **PROPOSED** or **OPEN**.
+
+## Optional, but shipped together
+
+The server runs without the filter (BUILT: nothing in OpenSRO refers to it).
+The aim is that a default install has both, with the filter in front:
+
+```
+players ──► openfilter 0.0.0.0:15779 ──► server 127.0.0.1:15778
+```
+
+Remove the filter by pointing the server's `-addr` back at the public port.
+
+A compose sketch (PROPOSED; no image is published yet):
+
+```yaml
+services:
+  server:
+    image: opensro/server
+    command: ["-addr", "0.0.0.0:15778"]
+    env_file: server.env            # written by `openfilter server-env`
+    # no published port: only the filter reaches it
+  filter:
+    image: opensro/openfilter
+    command: ["run", "-c", "/etc/openfilter/openfilter.toml"]
+    ports:
+      - "15779:15779"               # players
+      - "15780:15780"               # packs
+      - "127.0.0.1:15790:15790"     # panel, loopback only
+    volumes:
+      - ./openfilter.toml:/etc/openfilter/openfilter.toml:ro
+      - ./packs:/etc/openfilter/packs:ro
+      - filter-state:/etc/openfilter/state
+```
+
+In the configuration the listener's `upstream` would be `server:15778`, and the
+admin `allow` list must include the address compose forwards from.
+
+## What the filter reads of OpenSRO's wire
+
+BUILT, from `docs/protocol`:
+
+- The frame header and the 32,767-byte payload limit.
+- `0x0001` login (two length-prefixed strings; the filter reads the first, the
+  account name, and never keeps the second) and `0x0002` its result.
+- `0x0005` → `0x0006` the front-end theme.
+- `0x0009` → `0x000A` the pack manifest.
+- The pre-login set `0x0001, 0x0003, 0x0005, 0x0007, 0x0009`.
+
+Everything else is forwarded by opcode and size alone.
+
+## Branding
+
+`[theme]` sets the login screen's intro, music, logo, copyright line and bands
+(BUILT). The values follow OpenSRO's theme rules and are checked at start. The
+filter answers the client's theme question itself, so the server's own
+`OPENSRO_LOGIN_*` settings are not consulted for clients that come through it.
+
+## A server's own assets
+
+`[packs]` is the filter's half of OpenSRO's server packs
+(`docs/protocol/asset_packs.md`) (BUILT):
+
+1. Build packs with OpenSRO's `pk3pack` and put them in the pack folder.
+2. At start the filter hashes each one and orders them by OpenSRO's cascade
+   rule (by file stem, lower-cased; later wins).
+3. Before login the client asks for the list; the filter answers with name,
+   size and SHA-256, marked required.
+4. The client downloads what it lacks from the filter
+   (`http://<host>:<port>/packs/<name>`, resumable) or from `base_url`,
+   verifies each, and layers exactly those packs over its base archives.
+
+So changed items, icons, art or text reach every player at their next login,
+from the operator's host, not from OpenSRO's. OpenSRO's client accepts plain
+HTTP only from the game server's own host, so serve packs from the same host
+name players connect to, or use an `https` `base_url`.
+
+Use either the filter's `[packs]` or the server's `OPENSRO_CLIENT_PACKS`, not
+both: with the filter in front, the filter's answer is the one clients get.
+
+Building packs from the panel (choosing an icon, editing an item) is PROPOSED.
+
+Where the client connects is the client's own setting; OpenFilter does not
+rebuild clients (PROPOSED as tooling, OPEN where it should live).
+
+## Server settings in one place
+
+`[server]` holds the game server's settings an operator most often changes
+(BUILT), and `openfilter server-env -o server.env` writes them as the
+`OPENSRO_*` variables the server reads **when it starts**:
+
+| Key | Variable | Bounds (the server's own) |
+| --- | --- | --- |
+| `exp_ratio` | `OPENSRO_EXP_RATIO` | 100-250 (percent) |
+| `exp_ratio_party` | `OPENSRO_EXP_RATIO_PARTY` | 100-250 |
+| `drop_item_ratio` | `OPENSRO_DROP_ITEM_RATIO` | 100-300 |
+| `drop_gold_ratio` | `OPENSRO_DROP_GOLD_AMOUNT_COEF` | 100-250 |
+| `max_players` | `OPENSRO_MAX_PLAYERS` | 1-65535 |
+| `max_users_per_ip` | `OPENSRO_MAX_USERS_PER_IP` | 0 = no limit |
+| `login_failure_tolerance` | `OPENSRO_LOGIN_FAILURE_TOLERANCE` | 1-100 |
+| `login_failure_block_min` | `OPENSRO_LOGIN_FAILURE_BLOCK_MIN` | 0-525600 |
+| `inventory_size` | `OPENSRO_INVENTORY_SIZE` | 1-96 |
+| `starting_silk` | `OPENSRO_STARTING_SILK` | |
+| `gm_accounts` | `OPENSRO_GM_ACCOUNTS` | |
+| `inspection` | `OPENSRO_INSPECTION` | |
+| `player_killing` | `OPENSRO_PLAYER_KILLING` | |
+| `teleport_free` | `OPENSRO_TELEPORT_FREE` | |
+| `[server.env]` | any `OPENSRO_*` | not checked beyond the name |
+
+A value the server would clamp is refused by `openfilter check` with the
+reason, rather than written and silently changed.
+
+What that table cannot do today:
+
+- **Experience above 2.5x, drops above 3x.** The caps are in OpenSRO's rates
+  code. Higher rates are a decision for OpenSRO.
+- **A separate skill-point rate.** OpenSRO applies the experience ratio to
+  both.
+- **Taking effect without a restart.** See the control API below.
+
+## What OpenSRO would need to change
+
+Nothing in OpenSRO is changed from this repository. These are proposals to it,
+in the order they matter.
+
+### 1. Read PROXY protocol v2 on the gateway — PROPOSED
+
+Behind the filter the server sees the filter's address for every player, so
+`max_users_per_ip`, address-based login blocking and the addresses in its logs
+stop meaning anything. The filter can already send a PROXY v2 header
+(`proxy_header = true`). The gateway would need to accept one, **only from
+addresses the operator names as trusted**, and use the address in it as the
+client's. Until then keep `proxy_header` off (a server that does not expect the
+header would read it as a broken frame) and use the filter's `max_per_ip`.
+
+### 2. A device identity — PROPOSED
+
+"HWID limit" and "PC limit" need the client to report something that
+identifies a machine. Nothing on OpenSRO's wire does. It would be a new
+pre-login message (client → server: an opaque identifier), which the filter
+could then count and limit per device, per activity.
+
+It must be described honestly: the identifier is whatever the client says. An
+unmodified client reports it faithfully; a modified one reports anything. It
+raises the cost of multi-clienting; it does not prevent it. It is also personal
+data, and should be hashed before it is stored or shown.
+
+Until it exists, the limit available is per address (`[gate] max_per_ip`).
+
+### 3. A control API — PROPOSED
+
+To change rates, capacity or inspection mode without restarting, and to act on
+accounts and characters (kick by character, ban an account, send a notice),
+the server would need a small authenticated control interface on loopback. The
+filter's panel and API would then offer those actions and the `[server]` table
+could apply live.
+
+### 4. Message documentation — ongoing
+
+Every game message OpenSRO documents in `docs/protocol` is one the filter can
+then write an exact rule for (sizes, order, rate) instead of a generic one.

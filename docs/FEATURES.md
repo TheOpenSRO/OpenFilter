@@ -1,0 +1,93 @@
+# Features: what filters offer, and where each stands here
+
+This list is drawn from how filters for this game are publicly described: their
+feature lists, forum threads and operators' requests. It describes what they
+do, not how; nothing here was taken from their code.
+
+- **BUILT**: in this repository, with tests.
+- **SERVER**: already a setting of OpenSRO's server; the filter's `[server]`
+  table writes it out (applied when the server starts).
+- **NEEDS OPENSRO**: cannot be done by a proxy alone; what the server would
+  have to offer is in `OPENSRO_INTEGRATION.md`.
+- **PROPOSED**: not built. Most need the meaning of game messages, which the
+  filter learns only from OpenSRO's protocol documents.
+
+## Protection
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Opcode blacklist | BUILT | `[[opcode]] action = "drop"` or `"disconnect"` |
+| Opcode whitelist | BUILT | `[session] unlisted = "drop"` with a rule per allowed opcode |
+| Malformed-size protection | BUILT | `min_payload` / `max_payload` per opcode; `max_payload` for all |
+| Oversized-frame refusal before the payload is read | BUILT | |
+| Pre-login restriction (only login-screen messages until logged in) | BUILT | `pre_login_opcodes`, `pre_login_max_frames`, `pre_login_timeout_secs` |
+| Flood protection per connection | BUILT | frame and byte rates |
+| Flood protection per opcode | BUILT | `rate` per opcode |
+| Connection flood protection | BUILT | `connect_rate`, `max_per_ip`, `max_connections` |
+| Automatic ban of repeat offenders | BUILT | `[strikes]` |
+| Idle connection timeout | BUILT | `idle_timeout_secs` |
+| Exploit signatures for specific messages | PROPOSED | as inspectors, one per documented message |
+| Injection checks on text fields | PROPOSED | the server validates its own input; an inspector could add a second check |
+
+## Limits
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Connections per address | BUILT | `[gate] max_per_ip` |
+| Accounts per address | SERVER | `max_users_per_ip` (sees the filter's address until PROXY v2 is read) |
+| Server capacity | SERVER / BUILT | `max_players` in the server, `max_connections` in the filter |
+| HWID / PC limit | NEEDS OPENSRO | no device identity exists on the wire |
+| Per-activity limits (per address or device in a job, fortress war, arena) | PROPOSED | needs game meaning and, for devices, the above |
+| Login attempts before a block | SERVER / BUILT | `login_failure_tolerance`, `login_failure_block_min`; and a login `rate` in the filter |
+
+## Rates and game settings
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Experience rate | SERVER | `exp_ratio`, `exp_ratio_party`; 100-250 |
+| Skill point rate | SERVER | follows `exp_ratio`; OpenSRO has no separate SP rate |
+| Drop rate, gold rate | SERVER | `drop_item_ratio` 100-300, `drop_gold_ratio` 100-250 |
+| Rates above those caps | NEEDS OPENSRO | the caps are the server's own |
+| Inventory size, starting silk, GM accounts, inspection mode, PK, free teleport | SERVER | |
+| Any other `OPENSRO_*` setting | SERVER | `[server.env]` |
+| Changing these without a restart | NEEDS OPENSRO | a control API |
+| Level caps, plus caps, guild and union limits, per-action delays and level minimums | PROPOSED | belong in the server's rules; the filter could only refuse messages |
+
+## Management
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Live session list with account names | BUILT | |
+| Kick | BUILT | |
+| Ban by address or range, timed or until lifted | BUILT | kept across restarts |
+| Ban by account or character | PROPOSED | account bans belong to the server's account store |
+| Event history and live stream | BUILT | `/events`, `/events/stream` |
+| Counters and per-opcode statistics | BUILT | |
+| Web panel | BUILT | |
+| REST API | BUILT | |
+| Reload without restart | BUILT | rules and limits; not sockets |
+| GM address whitelist | PROPOSED | needs the account name at login matched to an address list; small |
+| Notices, scheduled events, rankings | PROPOSED | need game messages or the database |
+| Discord and other integrations | via the API | the event stream is made for this |
+| Chat filter, chat log, mute | PROPOSED | OpenSRO's server has its own abuse filter (`OPENSRO_ABUSE_FILTER`) |
+
+## Client and branding
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Login screen theme (intro, music, logo, copyright, bands) | BUILT | `[theme]`, answered by the filter |
+| Custom assets delivered to every client | BUILT | `[packs]`: named before login, downloaded, verified by size and SHA-256 |
+| Assets updated automatically from the operator's own host | BUILT | a changed pack has a new hash; clients fetch it at next login |
+| Server address in the client | client side | set where the client is built or configured; not a filter function |
+| Editing items, icons, NPCs, art from the panel | PROPOSED | packs are built with OpenSRO's `pk3pack` today |
+| Client-side protection modules | not planned | the filter does not ship code into players' machines |
+
+## What is deliberately different
+
+- **Open.** No licence server, no connection cap by subscription, no packed
+  binary. The code that sits in front of your server can be read.
+- **Not required.** Remove it and the server still runs.
+- **No fake numbers.** The filter does not offer an inflated player count.
+- **Honest limits.** A device or HWID limit is enforced on whatever identity
+  the client reports, so a modified client can evade it. When it exists here
+  it will be described as that.

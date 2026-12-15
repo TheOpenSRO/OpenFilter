@@ -1,0 +1,107 @@
+# Architecture
+
+Statements are marked **BUILT**, **DECIDED**, **PROPOSED** or **OPEN**.
+
+## The shape
+
+```
+players ──► openfilter ──► OpenSRO game server
+              │  ▲
+   REST API ──┘  └── packs (HTTP) ──► players' clients
+   web panel
+```
+
+OpenFilter is a TCP proxy (BUILT). A player's client connects to the filter;
+the filter connects to the server on the player's behalf and passes frames
+between them. Everything the filter does is one of: not letting a connection
+in, not forwarding a frame, ending a connection, or answering a pre-login
+question itself.
+
+It is not a patch to the server and not a library inside it (DECIDED). That is
+what lets the server run without it, lets an operator restart either one
+alone, and keeps a fault in a rule from taking the game down with it.
+
+## Crates
+
+- **`openfilter-wire`** (BUILT). The frame: a 6-byte header (`size` u16 LE,
+  `opcode` u16 LE, two security bytes) and up to 32,767 bytes of payload. A
+  size with the top bit set marks an encrypted frame, which the filter cannot
+  read and refuses. A `Frame` keeps the bytes exactly as they arrived,
+  security bytes included, because the filter forwards and does not rewrite.
+- **`openfilter-core`** (BUILT). The rules, with no sockets and no clock:
+  - `gate`: who is let in (caps, connect rate, allow / deny, bans).
+  - `policy`: the limits, as data.
+  - `guard`: one connection's state; given a frame and the time, it returns a
+    verdict (forward, ignore, drop, disconnect, reply).
+  - `inspect`: the trait other filters' rules implement.
+  - `opensro`: the pre-login messages the filter understands (login, login
+    result, theme, packs).
+  - `event`: what is reported.
+- **`openfilter-proxy`** (BUILT). Tokio. A `Hub` holds the gate, the policy,
+  the sessions, the counters and the events; `serve` runs a listener.
+- **`openfilter`** (BUILT). The program: TOML configuration, the REST API and
+  the panel (axum), the pack host.
+
+Time is an argument to every rule (DECIDED), so a rate limit or a timeout is
+tested with exact numbers instead of sleeps.
+
+## One connection
+
+1. **Accept.** The gate decides from the address alone: deny list, ban,
+   capacity, per-address cap, connect rate. A refused connection is closed
+   without a byte being read. Allow-listed addresses skip the per-address
+   limits, the deny list and bans; they still count toward capacity.
+2. **Read.** Bytes are assembled into frames. A header that announces a payload
+   larger than allowed is refused at the header, before the payload is read.
+3. **Decide**, in this order: session rates, largest payload, the pre-login
+   opcode list and frame count, the opcode's own rule (action, rate, size),
+   questions the filter answers itself, login tracking, then any added
+   inspectors.
+4. **Forward.** The server is connected to only when the first frame is to be
+   forwarded (DECIDED): a connection that only asks a pre-login question the
+   filter answers, or that is refused, never costs the server a socket.
+5. **Server frames** are forwarded unchanged and counted. The login result is
+   read to learn that the connection is now logged in.
+
+A violation is counted, reported as an event, and counts as strikes. Enough
+strikes inside the window end the connection and, if configured, ban the
+address.
+
+## Answering at the edge
+
+OpenSRO's client asks two things before login that depend on the server's
+branding, not on its state: the front-end theme and the list of asset packs.
+When the filter is configured with a theme or a pack folder it answers those
+itself (BUILT), in OpenSRO's own formats, and the server is not asked. As the
+server does, it answers each once per connection and ends a connection that
+asked without being logged in.
+
+## Reload
+
+`POST /api/v1/reload` reads the file again. The gate, session limits, strikes,
+opcode rules and theme take effect at once, for open connections too. Listener
+addresses, the admin section, the pack set and the state folder need a restart,
+and the answer says which of those differ (BUILT). A file with a mistake
+changes nothing.
+
+## What the filter cannot see
+
+- **Encrypted or retail-framed streams.** OpenSRO also has listeners that
+  speak the original client's handshake. The filter does not implement that
+  handshake, so it cannot read those frames (OPEN whether it should). An
+  `opaque` listener relays such a stream unread and applies only the gate
+  (BUILT).
+- **TLS to the game server.** If the game port itself uses TLS, the filter
+  would have to terminate it. Not built (PROPOSED).
+- **The game's meaning.** Beyond the pre-login messages, the filter knows
+  opcodes and sizes, not what a frame means. Rules that need meaning are added
+  as inspectors as OpenSRO's protocol documents cover them.
+
+## The server sees the filter's address
+
+Behind any proxy, the server sees the proxy's address for every player. The
+server's own per-address features (accounts per address, address in its logs)
+then see one address. The filter can send a PROXY protocol v2 header carrying
+the player's address (BUILT, off by default), but OpenSRO's gateway does not
+read one yet. See `OPENSRO_INTEGRATION.md`. Until it does, apply per-address
+limits in the filter (`[gate] max_per_ip`), which sees the real address.

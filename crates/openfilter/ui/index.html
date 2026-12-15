@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenFilter</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <h1>OpenFilter</h1>
+  <span id="who" class="muted"></span>
+  <button id="signout" type="button" hidden>Sign out</button>
+</header>
+
+<section id="signin" hidden>
+  <h2>Sign in</h2>
+  <p>Paste an API token. <code>openfilter token</code> makes one. It is kept for this browser tab only.</p>
+  <form id="signin-form">
+    <input id="token" type="password" autocomplete="off" placeholder="of_..." required>
+    <button type="submit">Sign in</button>
+  </form>
+  <p id="signin-error" class="error"></p>
+</section>
+
+<main id="panel" hidden>
+  <nav id="tabs">
+    <button type="button" data-tab="overview">Overview</button>
+    <button type="button" data-tab="sessions">Sessions</button>
+    <button type="button" data-tab="bans">Bans</button>
+    <button type="button" data-tab="events">Events</button>
+    <button type="button" data-tab="opcodes">Opcodes</button>
+    <button type="button" data-tab="packs">Packs</button>
+    <button type="button" data-tab="config">Configuration</button>
+  </nav>
+  <p id="notice" class="error"></p>
+
+  <section id="tab-overview" class="tab">
+    <div id="stats" class="cards"></div>
+    <h2>Listeners</h2>
+    <div id="listeners"></div>
+    <h2>Refused at the door</h2>
+    <div id="rejected"></div>
+    <h2>Violations</h2>
+    <div id="violations"></div>
+  </section>
+
+  <section id="tab-sessions" class="tab" hidden>
+    <div id="sessions"></div>
+  </section>
+
+  <section id="tab-bans" class="tab" hidden>
+    <form id="ban-form" class="row admin-only">
+      <input id="ban-target" placeholder="Address or range, e.g. 203.0.113.7 or 203.0.113.0/24" required>
+      <input id="ban-reason" placeholder="Reason">
+      <input id="ban-minutes" type="number" min="1" placeholder="Minutes (empty: until lifted)">
+      <button type="submit">Ban</button>
+    </form>
+    <div id="bans"></div>
+  </section>
+
+  <section id="tab-events" class="tab" hidden>
+    <div id="events"></div>
+  </section>
+
+  <section id="tab-opcodes" class="tab" hidden>
+    <p class="muted">Every opcode seen since the filter started. Use it to write rules from what your server's traffic really is.</p>
+    <div id="opcodes"></div>
+  </section>
+
+  <section id="tab-packs" class="tab" hidden>
+    <p class="muted">The packs named to every client, lowest layer first. Changing the folder takes a restart of the filter.</p>
+    <div id="packs"></div>
+  </section>
+
+  <section id="tab-config" class="tab" hidden>
+    <div class="row admin-only">
+      <button id="reload" type="button">Reload the configuration file</button>
+      <span id="reload-result" class="muted"></span>
+    </div>
+    <pre id="config"></pre>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

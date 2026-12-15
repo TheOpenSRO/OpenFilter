@@ -1,0 +1,1051 @@
+//! The configuration file: what an operator writes, and what the filter
+//! makes of it.
+//!
+//! The file is TOML. Every table refuses a key it does not know, so a typing
+//! error stops the filter at start instead of silently leaving a limit off.
+//! `openfilter.example.toml` in the repository shows every key.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fmt;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use openfilter_core::bucket::Rate;
+use openfilter_core::gate::GateConfig;
+use openfilter_core::net::Cidr;
+use openfilter_core::opensro::Theme;
+use openfilter_core::policy::{Action, OpcodeRule, Penalty, Policy, StrikePolicy};
+use openfilter_proxy::{ListenerConfig, Mode};
+use serde::{Deserialize, Serialize};
+
+/// An opcode as the file writes it: a number, or text such as `"0x7021"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "RawOp", into = "String")]
+pub struct Op(pub u16);
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawOp {
+    Number(i64),
+    Text(String),
+}
+
+impl TryFrom<RawOp> for Op {
+    type Error = String;
+
+    fn try_from(raw: RawOp) -> Result<Self, Self::Error> {
+        let n: i64 = match &raw {
+            RawOp::Number(n) => *n,
+            RawOp::Text(s) => {
+                let s = s.trim();
+                let parsed = match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+                    Some(hex) => i64::from_str_radix(hex, 16),
+                    None => s.parse::<i64>(),
+                };
+                parsed.map_err(|_| format!("{s:?} is not an opcode (write 0x7021 or 28705)"))?
+            }
+        };
+        u16::try_from(n)
+            .map(Op)
+            .map_err(|_| format!("opcode {n} is outside 0..=65535"))
+    }
+}
+
+impl From<Op> for String {
+    fn from(op: Op) -> String {
+        op.to_string()
+    }
+}
+
+impl fmt::Display for Op {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "0x{:04X}", self.0)
+    }
+}
+
+/// The whole file.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    /// The game listeners.
+    #[serde(default, rename = "listener")]
+    pub listeners: Vec<ListenerSection>,
+    /// Who is let in.
+    #[serde(default)]
+    pub gate: GateSection,
+    /// The limits every connection is held to.
+    #[serde(default)]
+    pub session: SessionSection,
+    /// The strike rule.
+    pub strikes: Option<StrikesSection>,
+    /// Per-opcode rules.
+    #[serde(default, rename = "opcode")]
+    pub opcodes: Vec<OpcodeSection>,
+    /// The front-end theme the filter serves.
+    pub theme: Option<ThemeSection>,
+    /// The asset packs the filter names and serves.
+    pub packs: Option<PacksSection>,
+    /// The API and the web panel.
+    #[serde(default)]
+    pub admin: AdminSection,
+    /// Where the filter keeps what outlives a restart.
+    #[serde(default)]
+    pub state: StateSection,
+    /// The game server's own settings, written out by `openfilter server-env`.
+    pub server: Option<ServerSection>,
+    /// Logging.
+    #[serde(default)]
+    pub log: LogSection,
+}
+
+/// One `[[listener]]`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListenerSection {
+    /// The listener's name.
+    pub name: String,
+    /// The address players connect to.
+    pub bind: SocketAddr,
+    /// The game server's address, `host:port`.
+    pub upstream: String,
+    /// `opensro` (frames are read) or `opaque` (bytes are relayed unread).
+    #[serde(default = "default_mode")]
+    pub mode: Mode,
+    /// Send a PROXY protocol v2 header to the server.
+    #[serde(default)]
+    pub proxy_header: bool,
+    /// Seconds connecting to the server may take.
+    #[serde(default = "default_connect_timeout")]
+    pub connect_timeout_secs: u64,
+    /// Seconds one write may block.
+    #[serde(default = "default_write_timeout")]
+    pub write_timeout_secs: u64,
+}
+
+fn default_mode() -> Mode {
+    Mode::Opensro
+}
+
+fn default_connect_timeout() -> u64 {
+    5
+}
+
+fn default_write_timeout() -> u64 {
+    10
+}
+
+/// `[gate]`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GateSection {
+    /// The most connections open at once.
+    #[serde(default = "default_max_connections")]
+    pub max_connections: u32,
+    /// The most connections open at once from one address (0: no limit).
+    #[serde(default)]
+    pub max_per_ip: u32,
+    /// How often one address may open a connection.
+    pub connect_rate: Option<Rate>,
+    /// Addresses the per-address limits, the deny list and bans do not
+    /// apply to.
+    #[serde(default)]
+    pub allow: Vec<Cidr>,
+    /// Addresses never let in.
+    #[serde(default)]
+    pub deny: Vec<Cidr>,
+}
+
+fn default_max_connections() -> u32 {
+    10_000
+}
+
+impl Default for GateSection {
+    fn default() -> Self {
+        GateSection {
+            max_connections: default_max_connections(),
+            max_per_ip: 0,
+            connect_rate: None,
+            allow: Vec::new(),
+            deny: Vec::new(),
+        }
+    }
+}
+
+/// `[session]`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionSection {
+    /// The largest payload any frame may carry (default: a frame's own
+    /// limit, 32,767).
+    pub max_payload: Option<usize>,
+    /// Frames a connection may send, all opcodes together.
+    pub frames: Option<Rate>,
+    /// Bytes a connection may send.
+    pub bytes: Option<Rate>,
+    /// What is done with a frame past either limit: `drop` (default) or
+    /// `disconnect`.
+    pub on_rate: Option<Penalty>,
+    /// What is done with an opcode that has no `[[opcode]]` rule: `forward`
+    /// (default), `drop` or `disconnect`.
+    pub unlisted: Option<Action>,
+    /// The opcodes a connection may send before its login is accepted.
+    pub pre_login_opcodes: Option<Vec<Op>>,
+    /// The most frames a connection may send before its login is accepted.
+    pub pre_login_max_frames: Option<u32>,
+    /// Seconds a connection may stay open without an accepted login.
+    pub pre_login_timeout_secs: Option<u64>,
+    /// Seconds a connection may send nothing.
+    pub idle_timeout_secs: Option<u64>,
+    /// End a connection whose login payload the server could not read.
+    #[serde(default)]
+    pub strict_login: bool,
+}
+
+/// `[strikes]`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StrikesSection {
+    /// Strikes that end the connection.
+    pub limit: u32,
+    /// Seconds a strike counts.
+    pub window_secs: u64,
+    /// Seconds the address is banned for (0: not banned).
+    #[serde(default)]
+    pub ban_secs: u64,
+}
+
+/// One `[[opcode]]`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpcodeSection {
+    /// The opcode.
+    pub opcode: Op,
+    /// A label for people; the filter does not read it.
+    pub name: Option<String>,
+    /// `forward` (default), `drop` or `disconnect`.
+    pub action: Option<Action>,
+    /// How often the opcode may be sent, per connection.
+    pub rate: Option<Rate>,
+    /// What is done past the rate: `drop` (default) or `disconnect`.
+    pub on_rate: Option<Penalty>,
+    /// The smallest payload, in bytes.
+    pub min_payload: Option<usize>,
+    /// The largest payload, in bytes.
+    pub max_payload: Option<usize>,
+    /// What is done with another size: `disconnect` (default) or `drop`.
+    pub on_size: Option<Penalty>,
+    /// Strikes one violation counts (default 1).
+    pub strikes: Option<u32>,
+}
+
+/// `[theme]`: the front-end theme the filter answers with.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThemeSection {
+    /// The title intro.
+    #[serde(default)]
+    pub intro: String,
+    /// The title music.
+    #[serde(default)]
+    pub bgm: String,
+    /// The logo.
+    #[serde(default)]
+    pub logo: String,
+    /// The copyright line.
+    #[serde(default)]
+    pub copyright: String,
+    /// The top band's art.
+    #[serde(default)]
+    pub band_top: String,
+    /// The bottom band's art.
+    #[serde(default)]
+    pub band_bottom: String,
+}
+
+/// `[packs]`: the asset packs the filter names and serves.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PacksSection {
+    /// The folder of `.pk3` / `.zip` packs every client must load.
+    pub dir: PathBuf,
+    /// Where the filter serves them from (omit to serve none; then
+    /// `base_url` is needed).
+    pub listen: Option<SocketAddr>,
+    /// The port clients are told, when it differs from `listen`'s (a port
+    /// forward).
+    pub public_port: Option<u16>,
+    /// A base URL each pack's name is appended to: a CDN.
+    pub base_url: Option<String>,
+    /// Let clients keep their own packs and `custom/` folder too.
+    #[serde(default)]
+    pub local_extras: bool,
+    /// Downloads served at once.
+    #[serde(default = "default_max_downloads")]
+    pub max_downloads: u32,
+    /// Downloads one address may have at once.
+    #[serde(default = "default_downloads_per_ip")]
+    pub max_downloads_per_ip: u32,
+    /// Requests one address may make a minute.
+    #[serde(default = "default_requests_per_minute")]
+    pub requests_per_minute: u32,
+}
+
+fn default_max_downloads() -> u32 {
+    16
+}
+
+fn default_downloads_per_ip() -> u32 {
+    2
+}
+
+fn default_requests_per_minute() -> u32 {
+    60
+}
+
+/// What a token may do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    /// Read everything, change nothing.
+    Read,
+    /// Read and change.
+    Admin,
+}
+
+/// One `[[admin.token]]`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TokenSection {
+    /// Who the token belongs to: the name events record.
+    pub name: String,
+    /// The SHA-256 of the token, in hex. The token itself is never stored.
+    pub sha256: String,
+    /// `admin` (default) or `read`.
+    #[serde(default = "default_role")]
+    pub role: Role,
+}
+
+fn default_role() -> Role {
+    Role::Admin
+}
+
+/// `[admin]`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdminSection {
+    /// Where the API and the panel listen (omit to turn both off).
+    pub listen: Option<SocketAddr>,
+    /// The addresses that may reach them at all.
+    #[serde(default = "default_admin_allow")]
+    pub allow: Vec<Cidr>,
+    /// The tokens.
+    #[serde(default, rename = "token")]
+    pub tokens: Vec<TokenSection>,
+}
+
+fn default_admin_allow() -> Vec<Cidr> {
+    vec![
+        "127.0.0.1".parse().expect("a literal address"),
+        "::1".parse().expect("a literal address"),
+    ]
+}
+
+impl Default for AdminSection {
+    fn default() -> Self {
+        AdminSection {
+            listen: None,
+            allow: default_admin_allow(),
+            tokens: Vec::new(),
+        }
+    }
+}
+
+/// `[state]`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StateSection {
+    /// The folder for the bans file.
+    #[serde(default = "default_state_dir")]
+    pub dir: PathBuf,
+}
+
+fn default_state_dir() -> PathBuf {
+    PathBuf::from("state")
+}
+
+impl Default for StateSection {
+    fn default() -> Self {
+        StateSection {
+            dir: default_state_dir(),
+        }
+    }
+}
+
+/// `[server]`: the game server's own settings (see `serverenv`).
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerSection {
+    /// Experience and skill-point gain for a character not in a party, in
+    /// percent (100 is 1x).
+    pub exp_ratio: Option<u32>,
+    /// The same for a character in a party.
+    pub exp_ratio_party: Option<u32>,
+    /// Item drop chance, in percent.
+    pub drop_item_ratio: Option<u32>,
+    /// Gold dropped, in percent.
+    pub drop_gold_ratio: Option<u32>,
+    /// The server's capacity.
+    pub max_players: Option<u32>,
+    /// Accounts logged in from one address at once (0: no limit).
+    pub max_users_per_ip: Option<u32>,
+    /// Wrong passwords an account name may have before it is blocked.
+    pub login_failure_tolerance: Option<u32>,
+    /// Minutes that block lasts.
+    pub login_failure_block_min: Option<u32>,
+    /// The bag's size in slots.
+    pub inventory_size: Option<u32>,
+    /// Silk each account is given once.
+    pub starting_silk: Option<u32>,
+    /// The accounts allowed to run GM commands.
+    pub gm_accounts: Option<Vec<String>>,
+    /// Under inspection: every login but a GM's is refused.
+    pub inspection: Option<bool>,
+    /// Open-world player killing.
+    pub player_killing: Option<bool>,
+    /// Every gate teleport is free.
+    pub teleport_free: Option<bool>,
+    /// Any other `OPENSRO_*` setting, by its own name.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+}
+
+/// `[log]`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogSection {
+    /// `error`, `warn`, `info` (default), `debug` or `trace`.
+    #[serde(default = "default_log_level")]
+    pub level: String,
+}
+
+fn default_log_level() -> String {
+    "info".to_string()
+}
+
+impl Default for LogSection {
+    fn default() -> Self {
+        LogSection {
+            level: default_log_level(),
+        }
+    }
+}
+
+/// Why a configuration cannot be used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigError(pub String);
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+fn err<T>(msg: impl Into<String>) -> Result<T, ConfigError> {
+    Err(ConfigError(msg.into()))
+}
+
+impl Config {
+    /// Parses the file's text.
+    pub fn parse(text: &str) -> Result<Config, ConfigError> {
+        toml::from_str(text).map_err(|e| ConfigError(e.to_string()))
+    }
+
+    /// Reads and parses a file. Relative paths in it are made relative to
+    /// the file's own folder.
+    pub fn load(path: &Path) -> Result<Config, ConfigError> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| ConfigError(format!("{}: {e}", path.display())))?;
+        let mut config =
+            Config::parse(&text).map_err(|e| ConfigError(format!("{}: {e}", path.display())))?;
+        let base = path.parent().unwrap_or(Path::new(""));
+        if config.state.dir.is_relative() {
+            config.state.dir = base.join(&config.state.dir);
+        }
+        if let Some(packs) = &mut config.packs {
+            if packs.dir.is_relative() {
+                packs.dir = base.join(&packs.dir);
+            }
+        }
+        Ok(config)
+    }
+
+    /// The gate's settings.
+    pub fn gate(&self) -> Result<GateConfig, ConfigError> {
+        let gate = GateConfig {
+            max_connections: self.gate.max_connections,
+            max_per_ip: self.gate.max_per_ip,
+            connect_rate: self.gate.connect_rate,
+            allow: self.gate.allow.clone(),
+            deny: self.gate.deny.clone(),
+        };
+        gate.validate()
+            .map_err(|e| ConfigError(format!("[gate]: {e}")))?;
+        Ok(gate)
+    }
+
+    /// The theme the filter serves, if the file has one.
+    pub fn theme(&self) -> Option<Theme> {
+        self.theme.as_ref().map(|t| Theme {
+            intro: t.intro.clone(),
+            bgm: t.bgm.clone(),
+            logo: t.logo.clone(),
+            copyright: t.copyright.clone(),
+            band_top: t.band_top.clone(),
+            band_bottom: t.band_bottom.clone(),
+        })
+    }
+
+    /// The policy. `packs_answer` is the pack manifest's payload when the
+    /// filter names packs: it is built from the folder's files once, at
+    /// start, and carried over a reload.
+    pub fn policy(&self, packs_answer: Option<Vec<u8>>) -> Result<Policy, ConfigError> {
+        let s = &self.session;
+        let mut rules: HashMap<u16, OpcodeRule> = HashMap::new();
+        for section in &self.opcodes {
+            let default = OpcodeRule::default();
+            let rule = OpcodeRule {
+                action: section.action.unwrap_or(default.action),
+                rate: section.rate,
+                on_rate: section.on_rate.unwrap_or(default.on_rate),
+                min_payload: section.min_payload.unwrap_or(default.min_payload),
+                max_payload: section.max_payload.unwrap_or(default.max_payload),
+                on_size: section.on_size.unwrap_or(default.on_size),
+                strikes: section.strikes.unwrap_or(default.strikes),
+            };
+            if rules.insert(section.opcode.0, rule).is_some() {
+                return err(format!(
+                    "[[opcode]]: {} has two rules; an opcode has one",
+                    section.opcode
+                ));
+            }
+        }
+        let edge_theme = match self.theme() {
+            Some(theme) => Some(
+                theme
+                    .encode()
+                    .map_err(|e| ConfigError(format!("[theme]: {e}")))?,
+            ),
+            None => None,
+        };
+        let secs = |v: Option<u64>| v.map(|s| s.saturating_mul(1000));
+        let policy = Policy {
+            max_payload: s.max_payload.unwrap_or(openfilter_wire::MAX_PAYLOAD),
+            session_frames: s.frames,
+            session_bytes: s.bytes,
+            on_session_rate: s.on_rate.unwrap_or(Penalty::Drop),
+            rules,
+            unlisted: s.unlisted.unwrap_or(Action::Forward),
+            pre_auth_opcodes: s
+                .pre_login_opcodes
+                .as_ref()
+                .map(|ops| ops.iter().map(|op| op.0).collect()),
+            pre_auth_max_frames: s.pre_login_max_frames,
+            pre_auth_timeout_ms: secs(s.pre_login_timeout_secs),
+            idle_timeout_ms: secs(s.idle_timeout_secs),
+            strict_login: s.strict_login,
+            strikes: self.strikes.as_ref().map(|k| StrikePolicy {
+                limit: k.limit,
+                window_ms: k.window_secs.saturating_mul(1000),
+                ban_secs: k.ban_secs,
+            }),
+            edge_theme,
+            edge_packs: packs_answer,
+        };
+        policy.validate().map_err(ConfigError)?;
+        Ok(policy)
+    }
+
+    /// The listeners, each with the address it binds.
+    pub fn listeners(&self) -> Result<Vec<(SocketAddr, ListenerConfig)>, ConfigError> {
+        let mut out = Vec::new();
+        let mut names: Vec<&str> = Vec::new();
+        for l in &self.listeners {
+            let ok_name = !l.name.is_empty()
+                && l.name.len() <= 32
+                && l.name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+            if !ok_name {
+                return err(format!(
+                    "[[listener]]: name {:?} must be 1-32 letters, digits, _ or -",
+                    l.name
+                ));
+            }
+            if names.contains(&l.name.as_str()) {
+                return err(format!(
+                    "[[listener]]: two listeners are named {:?}",
+                    l.name
+                ));
+            }
+            names.push(&l.name);
+            let port_ok = l
+                .upstream
+                .rsplit_once(':')
+                .is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok());
+            if !port_ok {
+                return err(format!(
+                    "[[listener]] {}: upstream {:?} is not host:port",
+                    l.name, l.upstream
+                ));
+            }
+            if l.connect_timeout_secs == 0 || l.write_timeout_secs == 0 {
+                return err(format!(
+                    "[[listener]] {}: a timeout must be above 0",
+                    l.name
+                ));
+            }
+            out.push((
+                l.bind,
+                ListenerConfig {
+                    name: l.name.clone(),
+                    upstream: l.upstream.clone(),
+                    mode: l.mode,
+                    proxy_header: l.proxy_header,
+                    connect_timeout: Duration::from_secs(l.connect_timeout_secs),
+                    write_timeout: Duration::from_secs(l.write_timeout_secs),
+                },
+            ));
+        }
+        Ok(out)
+    }
+
+    /// Checks everything that can be checked without touching the network
+    /// or the pack folder. Returns what the operator should be told but
+    /// that does not stop the filter.
+    pub fn validate(&self) -> Result<Vec<String>, ConfigError> {
+        let mut warnings = Vec::new();
+        if self.listeners.is_empty() {
+            return err("no [[listener]]: the filter would listen for nothing");
+        }
+        let listeners = self.listeners()?;
+        self.gate()?;
+        self.policy(None)?;
+
+        let mut bound: Vec<SocketAddr> = listeners.iter().map(|(addr, _)| *addr).collect();
+        if let Some(addr) = self.admin.listen {
+            bound.push(addr);
+        }
+        if let Some(addr) = self.packs.as_ref().and_then(|p| p.listen) {
+            bound.push(addr);
+        }
+        for (i, a) in bound.iter().enumerate() {
+            if bound[..i].contains(a) {
+                return err(format!("{a} is bound twice"));
+            }
+        }
+
+        // The API and the panel.
+        let admin = &self.admin;
+        let mut token_names: Vec<&str> = Vec::new();
+        for t in &admin.tokens {
+            if t.name.is_empty() || t.name.len() > 64 || t.name.chars().any(|c| c.is_control()) {
+                return err("[[admin.token]]: name must be 1-64 printable characters");
+            }
+            // "auto" and "ban" are who the filter's own actions are recorded as.
+            if t.name == "auto" || t.name == "ban" {
+                return err(format!(
+                    "[[admin.token]]: the name {:?} is the filter's own",
+                    t.name
+                ));
+            }
+            if token_names.contains(&t.name.as_str()) {
+                return err(format!(
+                    "[[admin.token]]: two tokens are named {:?}",
+                    t.name
+                ));
+            }
+            token_names.push(&t.name);
+            if t.sha256.len() != 64 || !t.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return err(format!(
+                    "[[admin.token]] {}: sha256 must be 64 hex digits (run `openfilter token`)",
+                    t.name
+                ));
+            }
+        }
+        if let Some(addr) = admin.listen {
+            if admin.allow.is_empty() {
+                return err("[admin]: allow is empty, so nobody could reach the API");
+            }
+            if admin.tokens.is_empty() {
+                warnings.push(
+                    "[admin]: no token is configured, so the API answers nothing but /health; run `openfilter token`"
+                        .to_string(),
+                );
+            }
+            if !addr.ip().is_loopback() {
+                if admin.allow.iter().any(|c| c.prefix() == 0) {
+                    return err(
+                        "[admin]: the API listens beyond this machine and allow holds a /0 range; name the addresses that may reach it",
+                    );
+                }
+                warnings.push(format!(
+                    "[admin]: the API listens on {addr} over plain HTTP: a token sent to it can be read on the way. Reach it through a VPN, an SSH tunnel or a TLS reverse proxy"
+                ));
+            }
+        }
+
+        if let Some(packs) = &self.packs {
+            if packs.listen.is_none() && packs.base_url.is_none() {
+                return err("[packs]: neither listen nor base_url is set, so no client could download a pack");
+            }
+            if let Some(url) = &packs.base_url {
+                if url.contains('?') {
+                    return err("[packs]: base_url may not carry a query");
+                }
+                if let Some(why) = openfilter_core::opensro::pack_url_problem(url) {
+                    return err(format!("[packs]: base_url: {why}"));
+                }
+            }
+            if packs.max_downloads == 0
+                || packs.max_downloads_per_ip == 0
+                || packs.requests_per_minute == 0
+            {
+                return err("[packs]: the download limits must be above 0");
+            }
+            if packs.public_port == Some(0) {
+                return err("[packs]: public_port must be above 0");
+            }
+        }
+
+        if let Some(server) = &self.server {
+            crate::serverenv::render(server)?;
+        }
+
+        match self.log.level.as_str() {
+            "error" | "warn" | "info" | "debug" | "trace" => {}
+            other => {
+                return err(format!(
+                    "[log]: level {other:?} is not error, warn, info, debug or trace"
+                ))
+            }
+        }
+
+        for l in &self.listeners {
+            if l.proxy_header {
+                warnings.push(format!(
+                    "[[listener]] {}: proxy_header is on; the server must read a PROXY protocol v2 header or it will refuse every connection",
+                    l.name
+                ));
+            }
+            if l.mode == Mode::Opaque {
+                warnings.push(format!(
+                    "[[listener]] {}: opaque mode relays bytes unread; only [gate] applies to it",
+                    l.name
+                ));
+            }
+        }
+        Ok(warnings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MINIMAL: &str = r#"
+[[listener]]
+name = "game"
+bind = "0.0.0.0:15779"
+upstream = "127.0.0.1:15778"
+"#;
+
+    fn with(extra: &str) -> Result<Config, ConfigError> {
+        Config::parse(&format!("{MINIMAL}\n{extra}"))
+    }
+
+    fn valid(extra: &str) -> Vec<String> {
+        with(extra).unwrap().validate().unwrap()
+    }
+
+    fn invalid(extra: &str) -> String {
+        match with(extra) {
+            Err(e) => e.0,
+            Ok(c) => c.validate().expect_err("the configuration was accepted").0,
+        }
+    }
+
+    #[test]
+    fn the_smallest_file_is_a_plain_relay() {
+        let c = with("").unwrap();
+        assert!(c.validate().unwrap().is_empty());
+        assert_eq!(c.policy(None).unwrap(), Policy::default());
+        assert_eq!(c.gate().unwrap(), GateConfig::default());
+        let listeners = c.listeners().unwrap();
+        assert_eq!(listeners.len(), 1);
+        assert_eq!(listeners[0].1.mode, Mode::Opensro);
+        assert!(!listeners[0].1.proxy_header);
+    }
+
+    #[test]
+    fn an_empty_file_listens_for_nothing_and_is_refused() {
+        assert!(Config::parse("").unwrap().validate().is_err());
+    }
+
+    #[test]
+    fn unknown_keys_are_refused() {
+        assert!(invalid("[gate]\nmax_conections = 5").contains("max_conections"));
+        assert!(invalid("[sesion]\n").contains("sesion"));
+        assert!(with("[session]\nfrmes = { burst = 1, per_second = 1.0 }").is_err());
+        assert!(with("[session]\nframes = { burst = 1, per_sec = 1.0 }").is_err());
+    }
+
+    #[test]
+    fn reads_the_limits() {
+        let c = with(
+            r#"
+[gate]
+max_connections = 500
+max_per_ip = 4
+connect_rate = { burst = 10, per_second = 0.5 }
+allow = ["10.0.0.0/8"]
+deny = ["203.0.113.7"]
+
+[session]
+max_payload = 8192
+frames = { burst = 200, per_second = 100.0 }
+bytes = { burst = 65536, per_second = 32768.0 }
+on_rate = "disconnect"
+unlisted = "drop"
+pre_login_opcodes = [1, "0x0003", 5, 7, 9]
+pre_login_max_frames = 10
+pre_login_timeout_secs = 30
+idle_timeout_secs = 600
+strict_login = true
+
+[strikes]
+limit = 10
+window_secs = 60
+ban_secs = 900
+
+[[opcode]]
+opcode = "0x0001"
+name = "login"
+rate = { burst = 5, per_second = 0.2 }
+min_payload = 4
+max_payload = 512
+
+[[opcode]]
+opcode = 28705
+action = "drop"
+strikes = 0
+"#,
+        )
+        .unwrap();
+        assert!(c.validate().unwrap().is_empty());
+        let gate = c.gate().unwrap();
+        assert_eq!(gate.max_connections, 500);
+        assert_eq!(gate.max_per_ip, 4);
+        assert_eq!(gate.allow.len(), 1);
+
+        let p = c.policy(None).unwrap();
+        assert_eq!(p.max_payload, 8192);
+        assert_eq!(p.on_session_rate, Penalty::Disconnect);
+        assert_eq!(p.unlisted, Action::Drop);
+        assert_eq!(p.pre_auth_opcodes, Some(vec![1, 3, 5, 7, 9]));
+        assert_eq!(p.pre_auth_max_frames, Some(10));
+        assert_eq!(p.pre_auth_timeout_ms, Some(30_000));
+        assert_eq!(p.idle_timeout_ms, Some(600_000));
+        assert!(p.strict_login);
+        assert_eq!(
+            p.strikes,
+            Some(StrikePolicy {
+                limit: 10,
+                window_ms: 60_000,
+                ban_secs: 900
+            })
+        );
+        let login = p.rule(0x0001).unwrap();
+        assert_eq!(login.action, Action::Forward);
+        assert_eq!(login.min_payload, 4);
+        assert_eq!(login.max_payload, 512);
+        assert_eq!(login.on_rate, Penalty::Drop);
+        let walk = p.rule(0x7021).unwrap();
+        assert_eq!(walk.action, Action::Drop);
+        assert_eq!(walk.strikes, 0);
+    }
+
+    #[test]
+    fn opcodes_are_numbers_or_hex_text() {
+        let op = |s: &str| -> Result<Op, toml::de::Error> {
+            #[derive(Deserialize)]
+            struct T {
+                op: Op,
+            }
+            toml::from_str::<T>(&format!("op = {s}")).map(|t| t.op)
+        };
+        assert_eq!(op("28705").unwrap(), Op(0x7021));
+        assert_eq!(op("\"0x7021\"").unwrap(), Op(0x7021));
+        assert_eq!(op("\"0X00fe\"").unwrap(), Op(0x00FE));
+        assert_eq!(op("\"9\"").unwrap(), Op(9));
+        assert_eq!(op("0x7021").unwrap(), Op(0x7021), "TOML's own hex");
+        assert!(op("65536").is_err());
+        assert!(op("-1").is_err());
+        assert!(op("\"0xZZ\"").is_err());
+        assert!(op("\"walk\"").is_err());
+        assert_eq!(Op(0x7021).to_string(), "0x7021");
+    }
+
+    #[test]
+    fn refuses_what_cannot_hold() {
+        assert!(
+            invalid("[[opcode]]\nopcode = 1\n[[opcode]]\nopcode = \"0x0001\"")
+                .contains("two rules")
+        );
+        assert!(
+            invalid("[session]\nbytes = { burst = 100, per_second = 100.0 }").contains("burst")
+        );
+        assert!(invalid("[gate]\nmax_connections = 0").contains("max_connections"));
+        assert!(invalid("[log]\nlevel = \"loud\"").contains("loud"));
+        assert!(invalid("[gate]\nallow = [\"not-an-address\"]").contains("not-an-address"));
+        assert!(invalid("[theme]\nlogo = \"../evil.png\"").contains("logo"));
+        assert!(
+            invalid("[session]\npre_login_opcodes = [1]\n[theme]\nintro = \"roc\"")
+                .contains("0x0005")
+        );
+    }
+
+    #[test]
+    fn refuses_bad_listeners() {
+        let two = "[[listener]]\nname = \"game\"\nbind = \"0.0.0.0:1\"\nupstream = \"a:1\"";
+        assert!(invalid(two).contains("two listeners"));
+        let same_bind = "[[listener]]\nname = \"b\"\nbind = \"0.0.0.0:15779\"\nupstream = \"a:1\"";
+        assert!(invalid(same_bind).contains("bound twice"));
+        let bad = |l: &str| Config::parse(l).unwrap().validate().unwrap_err().0;
+        assert!(
+            bad("[[listener]]\nname = \"a b\"\nbind = \"0.0.0.0:1\"\nupstream = \"a:1\"")
+                .contains("name")
+        );
+        assert!(
+            bad("[[listener]]\nname = \"a\"\nbind = \"0.0.0.0:1\"\nupstream = \"nohost\"")
+                .contains("host:port")
+        );
+        assert!(bad("[[listener]]\nname = \"a\"\nbind = \"0.0.0.0:1\"\nupstream = \"a:1\"\nwrite_timeout_secs = 0")
+            .contains("timeout"));
+        assert!(Config::parse(
+            "[[listener]]\nname = \"a\"\nbind = \"0.0.0.0:1\"\nupstream = \"a:1\"\nmode = \"retail\""
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn the_panel_is_off_until_asked_for_and_closed_until_a_token_exists() {
+        let c = with("").unwrap();
+        assert_eq!(c.admin.listen, None);
+        assert_eq!(c.admin.allow, default_admin_allow());
+
+        let w = valid("[admin]\nlisten = \"127.0.0.1:15790\"");
+        assert_eq!(w.len(), 1);
+        assert!(w[0].contains("no token"));
+
+        let token = format!(
+            "[admin]\nlisten = \"127.0.0.1:15790\"\n[[admin.token]]\nname = \"owner\"\nsha256 = \"{}\"",
+            "ab".repeat(32)
+        );
+        assert!(valid(&token).is_empty());
+    }
+
+    #[test]
+    fn a_panel_beyond_this_machine_must_name_who_may_reach_it() {
+        let hash = "ab".repeat(32);
+        let remote = |allow: &str| {
+            format!(
+                "[admin]\nlisten = \"0.0.0.0:15790\"\nallow = [{allow}]\n[[admin.token]]\nname = \"owner\"\nsha256 = \"{hash}\""
+            )
+        };
+        assert!(invalid(&remote("")).contains("allow is empty"));
+        assert!(invalid(&remote("\"0.0.0.0/0\"")).contains("/0"));
+        assert!(invalid(&remote("\"::/0\"")).contains("/0"));
+        let w = valid(&remote("\"198.51.100.7\""));
+        assert_eq!(w.len(), 1);
+        assert!(w[0].contains("plain HTTP"));
+    }
+
+    #[test]
+    fn refuses_bad_tokens() {
+        let token = |name: &str, hash: &str| {
+            format!("[admin]\nlisten = \"127.0.0.1:1\"\n[[admin.token]]\nname = \"{name}\"\nsha256 = \"{hash}\"")
+        };
+        let good = "ab".repeat(32);
+        assert!(invalid(&token("owner", "abc")).contains("64 hex"));
+        assert!(invalid(&token("owner", &"zz".repeat(32))).contains("64 hex"));
+        assert!(invalid(&token("auto", &good)).contains("filter's own"));
+        assert!(invalid(&token("", &good)).contains("name"));
+        let twice = format!(
+            "{}\n[[admin.token]]\nname = \"owner\"\nsha256 = \"{good}\"",
+            token("owner", &good)
+        );
+        assert!(invalid(&twice).contains("two tokens"));
+        assert!(with(&format!(
+            "[admin]\n[[admin.token]]\nname = \"a\"\nsha256 = \"{good}\"\nrole = \"root\""
+        ))
+        .is_err());
+    }
+
+    #[test]
+    fn packs_need_a_way_to_be_downloaded() {
+        assert!(invalid("[packs]\ndir = \"packs\"").contains("neither"));
+        assert!(valid("[packs]\ndir = \"packs\"\nlisten = \"0.0.0.0:15780\"").is_empty());
+        assert!(
+            valid("[packs]\ndir = \"packs\"\nbase_url = \"https://cdn.example.com/p\"").is_empty()
+        );
+        assert!(invalid("[packs]\ndir = \"packs\"\nbase_url = \"ftp://x/p\"").contains("base_url"));
+        assert!(
+            invalid("[packs]\ndir = \"packs\"\nbase_url = \"https://x/p?a=1\"").contains("query")
+        );
+        assert!(
+            invalid("[packs]\ndir = \"packs\"\nlisten = \"0.0.0.0:1\"\nmax_downloads = 0")
+                .contains("above 0")
+        );
+    }
+
+    #[test]
+    fn warns_about_what_the_operator_should_know() {
+        let w = valid("[[listener]]\nname = \"retail\"\nbind = \"0.0.0.0:15884\"\nupstream = \"127.0.0.1:15885\"\nmode = \"opaque\"\nproxy_header = true");
+        assert_eq!(w.len(), 2);
+        assert!(w.iter().any(|w| w.contains("PROXY protocol")));
+        assert!(w.iter().any(|w| w.contains("opaque")));
+    }
+
+    #[test]
+    fn the_example_file_is_valid() {
+        let text = include_str!("../../../openfilter.example.toml");
+        let c = Config::parse(text).unwrap();
+        let warnings = c.validate().unwrap();
+        assert!(
+            warnings.iter().all(|w| w.contains("no token")),
+            "{warnings:?}"
+        );
+        c.policy(None).unwrap();
+    }
+
+    #[test]
+    fn relative_paths_follow_the_file() {
+        let dir = std::env::temp_dir().join(format!("openfilter-config-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("openfilter.toml");
+        std::fs::write(
+            &path,
+            format!("{MINIMAL}\n[packs]\ndir = \"mypacks\"\nlisten = \"0.0.0.0:1\""),
+        )
+        .unwrap();
+        let c = Config::load(&path).unwrap();
+        assert_eq!(c.state.dir, dir.join("state"));
+        assert_eq!(c.packs.unwrap().dir, dir.join("mypacks"));
+        assert!(Config::load(&dir.join("missing.toml")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

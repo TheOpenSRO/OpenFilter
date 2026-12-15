@@ -1,0 +1,72 @@
+# Security
+
+The panel and API can ban players and end connections, so they are the part of
+the filter most worth attacking. This is what protects them, and what does not.
+
+## What is built
+
+- **Off by default.** Without `[admin] listen` there is no API and no panel.
+- **Address allowlist first.** A request from outside `[admin] allow` is
+  answered `403` before its token is looked at. The default list is loopback.
+- **A token for everything.** Every route except `/health` needs a bearer
+  token, on loopback too. A web page open in the operator's browser can send
+  requests to `127.0.0.1`; without a token on loopback such a page could place
+  bans.
+- **Tokens are random and not stored.** `openfilter token` makes 256 random
+  bits from the operating system. The configuration holds only the SHA-256,
+  which is compared without leaking timing. `/config` hides even the hashes.
+- **Roles.** `read` tokens cannot change anything.
+- **Lockout.** Ten wrong tokens from an address, and that address is refused
+  for a while without its tokens being checked.
+- **No cross-origin access.** No CORS headers are sent; state-changing routes
+  need the `Authorization` header, which a cross-site form or image cannot
+  send. The panel keeps its token in the tab's session storage, not in a
+  cookie, so there is nothing for a cross-site request to ride on.
+- **Headers on every answer:** a content security policy that allows only the
+  panel's own script and style (no inline script, no external resources),
+  `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`, `Cache-Control: no-store`.
+- **The panel never builds markup from data.** Names, reasons and addresses are
+  placed as text nodes.
+- **Small bodies.** Requests larger than 16 KiB are refused.
+- **A listener beyond loopback must name who may reach it.** The filter refuses
+  to start with an empty allowlist or a `/0` range when `[admin] listen` is not
+  loopback, and warns that the connection is plain HTTP.
+- **Actions are attributed.** Bans, kicks and reloads are recorded with the
+  token's name.
+
+## What is not built
+
+- **TLS.** The API speaks plain HTTP (DECIDED for now). A token sent over an
+  untrusted network can be read. Reach the panel through an SSH tunnel or a
+  VPN, or put a TLS reverse proxy in front of it. Note that behind a reverse
+  proxy the filter sees the proxy's address: the allowlist then guards only
+  the proxy, so restrict access at the proxy as well.
+- **Users and passwords.** There are tokens, not accounts. Rotate one by
+  replacing its hash and restarting.
+- **Audit log on disk.** Actions are in the event history (memory, last 2,000)
+  and the log output, not in a file of their own.
+
+## The game side
+
+- The filter refuses frames; it does not make the server correct. A message
+  the rules allow reaches the server as it was sent.
+- Per-address limits are evaded by anyone with many addresses, and punish
+  players who share one. `[gate] allow` exists for the second case.
+- Bans are by address. They are kept in `state/bans.json`, written atomically.
+- The pack host serves only the files that were in the pack folder at start,
+  by exact name. A request's name is compared against that list, never joined
+  to a path. Downloads are limited in total and per address.
+- A pack that changes on disk while the filter runs is no longer served (its
+  hash would be wrong); restart the filter to name the new one.
+- The filter never logs a payload. A login is recorded by account name.
+
+## Keeping the server behind the filter
+
+A filter that can be walked around protects nothing. Bind the game server to
+loopback or a private address, or firewall its port to the filter's host.
+
+## Reporting a vulnerability
+
+Please report privately to the maintainers through the repository's security
+advisories on GitHub rather than in a public issue.

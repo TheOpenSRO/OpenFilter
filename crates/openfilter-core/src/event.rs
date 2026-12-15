@@ -1,0 +1,148 @@
+//! What the filter reports: one vocabulary for the log, the API's event
+//! list and its event stream.
+//!
+//! An event never carries a payload, a password or a token.
+
+use std::net::IpAddr;
+
+use serde::Serialize;
+
+use crate::gate::{Ban, Reject};
+use crate::guard::Reason;
+
+/// Something that happened.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    /// A connection was let in.
+    SessionOpened {
+        /// The filter's number for the connection.
+        session: u64,
+        /// The listener it arrived on.
+        listener: String,
+        /// The client's address.
+        ip: IpAddr,
+    },
+    /// A connection ended.
+    SessionClosed {
+        /// The filter's number for the connection.
+        session: u64,
+        /// The client's address.
+        ip: IpAddr,
+        /// Why it ended, e.g. `client_closed`, `server_closed`, `kicked`, or
+        /// a violation's reason.
+        reason: String,
+        /// Frames the client sent.
+        client_frames: u64,
+        /// Frames the server sent.
+        server_frames: u64,
+        /// How long it was open, in seconds.
+        seconds: u64,
+    },
+    /// A connection was not let in.
+    Rejected {
+        /// The listener it arrived on.
+        listener: String,
+        /// The client's address.
+        ip: IpAddr,
+        /// Why.
+        reason: Reject,
+    },
+    /// A frame was refused.
+    Violation {
+        /// The connection.
+        session: u64,
+        /// The client's address.
+        ip: IpAddr,
+        /// The account, when the connection has logged in.
+        username: Option<String>,
+        /// The frame's opcode.
+        opcode: u16,
+        /// Why.
+        reason: Reason,
+        /// The added rule that refused it, for `inspector`.
+        inspector: Option<&'static str>,
+        /// What was done: `drop` or `disconnect`.
+        action: &'static str,
+    },
+    /// The server accepted a login.
+    Login {
+        /// The connection.
+        session: u64,
+        /// The client's address.
+        ip: IpAddr,
+        /// The account's user name, when the login payload could be read.
+        username: Option<String>,
+    },
+    /// A ban was placed.
+    Banned {
+        /// The ban.
+        ban: Ban,
+    },
+    /// A ban was lifted by an operator.
+    Unbanned {
+        /// Who was banned.
+        target: String,
+        /// Who lifted it.
+        by: String,
+    },
+    /// A ban ran out.
+    BanExpired {
+        /// Who was banned.
+        target: String,
+    },
+    /// An operator ended a connection.
+    Kicked {
+        /// The connection.
+        session: u64,
+        /// Who ended it.
+        by: String,
+    },
+    /// The configuration was read again and is in force.
+    Reloaded {
+        /// Who asked.
+        by: String,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_are_tagged_objects() {
+        let e = Event::Violation {
+            session: 7,
+            ip: "203.0.113.7".parse().unwrap(),
+            username: Some("Pain".into()),
+            opcode: 0x7021,
+            reason: Reason::OpcodeRate,
+            inspector: None,
+            action: "drop",
+        };
+        let v: serde_json::Value = serde_json::to_value(&e).unwrap();
+        assert_eq!(v["type"], "violation");
+        assert_eq!(v["reason"], "opcode_rate");
+        assert_eq!(v["opcode"], 0x7021);
+        assert_eq!(v["ip"], "203.0.113.7");
+
+        let e = Event::Rejected {
+            listener: "game".into(),
+            ip: "::1".parse().unwrap(),
+            reason: Reject::ConnectRate,
+        };
+        let v: serde_json::Value = serde_json::to_value(&e).unwrap();
+        assert_eq!(v["type"], "rejected");
+        assert_eq!(v["reason"], "connect_rate");
+    }
+
+    #[test]
+    fn every_reject_has_its_own_name() {
+        for r in Reject::ALL {
+            assert_eq!(
+                serde_json::to_string(&r).unwrap(),
+                format!("\"{}\"", r.as_str())
+            );
+        }
+    }
+}

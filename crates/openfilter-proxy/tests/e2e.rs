@@ -1,0 +1,657 @@
+//! The proxy end to end: real sockets on loopback, a stand-in for the game
+//! server behind it. Nothing here is OpenSRO's server; the stand-in speaks
+//! the framing and answers a login the way the real one's result is shaped.
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use openfilter_core::gate::GateConfig;
+use openfilter_core::opensro::{
+    PackManifest, OP_CLIENT_PACKS, OP_CLIENT_PACKS_REQUEST, OP_LOGIN, OP_LOGIN_RESULT,
+};
+use openfilter_core::policy::{Action, OpcodeRule, Policy, StrikePolicy};
+use openfilter_proxy::{serve, Hub, ListenerConfig, Mode};
+use openfilter_wire::{Frame, FrameReader};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+
+const WAIT: Duration = Duration::from_secs(5);
+/// The stand-in echoes this opcode back as `ECHO_REPLY`.
+const ECHO: u16 = 0x7777;
+const ECHO_REPLY: u16 = 0xB777;
+
+/// The stand-in server: records every byte it is sent, accepts a login for
+/// "Pain", echoes `ECHO`.
+struct Upstream {
+    addr: SocketAddr,
+    connections: Arc<AtomicUsize>,
+    received: Arc<Mutex<Vec<u8>>>,
+}
+
+fn login_payload(name: &str, password: &str) -> Vec<u8> {
+    let mut p = Vec::new();
+    for s in [name, password] {
+        p.extend_from_slice(&(s.len() as u16).to_le_bytes());
+        p.extend_from_slice(s.as_bytes());
+    }
+    p
+}
+
+async fn start_upstream(framed: bool) -> Upstream {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let connections = Arc::new(AtomicUsize::new(0));
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let (conns, recv) = (Arc::clone(&connections), Arc::clone(&received));
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            conns.fetch_add(1, Ordering::SeqCst);
+            let recv = Arc::clone(&recv);
+            tokio::spawn(async move {
+                let mut reader = FrameReader::new();
+                let mut buf = [0u8; 4096];
+                loop {
+                    let n = match stream.read(&mut buf).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => n,
+                    };
+                    recv.lock().unwrap().extend_from_slice(&buf[..n]);
+                    if !framed {
+                        // Opaque stand-in: say the bytes back, reversed.
+                        let mut back = buf[..n].to_vec();
+                        back.reverse();
+                        if stream.write_all(&back).await.is_err() {
+                            return;
+                        }
+                        continue;
+                    }
+                    reader.push(&buf[..n]);
+                    while let Ok(Some(frame)) = reader.next_frame() {
+                        let reply = match frame.opcode() {
+                            OP_LOGIN => {
+                                let ok = frame.payload() == login_payload("Pain", "hunter2");
+                                let payload: &[u8] = if ok {
+                                    &[1, 0, 0]
+                                } else {
+                                    &[0, 3, 0, b'b', b'a', b'd']
+                                };
+                                Some(Frame::new(OP_LOGIN_RESULT, payload).unwrap())
+                            }
+                            ECHO => Some(Frame::new(ECHO_REPLY, frame.payload()).unwrap()),
+                            _ => None,
+                        };
+                        if let Some(reply) = reply {
+                            if stream.write_all(reply.as_bytes()).await.is_err() {
+                                return;
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+    Upstream {
+        addr,
+        connections,
+        received,
+    }
+}
+
+struct Rig {
+    hub: Arc<Hub>,
+    addr: SocketAddr,
+    upstream: Upstream,
+    shutdown: watch::Sender<bool>,
+    task: JoinHandle<()>,
+}
+
+fn listener_config(upstream: String, mode: Mode) -> ListenerConfig {
+    ListenerConfig {
+        name: "game".into(),
+        upstream,
+        mode,
+        proxy_header: false,
+        connect_timeout: Duration::from_secs(2),
+        write_timeout: Duration::from_secs(2),
+    }
+}
+
+async fn rig_with(policy: Policy, gate: GateConfig, mode: Mode, proxy_header: bool) -> Rig {
+    policy.validate().unwrap();
+    let upstream = start_upstream(mode == Mode::Opensro).await;
+    let hub = Hub::new(policy, gate, None).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (shutdown, rx) = watch::channel(false);
+    let mut cfg = listener_config(upstream.addr.to_string(), mode);
+    cfg.proxy_header = proxy_header;
+    let task = tokio::spawn(serve(Arc::clone(&hub), cfg, listener, rx));
+    Rig {
+        hub,
+        addr,
+        upstream,
+        shutdown,
+        task,
+    }
+}
+
+async fn rig(policy: Policy) -> Rig {
+    rig_with(policy, GateConfig::default(), Mode::Opensro, false).await
+}
+
+/// A client's side of a connection through the filter.
+struct Client {
+    stream: TcpStream,
+    reader: FrameReader,
+}
+
+impl Client {
+    async fn connect(addr: SocketAddr) -> Client {
+        Client {
+            stream: TcpStream::connect(addr).await.unwrap(),
+            reader: FrameReader::new(),
+        }
+    }
+
+    async fn send(&mut self, opcode: u16, payload: &[u8]) {
+        let frame = Frame::new(opcode, payload).unwrap();
+        self.stream.write_all(frame.as_bytes()).await.unwrap();
+    }
+
+    /// The next frame, or `None` when the connection has been closed.
+    async fn recv(&mut self) -> Option<Frame> {
+        let mut buf = [0u8; 4096];
+        loop {
+            if let Some(frame) = self.reader.next_frame().unwrap() {
+                return Some(frame);
+            }
+            let n = timeout(WAIT, self.stream.read(&mut buf))
+                .await
+                .expect("the filter sent nothing and did not close")
+                .unwrap_or(0);
+            if n == 0 {
+                return None;
+            }
+            self.reader.push(&buf[..n]);
+        }
+    }
+
+    async fn expect_closed(&mut self) {
+        assert!(
+            self.recv().await.is_none(),
+            "expected the connection closed"
+        );
+    }
+}
+
+/// Waits until `check` holds.
+async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while !check() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for: {what}"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+fn drop_rule() -> OpcodeRule {
+    OpcodeRule {
+        action: Action::Drop,
+        ..OpcodeRule::default()
+    }
+}
+
+#[tokio::test]
+async fn forwards_frames_byte_for_byte_both_ways() {
+    let rig = rig(Policy::default()).await;
+    let mut client = Client::connect(rig.addr).await;
+    // A frame whose security bytes are not zero: they must arrive unchanged.
+    let wire = [0x02, 0x00, 0x77, 0x77, 0xAA, 0xBB, 0x10, 0x20];
+    client.stream.write_all(&wire).await.unwrap();
+    let reply = client.recv().await.unwrap();
+    assert_eq!(reply.opcode(), ECHO_REPLY);
+    assert_eq!(reply.payload(), [0x10, 0x20]);
+    assert_eq!(*rig.upstream.received.lock().unwrap(), wire);
+
+    let stats = rig.hub.stats();
+    assert_eq!(stats.client_frames, 1);
+    assert_eq!(stats.forwarded_frames, 1);
+    assert_eq!(stats.server_frames, 1);
+    assert_eq!(stats.connections, 1);
+    let ops = rig.hub.opcodes();
+    assert!(ops.iter().any(|o| o.opcode == ECHO && o.from_client == 1));
+    assert!(ops
+        .iter()
+        .any(|o| o.opcode == ECHO_REPLY && o.from_server == 1));
+}
+
+#[tokio::test]
+async fn a_frame_split_across_writes_is_forwarded_whole() {
+    let rig = rig(Policy::default()).await;
+    let mut client = Client::connect(rig.addr).await;
+    let frame = Frame::new(ECHO, &[9u8; 300]).unwrap();
+    for piece in frame.as_bytes().chunks(7) {
+        client.stream.write_all(piece).await.unwrap();
+        client.stream.flush().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let reply = client.recv().await.unwrap();
+    assert_eq!(reply.payload(), [9u8; 300]);
+    assert_eq!(*rig.upstream.received.lock().unwrap(), frame.as_bytes());
+}
+
+#[tokio::test]
+async fn answers_the_packs_question_without_reaching_the_server() {
+    let rig = rig(Policy {
+        edge_packs: Some(PackManifest::default().encode().unwrap()),
+        ..Policy::default()
+    })
+    .await;
+    let mut client = Client::connect(rig.addr).await;
+    client.send(OP_CLIENT_PACKS_REQUEST, &[]).await;
+    let reply = client.recv().await.unwrap();
+    assert_eq!(reply.opcode(), OP_CLIENT_PACKS);
+    assert_eq!(reply.payload(), [1, 0, 0, 0, 0]);
+    // Not logged in: the connection is ended after its answer.
+    client.expect_closed().await;
+    assert_eq!(rig.upstream.connections.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.hub.stats().answered, 1);
+    let hub = Arc::clone(&rig.hub);
+    eventually("the session to be released", || {
+        hub.stats().connections == 0
+    })
+    .await;
+    let events = rig.hub.recent_events(10);
+    let closed = serde_json::to_value(events.last().unwrap()).unwrap();
+    assert_eq!(closed["type"], "session_closed");
+    assert_eq!(closed["reason"], "answered");
+}
+
+#[tokio::test]
+async fn drops_a_refused_frame_and_forwards_the_rest() {
+    let rig = rig(Policy {
+        rules: HashMap::from([(0x00FD, drop_rule())]),
+        ..Policy::default()
+    })
+    .await;
+    let mut client = Client::connect(rig.addr).await;
+    client.send(ECHO, &[1]).await;
+    client.send(0x00FD, &[2]).await;
+    client.send(ECHO, &[3]).await;
+    assert_eq!(client.recv().await.unwrap().payload(), [1]);
+    assert_eq!(client.recv().await.unwrap().payload(), [3]);
+    let mut want = Frame::new(ECHO, &[1]).unwrap().as_bytes().to_vec();
+    want.extend_from_slice(Frame::new(ECHO, &[3]).unwrap().as_bytes());
+    assert_eq!(*rig.upstream.received.lock().unwrap(), want);
+
+    let stats = rig.hub.stats();
+    assert_eq!(stats.refused_frames, 1);
+    assert_eq!(stats.violations["opcode_blocked"], 1);
+    let sessions = rig.hub.sessions();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].violations, 1);
+    assert_eq!(sessions[0].client_frames, 3);
+}
+
+#[tokio::test]
+async fn a_strike_out_bans_the_address_and_the_ban_holds() {
+    let rig = rig(Policy {
+        rules: HashMap::from([(0x00FD, drop_rule())]),
+        strikes: Some(StrikePolicy {
+            limit: 2,
+            window_ms: 60_000,
+            ban_secs: 600,
+        }),
+        ..Policy::default()
+    })
+    .await;
+    // A second connection from the same address is open when the ban lands.
+    let mut bystander = Client::connect(rig.addr).await;
+    bystander.send(ECHO, &[7]).await;
+    assert!(bystander.recv().await.is_some());
+
+    let mut client = Client::connect(rig.addr).await;
+    client.send(0x00FD, &[]).await;
+    client.send(0x00FD, &[]).await;
+    client.expect_closed().await;
+    bystander.expect_closed().await;
+
+    let bans = rig.hub.bans();
+    assert_eq!(bans.len(), 1);
+    assert_eq!(bans[0].target.to_string(), "127.0.0.1");
+    assert_eq!(bans[0].by, "auto");
+    assert_eq!(
+        bans[0].expires_unix,
+        Some(bans[0].created_unix + 600),
+        "a strike-out ban runs for the configured time"
+    );
+
+    // The address is now refused at the door.
+    let mut again = Client::connect(rig.addr).await;
+    again.expect_closed().await;
+    assert_eq!(rig.hub.stats().rejected["banned"], 1);
+
+    // Lifting the ban lets it back in.
+    assert!(rig.hub.unban(&bans[0].target, "admin"));
+    let mut back = Client::connect(rig.addr).await;
+    back.send(ECHO, &[1]).await;
+    assert!(back.recv().await.is_some());
+}
+
+#[tokio::test]
+async fn follows_a_login_into_the_session_list() {
+    let rig = rig(Policy::default()).await;
+    let mut client = Client::connect(rig.addr).await;
+    client.send(OP_LOGIN, &login_payload("Pain", "wrong")).await;
+    assert_eq!(client.recv().await.unwrap().payload()[0], 0);
+    assert!(!rig.hub.sessions()[0].authenticated);
+
+    client
+        .send(OP_LOGIN, &login_payload("Pain", "hunter2"))
+        .await;
+    assert_eq!(client.recv().await.unwrap().payload()[0], 1);
+    let session = &rig.hub.sessions()[0];
+    assert!(session.authenticated);
+    assert_eq!(session.username.as_deref(), Some("Pain"));
+    assert_eq!(rig.hub.stats().logins, 1);
+
+    // Nothing the filter keeps or reports holds the password.
+    let dump = format!(
+        "{:?}{}",
+        rig.hub.sessions(),
+        serde_json::to_string(&rig.hub.recent_events(100)).unwrap()
+    );
+    assert!(dump.contains("Pain"));
+    assert!(!dump.contains("hunter2"));
+}
+
+#[tokio::test]
+async fn the_pre_login_list_holds_until_the_server_accepts_the_login() {
+    let rig = rig(Policy {
+        pre_auth_opcodes: Some(vec![OP_LOGIN]),
+        ..Policy::default()
+    })
+    .await;
+    let mut early = Client::connect(rig.addr).await;
+    early.send(ECHO, &[1]).await;
+    early.expect_closed().await;
+    assert_eq!(rig.hub.stats().violations["pre_auth_opcode"], 1);
+    assert_eq!(rig.upstream.connections.load(Ordering::SeqCst), 0);
+
+    let mut client = Client::connect(rig.addr).await;
+    client
+        .send(OP_LOGIN, &login_payload("Pain", "hunter2"))
+        .await;
+    assert_eq!(client.recv().await.unwrap().payload()[0], 1);
+    client.send(ECHO, &[2]).await;
+    assert_eq!(client.recv().await.unwrap().payload(), [2]);
+}
+
+#[tokio::test]
+async fn an_operator_ends_a_connection() {
+    let rig = rig(Policy::default()).await;
+    let mut client = Client::connect(rig.addr).await;
+    client.send(ECHO, &[1]).await;
+    client.recv().await.unwrap();
+    let id = rig.hub.sessions()[0].id;
+    assert!(rig.hub.kick(id, "admin"));
+    client.expect_closed().await;
+    assert!(!rig.hub.kick(id + 1000, "admin"));
+    let hub = Arc::clone(&rig.hub);
+    eventually("the session to leave the list", || {
+        hub.sessions().is_empty()
+    })
+    .await;
+    let reasons: Vec<String> = rig
+        .hub
+        .recent_events(10)
+        .iter()
+        .map(|e| serde_json::to_value(e).unwrap())
+        .filter(|v| v["type"] == "session_closed")
+        .map(|v| v["reason"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(reasons, ["kicked"]);
+}
+
+#[tokio::test]
+async fn the_gate_holds_an_address_to_its_limit() {
+    let rig = rig_with(
+        Policy::default(),
+        GateConfig {
+            max_per_ip: 1,
+            ..GateConfig::default()
+        },
+        Mode::Opensro,
+        false,
+    )
+    .await;
+    let mut first = Client::connect(rig.addr).await;
+    first.send(ECHO, &[1]).await;
+    first.recv().await.unwrap();
+    let mut second = Client::connect(rig.addr).await;
+    second.expect_closed().await;
+    assert_eq!(rig.hub.stats().rejected["too_many_from_address"], 1);
+    // When the first leaves, the address may connect again.
+    drop(first);
+    let hub = Arc::clone(&rig.hub);
+    eventually("the first session to be released", || {
+        hub.stats().connections == 0
+    })
+    .await;
+    let mut third = Client::connect(rig.addr).await;
+    third.send(ECHO, &[3]).await;
+    assert_eq!(third.recv().await.unwrap().payload(), [3]);
+}
+
+#[tokio::test]
+async fn opaque_mode_relays_bytes_it_does_not_read() {
+    let rig = rig_with(
+        Policy::default(),
+        GateConfig::default(),
+        Mode::Opaque,
+        false,
+    )
+    .await;
+    let mut stream = TcpStream::connect(rig.addr).await.unwrap();
+    // Not a frame the filter could read: the length's top bit is set.
+    let bytes = [0x00, 0x80, 0x00, 0x50, 0x01, 0x02, 0x03];
+    stream.write_all(&bytes).await.unwrap();
+    let mut back = [0u8; 7];
+    timeout(WAIT, stream.read_exact(&mut back))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut want = bytes;
+    want.reverse();
+    assert_eq!(back, want);
+    assert_eq!(*rig.upstream.received.lock().unwrap(), bytes);
+    // The gate still applies: a ban ends it.
+    rig.hub
+        .ban("127.0.0.1".parse().unwrap(), "test", "admin", Some(60));
+    let n = timeout(WAIT, stream.read(&mut back))
+        .await
+        .unwrap()
+        .unwrap_or(0);
+    assert_eq!(n, 0);
+}
+
+#[tokio::test]
+async fn framed_mode_ends_a_connection_it_cannot_read() {
+    let rig = rig(Policy::default()).await;
+    let mut client = Client::connect(rig.addr).await;
+    client
+        .stream
+        .write_all(&[0x00, 0x80, 0x00, 0x50, 0x00, 0x00])
+        .await
+        .unwrap();
+    client.expect_closed().await;
+    assert_eq!(rig.upstream.connections.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn sends_the_proxy_header_first_when_asked() {
+    let rig = rig_with(
+        Policy::default(),
+        GateConfig::default(),
+        Mode::Opensro,
+        true,
+    )
+    .await;
+    let mut client = Client::connect(rig.addr).await;
+    let local = client.stream.local_addr().unwrap();
+    client.send(ECHO, &[5]).await;
+    // The stand-in cannot read the header as a frame, so nothing comes back;
+    // what it received is what matters.
+    let received = Arc::clone(&rig.upstream.received);
+    let frame = Frame::new(ECHO, &[5]).unwrap();
+    let want_len = 28 + frame.wire_len();
+    eventually("the header and the frame to arrive", || {
+        received.lock().unwrap().len() >= want_len
+    })
+    .await;
+    let got = rig.upstream.received.lock().unwrap().clone();
+    let header = openfilter_proxy::proxyproto::v2_header(local, rig.addr);
+    assert_eq!(&got[..28], &header[..]);
+    assert_eq!(&got[28..], frame.as_bytes());
+}
+
+#[tokio::test]
+async fn a_server_that_is_down_ends_the_connection() {
+    let rig = rig(Policy::default()).await;
+    // Point a second listener at a port nothing listens on.
+    let dead = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dead_addr = dead.local_addr().unwrap();
+    drop(dead);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (_tx, rx) = watch::channel(false);
+    tokio::spawn(serve(
+        Arc::clone(&rig.hub),
+        listener_config(dead_addr.to_string(), Mode::Opensro),
+        listener,
+        rx,
+    ));
+    let mut client = Client::connect(addr).await;
+    client.send(ECHO, &[1]).await;
+    client.expect_closed().await;
+    assert_eq!(rig.hub.stats().upstream_failures, 1);
+}
+
+#[tokio::test]
+async fn a_reload_applies_to_an_open_connection() {
+    let rig = rig(Policy::default()).await;
+    let mut client = Client::connect(rig.addr).await;
+    client.send(ECHO, &[1]).await;
+    assert_eq!(client.recv().await.unwrap().payload(), [1]);
+    rig.hub.reload(
+        Policy {
+            rules: HashMap::from([(
+                ECHO,
+                OpcodeRule {
+                    action: Action::Disconnect,
+                    ..OpcodeRule::default()
+                },
+            )]),
+            ..Policy::default()
+        },
+        GateConfig::default(),
+        "admin",
+    );
+    client.send(ECHO, &[2]).await;
+    client.expect_closed().await;
+}
+
+#[tokio::test]
+async fn a_connection_that_never_logs_in_is_ended() {
+    let rig = rig(Policy {
+        pre_auth_timeout_ms: Some(150),
+        ..Policy::default()
+    })
+    .await;
+    let mut client = Client::connect(rig.addr).await;
+    client.expect_closed().await;
+    assert_eq!(rig.hub.stats().violations["pre_auth_timeout"], 1);
+}
+
+#[tokio::test]
+async fn an_oversized_frame_is_refused_at_its_header() {
+    let rig = rig(Policy {
+        max_payload: 10,
+        ..Policy::default()
+    })
+    .await;
+    let mut client = Client::connect(rig.addr).await;
+    // Only the header of a 100-byte frame: the rest never comes.
+    client
+        .stream
+        .write_all(&[100, 0, 0x77, 0x77, 0, 0])
+        .await
+        .unwrap();
+    client.expect_closed().await;
+    assert_eq!(rig.hub.stats().violations["payload_too_large"], 1);
+}
+
+#[tokio::test]
+async fn shutdown_ends_the_sessions_and_the_listener() {
+    let rig = rig(Policy::default()).await;
+    let mut client = Client::connect(rig.addr).await;
+    client.send(ECHO, &[1]).await;
+    client.recv().await.unwrap();
+    rig.shutdown.send(true).unwrap();
+    client.expect_closed().await;
+    timeout(WAIT, rig.task).await.unwrap().unwrap();
+    assert_eq!(rig.hub.stats().connections, 0);
+}
+
+#[tokio::test]
+async fn bans_are_written_and_read_back() {
+    let dir = std::env::temp_dir().join(format!("openfilter-e2e-bans-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("bans.json");
+    {
+        let hub = Hub::new(Policy::default(), GateConfig::default(), Some(path.clone())).unwrap();
+        hub.ban("203.0.113.0/24".parse().unwrap(), "range", "admin", None);
+        hub.ban(
+            "203.0.114.1".parse().unwrap(),
+            "short",
+            "admin",
+            Some(3_600),
+        );
+        hub.housekeeping();
+    }
+    let hub = Hub::new(Policy::default(), GateConfig::default(), Some(path)).unwrap();
+    let targets: Vec<String> = hub.bans().iter().map(|b| b.target.to_string()).collect();
+    assert_eq!(targets.len(), 2);
+    assert!(targets.contains(&"203.0.113.0/24".to_string()));
+    assert!(targets.contains(&"203.0.114.1".to_string()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn events_are_numbered_and_listed_in_order() {
+    let rig = rig(Policy::default()).await;
+    rig.hub
+        .ban("203.0.113.9".parse().unwrap(), "a", "admin", None);
+    rig.hub.unban(&"203.0.113.9".parse().unwrap(), "admin");
+    let all = rig.hub.recent_events(100);
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].seq + 1, all[1].seq);
+    assert_eq!(rig.hub.events_after(all[0].seq, 100).len(), 1);
+    assert!(rig.hub.events_after(all[1].seq, 100).is_empty());
+    let mut stream = rig.hub.subscribe();
+    rig.hub
+        .ban("203.0.113.9".parse().unwrap(), "b", "admin", None);
+    let live = timeout(WAIT, stream.recv()).await.unwrap().unwrap();
+    assert_eq!(live.seq, all[1].seq + 1);
+}

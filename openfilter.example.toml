@@ -1,0 +1,173 @@
+# OpenFilter: an example configuration.
+#
+# Copy it to openfilter.toml, edit it, then:
+#
+#   openfilter check     says what the file means, and what is wrong with it
+#   openfilter run       runs the filter
+#
+# Every table refuses a key it does not know, so a typing error stops the
+# filter at start instead of silently leaving a limit off.
+#
+# The numbers below are starting points, not measurements of your server.
+# Run with them, watch the panel's "Opcodes" and "Violations" tabs, and
+# tighten from what your own traffic shows.
+
+# ---------------------------------------------------------------- listeners
+# Players connect to `bind`; the filter connects to the game server at
+# `upstream`. Move the game server to a port only the filter can reach
+# (loopback, or a private network) so nobody can walk around the filter.
+[[listener]]
+name = "game"
+bind = "0.0.0.0:15779"
+upstream = "127.0.0.1:15778"
+# mode = "opensro"      # frames are read and the rules below apply (default)
+# mode = "opaque"       # bytes are relayed unread; only [gate] applies. For a
+#                       # listener whose stream the filter cannot read.
+# proxy_header = true   # send a PROXY protocol v2 header so the server sees the
+#                       # player's address. Only for a server that reads it.
+# connect_timeout_secs = 5
+# write_timeout_secs = 10
+
+# --------------------------------------------------------------------- gate
+# Who is let in at all, decided before a byte is read.
+[gate]
+max_connections = 10000
+# The most connections one address may have open at once (0: no limit).
+max_per_ip = 8
+# How often one address may open a connection: `burst` at once, then
+# `per_second`.
+connect_rate = { burst = 20, per_second = 1.0 }
+# Addresses the per-address limits, the deny list and bans do not apply to
+# (your own tools, an internet cafe you trust).
+allow = []
+# Addresses and ranges never let in.
+deny = []
+
+# ------------------------------------------------------------------ session
+# The limits every connection is held to.
+[session]
+# The largest payload any frame may carry. A frame's own limit is 32767.
+max_payload = 16384
+# All opcodes together, per connection.
+frames = { burst = 400, per_second = 200.0 }
+bytes = { burst = 262144, per_second = 131072.0 }
+on_rate = "drop"            # or "disconnect"
+# What is done with an opcode that has no [[opcode]] rule. "forward" keeps
+# the filter out of the game's way; "drop" or "disconnect" turns the rules
+# into a whitelist (list every opcode your server uses first).
+unlisted = "forward"
+# What a connection may send before the server accepts its login. These are
+# OpenSRO's pre-login messages: login, register, theme, status, packs.
+pre_login_opcodes = [0x0001, 0x0003, 0x0005, 0x0007, 0x0009]
+pre_login_max_frames = 30
+# pre_login_timeout_secs = 120   # end a connection that never logs in
+# idle_timeout_secs = 900        # end a connection that sends nothing
+# strict_login = true            # end a connection whose login cannot be read
+
+# ------------------------------------------------------------------ strikes
+# Every violation is a strike. `limit` strikes within `window_secs` end the
+# connection and ban the address for `ban_secs` (0: no ban).
+[strikes]
+limit = 20
+window_secs = 60
+ban_secs = 600
+
+# ------------------------------------------------------------------- opcode
+# One rule per opcode: an action, a rate, a size range.
+[[opcode]]
+opcode = 0x0001
+name = "login"
+rate = { burst = 5, per_second = 0.2 }
+min_payload = 4
+max_payload = 1024
+on_size = "disconnect"
+
+[[opcode]]
+opcode = 0x0003
+name = "register"
+rate = { burst = 3, per_second = 0.05 }
+max_payload = 1024
+
+# [[opcode]]
+# opcode = "0x7021"
+# name = "an opcode you want gone"
+# action = "drop"          # or "disconnect"
+# strikes = 5              # how many strikes one violation counts
+
+# -------------------------------------------------------------------- theme
+# The front-end theme, answered by the filter so the server is not asked.
+# The names follow OpenSRO's theme rules (docs/protocol in OpenSRO); leave a
+# value out to keep the client's own.
+# [theme]
+# intro = "roc"
+# bgm = "roc"
+# logo = "mylogo.png"
+# copyright = "(c) My Server"
+
+# -------------------------------------------------------------------- packs
+# Your server's own assets: items, icons, art, text. Put .pk3 / .zip packs
+# (built with OpenSRO's pk3pack) in `dir`. The filter names them to every
+# client before login and serves them; a client downloads what it lacks and
+# layers exactly these over its base archives.
+# [packs]
+# dir = "packs"
+# listen = "0.0.0.0:15780"     # where the filter serves them
+# public_port = 15780          # the port clients are told, if forwarded
+# base_url = "https://cdn.example.com/packs"   # or a CDN (https)
+# local_extras = false         # let players keep their own packs too
+# max_downloads = 16
+# max_downloads_per_ip = 2
+# requests_per_minute = 60
+
+# -------------------------------------------------------------------- admin
+# The REST API and the web panel. Off unless `listen` is set.
+[admin]
+listen = "127.0.0.1:15790"
+# The addresses that may reach it at all. To use it from elsewhere, prefer an
+# SSH tunnel or a VPN to this port; if you bind beyond loopback, name exactly
+# who may connect here and put TLS in front (a reverse proxy).
+allow = ["127.0.0.1", "::1"]
+
+# Make a token with `openfilter token` and paste what it prints here. Only
+# the token's SHA-256 is kept in this file.
+# [[admin.token]]
+# name = "owner"
+# sha256 = "..."
+# role = "admin"       # or "read"
+
+# -------------------------------------------------------------------- state
+[state]
+dir = "state"          # the bans file lives here
+
+# ------------------------------------------------------------------- server
+# The game server's own settings, so that one file holds them. They are NOT
+# applied by the filter while the server runs:
+#
+#   openfilter server-env -o server.env
+#
+# writes them as OPENSRO_* variables for the server's service or compose
+# file, and the server reads them when it next starts. Each value is held to
+# the bounds OpenSRO's server applies.
+[server]
+exp_ratio = 100            # experience AND skill points, percent (100-250)
+exp_ratio_party = 100      # the same for a character in a party (100-250)
+drop_item_ratio = 100      # percent (100-300)
+drop_gold_ratio = 100      # percent (100-250)
+max_players = 1000         # capacity (1-65535)
+max_users_per_ip = 0       # accounts logged in from one address (0: no limit)
+login_failure_tolerance = 3
+login_failure_block_min = 10
+# inventory_size = 45
+# starting_silk = 0
+# gm_accounts = ["YourAccount"]
+# inspection = false
+# player_killing = false
+# teleport_free = false
+
+# Any other OPENSRO_* setting, by its own name.
+[server.env]
+# OPENSRO_MONSTER_AI = "true"
+
+# ---------------------------------------------------------------------- log
+[log]
+level = "info"

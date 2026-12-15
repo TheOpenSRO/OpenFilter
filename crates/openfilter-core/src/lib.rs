@@ -1,0 +1,30 @@
+//! OpenFilter's engine.
+//!
+//! Everything that decides is here, and nothing here does I/O: no sockets, no
+//! clock, no threads. Time is an argument (`now_ms`, a monotonic count of
+//! milliseconds, and `now_unix`, wall-clock seconds for what outlives a
+//! restart), so a recorded session replays to the same decisions and every
+//! rule is tested without a network.
+//!
+//! - [`gate::Gatekeeper`] decides whether a connection is let in: address
+//!   lists, bans, the connection limits and the connect rate.
+//! - [`guard::SessionGuard`] decides what happens to each frame of one
+//!   connection: size and rate limits, opcode rules, the pre-login rules, the
+//!   questions the filter answers itself, strikes.
+//! - [`inspect::Inspector`] is the seam for rules that are not built in:
+//!   another filter's logic plugs in here and gets every frame.
+//! - [`opensro`] holds the few OpenSRO messages the filter reads or writes,
+//!   each taken from OpenSRO's own code and named there.
+//!
+//! The program that owns the sockets is `openfilter-proxy`.
+
+pub mod bucket;
+pub mod event;
+pub mod gate;
+pub mod guard;
+pub mod inspect;
+pub mod net;
+pub mod opensro;
+pub mod policy;
+
+pub use openfilter_wire as wire;
