@@ -224,6 +224,13 @@ impl Framed<'_> {
                 }
             };
             let now = self.hub.now_ms();
+            // For timing a connection by hand: never the payload.
+            tracing::debug!(
+                session = self.shared.id,
+                opcode = format_args!("0x{:04X}", frame.opcode()),
+                bytes = frame.wire_len(),
+                "frame from client"
+            );
             self.hub
                 .stats
                 .client_frame(frame.opcode(), frame.wire_len());
@@ -341,6 +348,12 @@ impl Framed<'_> {
                 }
             };
             let now = self.hub.now_ms();
+            tracing::debug!(
+                session = self.shared.id,
+                opcode = format_args!("0x{:04X}", frame.opcode()),
+                bytes = frame.wire_len(),
+                "frame from server"
+            );
             self.hub
                 .stats
                 .server_frame(frame.opcode(), frame.wire_len());
@@ -371,6 +384,11 @@ impl Framed<'_> {
                         Close::ClientError
                     }
                 })?;
+            tracing::debug!(
+                session = self.shared.id,
+                bytes = to_client.len(),
+                "written to client"
+            );
         }
         match end {
             Some(close) => Err(close),
