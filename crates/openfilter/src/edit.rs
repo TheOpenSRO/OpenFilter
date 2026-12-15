@@ -17,7 +17,7 @@ use serde_json::Value;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value as Toml};
 
 /// The settings the API may change, as `section.key`.
-pub const EDITABLE: [&str; 33] = [
+pub const EDITABLE: [&str; 31] = [
     "gate.max_connections",
     "gate.max_per_ip",
     "gate.connect_rate",
@@ -49,8 +49,6 @@ pub const EDITABLE: [&str; 33] = [
     "gm.log",
     "gm.accounts",
     "gm.blocked_commands",
-    "game.blocked_skills",
-    "game.blocked_jobs",
 ];
 
 /// Whole tables that may be taken out (never set as one): doing so turns the

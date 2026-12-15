@@ -1401,7 +1401,6 @@ struct Checked {
     accounts: openfilter_core::accounts::AccountsConfig,
     chat: openfilter_core::chat::ChatConfig,
     gm: openfilter_core::gm::GmConfig,
-    game: openfilter_core::game::GameConfig,
 }
 
 /// Everything a reload checks, on `new`. Nothing is changed.
@@ -1414,7 +1413,6 @@ fn check(admin: &Admin, new: &Config) -> Result<Checked, crate::config::ConfigEr
         accounts: new.accounts()?,
         chat: new.chat()?,
         gm: new.gm()?,
-        game: new.game()?,
     })
 }
 
@@ -1453,7 +1451,6 @@ fn install(admin: &Admin, new: &Config, checked: Checked, by: &str) -> serde_jso
         running.accounts = new.accounts.clone();
         running.chat = new.chat.clone();
         running.gm = new.gm.clone();
-        running.game = new.game.clone();
         running.opcodes = new.opcodes.clone();
         running.theme = new.theme.clone();
         running.server = new.server.clone();
@@ -1461,7 +1458,6 @@ fn install(admin: &Admin, new: &Config, checked: Checked, by: &str) -> serde_jso
     admin.hub.set_accounts(checked.accounts);
     admin.hub.set_chat(checked.chat);
     admin.hub.set_gm(checked.gm);
-    admin.hub.set_game(checked.game);
     admin.hub.reload(checked.policy, checked.gate, by);
     json!({
         "reloaded": true,
@@ -2606,6 +2602,11 @@ role = "read"
                 r#"{"unset": ["admin.token"]}"#,
                 "cannot be changed from here",
             ),
+            // The game server holds these rules now.
+            (
+                r#"{"set": {"game.blocked_skills": [1201]}}"#,
+                "cannot be changed from here",
+            ),
         ] {
             let (status, _, body) = call(&rig, patch(ADMIN, bad)).await;
             assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {body}");
@@ -2622,35 +2623,6 @@ role = "read"
         assert_eq!(status, StatusCode::BAD_REQUEST);
         let (status, _, _) = call(&rig, patch(ADMIN, r#"{"sett": {}}"#)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-
-        // The game rules are put in force the same way.
-        let (status, _, body) = call(
-            &rig,
-            patch(
-                ADMIN,
-                r#"{"set": {"game.blocked_skills": [1201, 77], "game.blocked_jobs": ["thief"]}}"#,
-            ),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-        assert_eq!(rig.hub.game_config().blocked_skills, [1201, 77]);
-        assert_eq!(
-            rig.hub.game_config().blocked_jobs,
-            [openfilter_core::game::JobKind::Thief]
-        );
-        let (status, _, _) = call(
-            &rig,
-            patch(ADMIN, r#"{"set": {"game.blocked_jobs": ["pirate"]}}"#),
-        )
-        .await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-        let (status, _, _) = call(
-            &rig,
-            patch(ADMIN, r#"{"set": {"game.blocked_skills": [0]}}"#),
-        )
-        .await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(rig.hub.game_config().blocked_skills, [1201, 77]);
 
         // Taken out again: the default holds.
         let (status, _, _) = call(

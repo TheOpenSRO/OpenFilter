@@ -282,7 +282,6 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
     hub.set_accounts(config.accounts().map_err(|e| e.0)?);
     hub.set_chat(config.chat().map_err(|e| e.0)?);
     hub.set_gm(config.gm().map_err(|e| e.0)?);
-    hub.set_game(config.game().map_err(|e| e.0)?);
 
     let (stop, stopped) = watch::channel(false);
     let mut tasks: JoinSet<()> = JoinSet::new();

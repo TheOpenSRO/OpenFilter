@@ -24,7 +24,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::broadcast::Receiver;
 
 /// Every kind of event there is, by the name the API gives it.
-pub const KNOWN_EVENTS: [&str; 27] = [
+pub const KNOWN_EVENTS: [&str; 26] = [
     "session_opened",
     "session_closed",
     "rejected",
@@ -35,7 +35,6 @@ pub const KNOWN_EVENTS: [&str; 27] = [
     "character_entered",
     "bot_declared",
     "chat_refused",
-    "game_refused",
     "gm_command",
     "muted",
     "unmuted",
@@ -423,14 +422,6 @@ pub fn sentence(e: &Value) -> String {
             "A {} chat line from {} was dropped: {}",
             s(&e["channel"]),
             who(),
-            s(&e["reason"]).replace('_', " ")
-        ),
-        "game_refused" => format!(
-            "{} ({}) tried to {} {}: dropped, {}",
-            s(&e["character"]),
-            s(&e["username"]),
-            s(&e["action"]).replace('_', " "),
-            s(&e["subject"]),
             s(&e["reason"]).replace('_', " ")
         ),
         "gm_command" => format!(

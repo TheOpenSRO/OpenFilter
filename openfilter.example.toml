@@ -142,16 +142,6 @@ ban_secs = 900
 # and 0x00A8 (global chat) with a `rate`.
 
 # ----------------------------------------------------------------------- gm
-# Game rules the filter applies by itself, from what a request says on its
-# face. A request they refuse is dropped before the server sees it, and the
-# player is told nothing (the filter does not answer in the server's place).
-# [game]
-# Skills nobody may use, by id. (Learning one is not stopped: see
-# docs/FEATURES.md.)
-# blocked_skills = [1201]
-# Jobs nobody may join: "trader", "thief", "hunter".
-# blocked_jobs = ["thief"]
-
 # A second lock on the GM console. The server's own GM list still decides who
 # is a GM; these rules only take away. A line they refuse is dropped, and the
 # sender is told nothing.

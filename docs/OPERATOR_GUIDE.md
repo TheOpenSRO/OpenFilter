@@ -228,16 +228,11 @@ maintenance account to check. Turn off.
 **"Double experience this weekend."** Game server, change the rate. It applies
 to the next kill. Change it back on Monday.
 
-**"That skill is bugged, turn it off."** With OpenSRO v0.1.684 or newer:
-Game server, *Blocked skills*, add the skill's id or code name. The server
-refuses it, tells the player the skill is not allowed, stops it being learned
-too, and Activity names each refusal. *Blocked items*, *Closed jobs* and the
-job suit limits sit beside it.
-
-On an older server: Settings, *Game rules*, add the skill's id. Be aware of what this is: the filter throws the request away and
-cannot answer for the server, so the player is told nothing and the skill
-simply does not go off. It is there for an emergency; players can still learn
-the skill. Jobs can be closed to new joiners the same way.
+**"That skill is bugged, turn it off."** Game server, *Blocked skills*, add
+the skill's id or code name. The server refuses it, tells the player the
+skill is not allowed, stops it being learned too, and Activity names each
+refusal. *Blocked items*, *Closed jobs* and the job suit limits sit beside
+it.
 
 **"Tell me when something happens."** Make a webhook in a Discord channel's
 settings, put its address alone in a file only the filter's user can read, and

@@ -281,40 +281,6 @@ fn take_string(data: &[u8]) -> Option<(&[u8], &[u8])> {
     Some(rest.split_at(len))
 }
 
-/// A request to use a skill, client to server: one string (the character),
-/// the skill's id and the target's, each a 64-bit number, and since OpenSRO's
-/// round 616 an optional target type and point after them
-/// (`UseSkillRequest`, the same file).
-pub const OP_USE_SKILL: u16 = 0x0072;
-/// A request to join a job, client to server: the NPC as a 32-bit number and
-/// the job's kind in one byte (`OpJoin`, `server/internal/jobs/wire.go`).
-pub const OP_JOB_JOIN: u16 = 0x70E1;
-
-/// The request of a frame the game rules can judge (see [`crate::game`]):
-/// using a skill, or joining a job. `None` for any other opcode
-/// and for a payload the server's own decoder would refuse as too short.
-///
-/// Only the front of the payload is read, as far as the id: what follows it
-/// is the server's business.
-pub fn game_request(opcode: u16, payload: &[u8]) -> Option<crate::game::GameRequest> {
-    use crate::game::{GameRequest, JobKind};
-    let number = |data: &[u8]| -> Option<i64> {
-        let bytes: [u8; 8] = data.get(..8)?.try_into().ok()?;
-        Some(i64::from_le_bytes(bytes))
-    };
-    match opcode {
-        OP_USE_SKILL => {
-            let (_character, rest) = take_string(payload)?;
-            // The server reads the target's id too, and refuses a request
-            // without one.
-            number(rest.get(8..)?)?;
-            Some(GameRequest::UseSkill(number(rest)?))
-        }
-        OP_JOB_JOIN => Some(GameRequest::JoinJob(JobKind::of(*payload.get(4)?))),
-        _ => None,
-    }
-}
-
 /// The longest user name [`login_username`] returns, in characters. A longer
 /// one is cut: the name is kept for the operator's session list and events,
 /// never used to decide.
@@ -1216,48 +1182,6 @@ mod tests {
         );
         assert_eq!(entered_world(OP_ENTER_WORLD_RESULT, &[]), None);
         assert_eq!(entered_world(OP_LOGIN_RESULT, &[1]), None);
-    }
-
-    #[test]
-    fn reads_skill_and_job_requests_as_the_server_does() {
-        use crate::game::{GameRequest, JobKind};
-        let mut cast = Vec::new();
-        put_string(&mut cast, b"Nagato");
-        cast.extend(77i64.to_le_bytes());
-        // Without the target's id the server refuses it: not a request.
-        assert_eq!(game_request(OP_USE_SKILL, &cast), None);
-        cast.extend(4004i64.to_le_bytes());
-        assert_eq!(
-            game_request(OP_USE_SKILL, &cast),
-            Some(GameRequest::UseSkill(77))
-        );
-        // With the target type and a ground point after it.
-        cast.push(2);
-        cast.extend([0u8; 12]);
-        assert_eq!(
-            game_request(OP_USE_SKILL, &cast),
-            Some(GameRequest::UseSkill(77))
-        );
-        assert_eq!(game_request(OP_USE_SKILL, &[5, 0, b'x']), None);
-
-        let join = |kind: u8| {
-            let mut payload = 31u32.to_le_bytes().to_vec();
-            payload.push(kind);
-            payload
-        };
-        assert_eq!(
-            game_request(OP_JOB_JOIN, &join(2)),
-            Some(GameRequest::JoinJob(Some(JobKind::Thief)))
-        );
-        assert_eq!(
-            game_request(OP_JOB_JOIN, &join(9)),
-            Some(GameRequest::JoinJob(None))
-        );
-        assert_eq!(game_request(OP_JOB_JOIN, &join(2)[..4]), None);
-        assert_eq!(game_request(OP_CHAT_SEND, &cast), None);
-        // The names the table gives these opcodes are the ones read here.
-        assert_eq!(opcode_name(OP_USE_SKILL), Some("use skill"));
-        assert_eq!(opcode_name(OP_JOB_JOIN), Some("jobs join"));
     }
 
     #[test]

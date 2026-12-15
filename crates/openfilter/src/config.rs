@@ -93,9 +93,10 @@ pub struct Config {
     /// Rules for the GM console.
     #[serde(default)]
     pub gm: GmSection,
-    /// Game rules the filter applies by itself.
-    #[serde(default)]
-    pub game: GameSection,
+    /// `[game]`, which is no more: the game server has these rules itself.
+    /// A file that still has it is refused, with where they went.
+    #[serde(default, skip_serializing)]
+    pub game: Option<toml::Value>,
     /// The game server's control API (omit: the filter does not use it).
     pub control: Option<ControlSection>,
     /// Webhooks that chosen events are posted to.
@@ -304,20 +305,6 @@ pub struct RepeatSection {
     pub limit: u32,
     /// The window, in seconds.
     pub window_secs: u64,
-}
-
-/// `[game]`: game rules the filter can apply by itself, from what a request
-/// says on its face. A refused request is dropped; the client is told
-/// nothing.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct GameSection {
-    /// Skills nobody may use, by id.
-    #[serde(default)]
-    pub blocked_skills: Vec<i64>,
-    /// Jobs nobody may join: `trader`, `thief`, `hunter`.
-    #[serde(default)]
-    pub blocked_jobs: Vec<openfilter_core::game::JobKind>,
 }
 
 /// `[gm]`: a second lock on the GM console, in front of the server's own.
@@ -714,7 +701,15 @@ fn err<T>(msg: impl Into<String>) -> Result<T, ConfigError> {
 impl Config {
     /// Parses the file's text.
     pub fn parse(text: &str) -> Result<Config, ConfigError> {
-        toml::from_str(text).map_err(|e| ConfigError(e.to_string()))
+        let config: Config = toml::from_str(text).map_err(|e| ConfigError(e.to_string()))?;
+        if config.game.is_some() {
+            return err(
+                "[game] is no more: block skills, items and jobs in the game server's own \
+                 settings (blocked_skills, blocked_jobs, on the panel's Game server page), \
+                 then take [game] out of this file",
+            );
+        }
+        Ok(config)
     }
 
     /// Reads and parses a file. Relative paths in it are made relative to
@@ -842,17 +837,6 @@ impl Config {
             alerts.push(alert);
         }
         Ok(alerts)
-    }
-
-    /// The game rules of `[game]`.
-    pub fn game(&self) -> Result<openfilter_core::game::GameConfig, ConfigError> {
-        let game = openfilter_core::game::GameConfig {
-            blocked_skills: self.game.blocked_skills.clone(),
-            blocked_jobs: self.game.blocked_jobs.clone(),
-        };
-        game.validate()
-            .map_err(|why| ConfigError(format!("[game]: {why}")))?;
-        Ok(game)
     }
 
     /// The GM console rules of `[gm]`.
@@ -1637,6 +1621,8 @@ strikes = 0
             invalid("[session]\nbytes = { burst = 100, per_second = 100.0 }").contains("burst")
         );
         assert!(invalid("[gate]\nmax_connections = 0").contains("max_connections"));
+        // The rules [game] held are the game server's now.
+        assert!(invalid("[game]\nblocked_skills = [1201]").contains("Game server page"));
         assert!(invalid("[log]\nlevel = \"loud\"").contains("loud"));
         assert!(invalid("[gate]\nallow = [\"not-an-address\"]").contains("not-an-address"));
         assert!(invalid("[theme]\nlogo = \"../evil.png\"").contains("logo"));

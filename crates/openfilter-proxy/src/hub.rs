@@ -14,7 +14,6 @@ use openfilter_core::accounts::{
 use openfilter_core::bucket::{Rate, TokenBucket};
 use openfilter_core::chat::{Channel, ChatConfig, ChatMemory, ChatRules, Mute, MuteKind};
 use openfilter_core::event::Event;
-use openfilter_core::game::{GameConfig, GameRequest, GameRules};
 use openfilter_core::gate::{Ban, GateConfig, Gatekeeper, Reject};
 use openfilter_core::gm::GmConfig;
 use openfilter_core::guard::{BotAnswered, RefusedLogin};
@@ -122,9 +121,6 @@ pub(crate) struct SessionShared {
     pub character: Mutex<Option<String>>,
     /// The lines it sent lately, for the chat rule against repeats.
     pub chat_memory: Mutex<ChatMemory>,
-    /// The last request the game rules refused and when, in Unix seconds:
-    /// a run of the same one is one event.
-    pub game_refused: Mutex<Option<(GameRequest, u64)>>,
     /// The tag of the device id its client sent before logging in.
     pub device: Mutex<Option<String>>,
     /// The kind of bot the server has accepted on it.
@@ -183,7 +179,6 @@ pub struct Hub {
     account_bans_dirty: AtomicBool,
     maintenance_path: Option<PathBuf>,
     gm: Mutex<GmConfig>,
-    game: RwLock<Arc<GameRules>>,
     chat: Mutex<ChatRules>,
     chat_log: Mutex<ChatLog>,
     chat_tx: broadcast::Sender<ChatEntry>,
@@ -195,9 +190,6 @@ pub struct Hub {
 }
 
 /// The audit trail's file: beside the bans'.
-/// Seconds in which the same refused game request from a connection is not
-/// reported again.
-const GAME_REFUSED_QUIET_SECS: u64 = 10;
 const AUDIT_FILE: &str = "audit.json";
 /// The file the history is kept in, beside the bans.
 const HISTORY_FILE: &str = "history.json";
@@ -379,7 +371,6 @@ impl Hub {
             account_bans_dirty: AtomicBool::new(false),
             maintenance_path,
             gm: Mutex::new(GmConfig::default()),
-            game: RwLock::new(Arc::new(GameRules::default())),
             chat: Mutex::new(chat),
             chat_log: Mutex::new(ChatLog {
                 next_seq: 1,
@@ -432,56 +423,6 @@ impl Hub {
             });
         }
         refused.is_none()
-    }
-
-    // --- game rules ---
-
-    /// Puts game rules in force: at start, and again at a reload. The caller
-    /// has validated them.
-    pub fn set_game(&self, cfg: GameConfig) {
-        *self.game.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(GameRules::new(cfg));
-    }
-
-    /// The game rules in force.
-    pub fn game_config(&self) -> GameConfig {
-        self.game_rules().config().clone()
-    }
-
-    fn game_rules(&self) -> Arc<GameRules> {
-        Arc::clone(&self.game.read().unwrap_or_else(|e| e.into_inner()))
-    }
-
-    /// A request to use a skill or to join a job: put to the game
-    /// rules. Returns whether it goes on to the server. A refusal is an
-    /// event, but the same request refused again within
-    /// [`GAME_REFUSED_QUIET_SECS`] is not another.
-    pub(crate) fn game_request(&self, shared: &SessionShared, request: &GameRequest) -> bool {
-        let Some(reason) = self.game_rules().refuses(request) else {
-            return true;
-        };
-        let now = unix_now();
-        let again = {
-            let mut last = lock(&shared.game_refused);
-            let again = last.is_some_and(|(was, at)| {
-                was == *request && now.saturating_sub(at) < GAME_REFUSED_QUIET_SECS
-            });
-            if !again {
-                *last = Some((*request, now));
-            }
-            again
-        };
-        if !again {
-            self.emit(Event::GameRefused {
-                session: shared.id,
-                ip: shared.peer.ip(),
-                username: lock(&shared.username).clone(),
-                character: lock(&shared.character).clone(),
-                action: request.action(),
-                subject: request.subject(),
-                reason,
-            });
-        }
-        false
     }
 
     // --- chat ---
@@ -783,7 +724,6 @@ impl Hub {
             kicked_by: Mutex::new(None),
             character: Mutex::new(None),
             chat_memory: Mutex::new(ChatMemory::default()),
-            game_refused: Mutex::new(None),
             device: Mutex::new(None),
             bot: Mutex::new(None),
         });

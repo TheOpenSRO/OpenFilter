@@ -336,53 +336,11 @@ each refused with the server's own answer and reported as a `rule_refused`
 event with `subject`, `subject_id` and `limit` (OpenSRO
 `docs/CONTROL_API.md`, "The settings fields" and "The event"). The filter's
 panel sets them on the Game server page and shows each refusal in Activity
-(BUILT). The filter's own `[game]` rules stay for servers older than that,
-and are to be withdrawn once that no longer matters (DECIDED). What follows
-is the proposal as it was made.
+(BUILT).
 
-Operators of private servers expect to block particular skills and items and
-to limit how many characters one household has in a job at once. The filter
-can only do the part a request answers on its own face, and does it badly:
-
-- **Skills.** `OpUseSkill` (`0x0072`) carries the skill's id after the
-  character's name (`UseSkillRequest`, `server/internal/session/skill.go`),
-  so the filter can drop a request for a listed skill (BUILT, `[game]
-  blocked_skills`). But the server answers every `OpUseSkill` with an
-  `OpAttackResult`, and the filter does not write the server's messages, so
-  the client gets no answer at all. OpenSRO's maintainers read what their
-  client then does from its code: the cast does not happen and nothing locks,
-  but the entry the client keeps for a request in flight stays behind, so
-  later results can be matched one request behind until a reconnect. The
-  original client was not checked (OPEN).
-- **Learning a skill.** `OpLearnSkill` (`0x0070`) names the skill the same
-  way, and the filter leaves it alone (DECIDED): the client matches learn
-  answers to requests in order, so after a dropped request the next learn's
-  answer updates the wrong skill until a relog (same source).
-- **Jobs.** `OpJoin` (`0x70E1`) carries the kind byte
-  (`server/internal/jobs/wire.go`), so joining a listed job can be dropped
-  (BUILT, `[game] blocked_jobs`), without the `0xB0E1` answer: the client's
-  confirm box closes and nothing else happens (same source).
-- **Items.** `OpUseItem` (`0x008A`) carries the bag slot, not the item
-  (`UseItemRequest`, `server/internal/session/useitem.go`). The filter cannot
-  know what is in the slot without following the whole inventory. Not built.
-- **Job limits.** Whether a character is in a job is the suit it wears
-  (`docs/protocol/jobs.md`: the job state is set by the suit in equipment
-  slot 8). The filter does not follow equipment. Not built.
-
-What would make each a first-class rule is a setting in the server's own
-registry, read at each use like the others, changeable through the control
-API, and refused with the server's own answer so the client shows the player
-why. The names are suggestions; OpenSRO chooses its own:
-
-| Setting | Meaning | Refused where |
-| --- | --- | --- |
-| `blocked_skills` | skill ids nobody may use or learn | `OpUseSkill`, `OpLearnSkill`, with the usual refusal |
-| `blocked_items` | item ids (or code names) nobody may use | `OpUseItem` |
-| `blocked_jobs` | job kinds nobody may join | `OpJoin` |
-| `max_jobs_per_ip`, `max_jobs_per_device` | characters in a job suit at once from one address, or one device (0: no limit) | putting the suit on |
-
-Each refusal as a `rule_refused` event (`docs/CONTROL_API.md`, "The kinds")
-with a code of its own, so the panel shows it beside the level and delay
-rules it already reads. When OpenSRO has them, the filter's `[game]` rules
-are withdrawn in their favour: the filter follows the server, it does not
-keep a second, worse copy of a rule the server enforces.
+Before that, the filter had `[game]` rules of its own that dropped a request
+to use a listed skill (`0x0072`) or to join a listed job (`0x70E1`), with no
+answer to the player, because a proxy cannot answer in the server's place.
+They were withdrawn once the server had the rules (DECIDED): the filter
+follows the server; it does not keep a second, worse copy of a rule the
+server enforces.

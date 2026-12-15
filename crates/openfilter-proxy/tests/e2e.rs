@@ -1060,80 +1060,29 @@ fn chat_payload(kind: u8, target: &str, text: &str) -> Vec<u8> {
 }
 
 #[tokio::test]
-async fn blocked_skills_and_jobs_never_reach_the_server() {
-    use openfilter_core::game::{GameConfig, JobKind};
-    use openfilter_core::opensro::{OP_JOB_JOIN, OP_USE_SKILL};
-    // Learning is not judged (see the game rules): it goes on, blocked or not.
-    const OP_LEARN_SKILL: u16 = 0x0070;
-    const BLOCKED: i64 = 0x0011_2233_4455_6677;
-    const ALLOWED: i64 = 0x0077_6655_4433_2211;
+async fn skill_and_job_requests_are_the_game_servers_to_judge() {
+    // The game server blocks skills, items and jobs itself, and answers the
+    // player; the filter passes the requests on as they are.
+    const OP_USE_SKILL: u16 = 0x0072;
+    const OP_JOB_JOIN: u16 = 0x70E1;
     let rig = rig(Policy::default()).await;
-    rig.hub.set_game(GameConfig {
-        blocked_skills: vec![BLOCKED],
-        blocked_jobs: vec![JobKind::Thief],
-    });
-    let skill = |id: i64, target: bool| {
-        let mut payload = one_string("Nagato");
-        payload.extend(id.to_le_bytes());
-        if target {
-            payload.extend(9i64.to_le_bytes());
-        }
-        payload
-    };
-    let join = |kind: u8| {
-        let mut payload = 0xA1B2_C3D4u32.to_le_bytes().to_vec();
-        payload.push(kind);
-        payload
-    };
+    let mut skill = one_string("Nagato");
+    skill.extend(0x0011_2233_4455_6677i64.to_le_bytes());
+    skill.extend(9i64.to_le_bytes());
+    let mut join = 0xA1B2_C3D4u32.to_le_bytes().to_vec();
+    join.push(2);
     let mut c = Client::connect(rig.addr).await;
     c.send(OP_LOGIN, &login_payload("Pain", "hunter2")).await;
     c.recv().await.unwrap();
-    // A skill on a key: the same request several times over.
-    for _ in 0..3 {
-        c.send(OP_USE_SKILL, &skill(BLOCKED, true)).await;
-    }
-    c.send(OP_LEARN_SKILL, &skill(BLOCKED, false)).await;
-    c.send(OP_USE_SKILL, &skill(ALLOWED, true)).await;
-    c.send(OP_LEARN_SKILL, &skill(ALLOWED, false)).await;
-    c.send(OP_JOB_JOIN, &join(2)).await;
-    c.send(OP_JOB_JOIN, &join(3)).await;
+    c.send(OP_USE_SKILL, &skill).await;
+    c.send(OP_JOB_JOIN, &join).await;
     c.send(ECHO, &[1]).await;
     assert_eq!(c.recv().await.unwrap().opcode(), ECHO_REPLY);
 
     let sent = rig.upstream.received.lock().unwrap().clone();
     let count = |bytes: &[u8]| sent.windows(bytes.len()).filter(|w| *w == bytes).count();
-    assert_eq!(count(&BLOCKED.to_le_bytes()), 1, "only the learn request");
-    assert_eq!(count(&ALLOWED.to_le_bytes()), 2);
-    assert_eq!(count(&join(2)), 0);
-    assert_eq!(count(&join(3)), 1);
-
-    // One event for the run of the same request, one for each other.
-    let refused: Vec<_> = rig
-        .hub
-        .recent_events(50)
-        .iter()
-        .map(|e| serde_json::to_value(e).unwrap())
-        .filter(|v| v["type"] == "game_refused")
-        .map(|v| {
-            assert_eq!(v["username"], "Pain");
-            format!(
-                "{} {} {}",
-                v["action"].as_str().unwrap(),
-                v["subject"].as_str().unwrap(),
-                v["reason"].as_str().unwrap()
-            )
-        })
-        .collect();
-    assert_eq!(
-        refused,
-        [
-            format!("use_skill {BLOCKED} skill_blocked"),
-            "join_job thief job_blocked".to_string(),
-        ]
-    );
-    // The connection is not ended or struck for it.
-    assert_eq!(rig.hub.sessions().len(), 1);
-    assert!(rig.hub.bans().is_empty());
+    assert_eq!(count(&skill), 1);
+    assert_eq!(count(&join), 1);
 }
 
 #[tokio::test]
