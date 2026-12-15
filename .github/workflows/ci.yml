@@ -15,9 +15,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
 
+# Every job runs on the project's own runner, gh-openfilter-1 (label
+# `openfilter`, Linux x86-64). Nothing runs on GitHub-hosted machines.
 jobs:
-  # Linux x86-64 runs on the project's own runner (label `openfilter`); the
-  # other targets run on GitHub's.
   lint:
     name: fmt, clippy, doc
     runs-on: [self-hosted, openfilter]
@@ -32,26 +32,30 @@ jobs:
           RUSTDOCFLAGS: -D warnings
 
   test:
-    name: test (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: linux-x64
-            os: [self-hosted, openfilter]
-          - name: linux-arm64
-            os: ubuntu-24.04-arm
-          - name: macos-arm64
-            os: macos-latest
-          - name: macos-x64
-            os: macos-15-intel
-          - name: windows-x64
-            os: windows-latest
-          - name: windows-arm64
-            os: windows-11-arm
+    name: test (linux-x64)
+    runs-on: [self-hosted, openfilter]
     steps:
       - uses: actions/checkout@v5
       - run: rustup show active-toolchain || rustup toolchain install
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked -p openfilter
+
+  # The other targets are type-checked from Linux: this proves the code
+  # compiles for them, not that its tests pass there.
+  cross:
+    name: check (other targets)
+    runs-on: [self-hosted, openfilter]
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show active-toolchain || rustup toolchain install
+      - name: cargo check for Windows, macOS and Linux arm64
+        run: |
+          set -e
+          for target in \
+            x86_64-pc-windows-msvc aarch64-pc-windows-msvc \
+            x86_64-apple-darwin aarch64-apple-darwin \
+            aarch64-unknown-linux-gnu
+          do
+            rustup target add "$target"
+            cargo check --workspace --all-targets --locked --target "$target"
+          done
