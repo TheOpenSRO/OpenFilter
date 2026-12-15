@@ -53,6 +53,7 @@ do, not how; nothing here was taken from their code.
 | Level needed for global chat, exchange, a stall, party matching, forming a party | SERVER | `global_chat_min_level`, `exchange_min_level`, `stall_min_level`, `party_match_min_level`, `party_create_min_level` |
 | Delay between global messages, exchange requests, stalls | SERVER | `global_chat_delay_secs`, `exchange_delay_secs`, `stall_delay_secs` |
 | Logout countdown | SERVER | `logout_secs`, `logout_trade_secs` |
+| Cooldown on any other action | BUILT | `[[opcode]] cooldown_secs` on the action's opcode, per connection; what comes too soon is dropped and the player is not told. Fits actions with an opcode of their own (party create `0x7060`, party invite `0x7062`: `server/internal/session/party.go`). It cannot single out one kind of item operation: buying, selling and moving items share `0x7034` (`server/internal/session/itemop.go`), so an item-mall cooldown is NEEDS OPENSRO |
 | Plus cap, level cap | SERVER | `max_plus` (0-250), `level_cap` |
 | Inventory size, starting silk, GM accounts, inspection mode, PK, free teleport | SERVER | |
 | Any other `OPENSRO_*` setting | SERVER | `[server.env]` |

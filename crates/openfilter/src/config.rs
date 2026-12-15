@@ -339,6 +339,10 @@ pub struct OpcodeSection {
     pub action: Option<Action>,
     /// How often the opcode may be sent, per connection.
     pub rate: Option<Rate>,
+    /// A cooldown: the opcode may be sent once, then again only this many
+    /// seconds later. The same as a `rate` of one at once and one every so
+    /// many seconds; give one or the other.
+    pub cooldown_secs: Option<u32>,
     /// What is done past the rate: `drop` (default) or `disconnect`.
     pub on_rate: Option<Penalty>,
     /// The smallest payload, in bytes.
@@ -785,9 +789,28 @@ impl Config {
         let mut rules: HashMap<u16, OpcodeRule> = HashMap::new();
         for section in &self.opcodes {
             let default = OpcodeRule::default();
+            let rate = match (section.rate, section.cooldown_secs) {
+                (Some(_), Some(_)) => {
+                    return err(format!(
+                        "[[opcode]]: {} has both a rate and cooldown_secs; give one",
+                        section.opcode
+                    ))
+                }
+                (rate, None) => rate,
+                (None, Some(secs)) if (1..=86_400).contains(&secs) => Some(Rate {
+                    burst: 1,
+                    per_second: 1.0 / f64::from(secs),
+                }),
+                (None, Some(secs)) => {
+                    return err(format!(
+                        "[[opcode]]: {} cooldown_secs = {secs}: it must be 1 to 86400",
+                        section.opcode
+                    ))
+                }
+            };
             let rule = OpcodeRule {
                 action: section.action.unwrap_or(default.action),
-                rate: section.rate,
+                rate,
                 on_rate: section.on_rate.unwrap_or(default.on_rate),
                 min_payload: section.min_payload.unwrap_or(default.min_payload),
                 max_payload: section.max_payload.unwrap_or(default.max_payload),
@@ -1189,6 +1212,24 @@ ban_secs = 900
         std::fs::remove_file(dir.join("lists/b.txt")).unwrap();
         assert!(Config::load(&path).unwrap_err().0.contains("b.txt"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cooldown_is_one_at_once_then_one_every_so_many_seconds() {
+        let c = with("[[opcode]]\nopcode = 0x7062\ncooldown_secs = 4\nstrikes = 0\n").unwrap();
+        let policy = c.policy(None).unwrap();
+        let rule = &policy.rules[&0x7062];
+        let rate = rule.rate.unwrap();
+        assert_eq!(rate.burst, 1);
+        assert_eq!(rate.per_second, 0.25);
+        assert_eq!(rule.strikes, 0);
+
+        let both = "[[opcode]]\nopcode = 0x7062\ncooldown_secs = 4\nrate = { burst = 1, per_second = 1.0 }";
+        assert!(invalid(both).contains("give one"));
+        assert!(invalid("[[opcode]]\nopcode = 0x7062\ncooldown_secs = 0").contains("1 to 86400"));
+        assert!(
+            invalid("[[opcode]]\nopcode = 0x7062\ncooldown_secs = 86401").contains("1 to 86400")
+        );
     }
 
     #[test]

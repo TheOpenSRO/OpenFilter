@@ -173,6 +173,23 @@ name = "register"
 rate = { burst = 3, per_second = 0.05 }
 max_payload = 1024
 
+# A cooldown: the action goes through once, then again only so many seconds
+# later; what is sent in between is dropped and the player is told nothing.
+# `strikes = 0` keeps an impatient player from being banned for it. The
+# server has delays of its own for global chat, exchanges and stalls (see
+# [server]); use those where they exist, since the server can tell the player.
+# [[opcode]]
+# opcode = 0x7062
+# name = "party invite"
+# cooldown_secs = 3
+# strikes = 0
+
+# [[opcode]]
+# opcode = 0x7060
+# name = "party create"
+# cooldown_secs = 10
+# strikes = 0
+
 # [[opcode]]
 # opcode = "0x7021"
 # name = "an opcode you want gone"
