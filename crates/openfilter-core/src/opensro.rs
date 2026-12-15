@@ -55,14 +55,20 @@ pub const OP_GATEWAY_LOGIN_ACK: u16 = 0xA102;
 /// The opcodes OpenSRO's session code names as sent by a client that has not
 /// logged in: both logins, register and the three pre-login questions.
 /// Whether a client build sends anything else before login was not measured.
-pub const PRE_LOGIN_OPCODES: [u16; 6] = [
+pub const PRE_LOGIN_OPCODES: [u16; 7] = [
     OP_LOGIN,
     OP_GATEWAY_LOGIN,
     OP_REGISTER,
     OP_FRONT_END_THEME_REQUEST,
     OP_SERVER_STATUS_REQUEST,
     OP_CLIENT_PACKS_REQUEST,
+    OP_DEVICE_HELLO,
 ];
+
+/// The client's device id, sent right before its login and never answered:
+/// `u8 version, 32-byte id` (`OpDeviceHello`,
+/// `server/internal/session/device.go`, `docs/protocol/device_id.md`).
+pub const OP_DEVICE_HELLO: u16 = 0x000B;
 
 /// Appends a string as OpenSRO's wire writes it. The caller keeps `s` under
 /// 65,536 bytes.

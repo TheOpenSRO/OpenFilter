@@ -14,8 +14,8 @@ use openfilter_core::gate::GateConfig;
 use openfilter_core::gm::{GmConfig, GmLimit};
 use openfilter_core::opensro::{
     PackManifest, OP_CHAT_GLOBAL, OP_CHAT_SEND, OP_CLIENT_PACKS, OP_CLIENT_PACKS_REQUEST,
-    OP_GATEWAY_LOGIN, OP_GATEWAY_LOGIN_ACK, OP_GM_COMMAND, OP_LOGIN, OP_LOGIN_RESULT, OP_START,
-    OP_START_RESULT,
+    OP_DEVICE_HELLO, OP_GATEWAY_LOGIN, OP_GATEWAY_LOGIN_ACK, OP_GM_COMMAND, OP_LOGIN,
+    OP_LOGIN_RESULT, OP_START, OP_START_RESULT,
 };
 use openfilter_core::policy::{Action, OpcodeRule, Policy, StrikePolicy};
 use openfilter_proxy::{serve, Hub, ListenerConfig, Mode};
@@ -1134,6 +1134,20 @@ async fn chat_is_logged_filtered_and_muted_by_character() {
 
     assert_eq!(rig.hub.kick_character("NAGATO", "owner"), 1);
     c.expect_closed().await;
+}
+
+#[tokio::test]
+async fn the_device_hello_goes_through_before_login() {
+    let rig = rig(Policy::default()).await;
+    let mut c = Client::connect(rig.addr).await;
+    let mut hello = vec![1u8];
+    hello.extend_from_slice(&[0xD7; 32]);
+    c.send(OP_DEVICE_HELLO, &hello).await;
+    c.send(OP_LOGIN, &login_payload("Pain", "hunter2")).await;
+    assert_eq!(c.recv().await.unwrap().opcode(), OP_LOGIN_RESULT);
+    let sent = rig.upstream.received.lock().unwrap().clone();
+    assert!(sent.windows(32).any(|w| w == [0xD7; 32]));
+    assert_eq!(rig.hub.stats().refused_frames, 0);
 }
 
 /// A GM console line as a client sends it.

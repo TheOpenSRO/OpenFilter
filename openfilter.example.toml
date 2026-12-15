@@ -66,8 +66,10 @@ on_rate = "drop"            # or "disconnect"
 unlisted = "forward"
 # What a connection may send before the server accepts its login. These are
 # OpenSRO's pre-login messages: login (0x6102 from current clients, 0x0001
-# from older ones), register, theme, status, packs.
-pre_login_opcodes = [0x0001, 0x6102, 0x0003, 0x0005, 0x0007, 0x0009]
+# from older ones), register, theme, status, packs, and the device id a
+# current client sends right before its login (0x000B). Leave 0x000B out and
+# every current client is turned away at the door.
+pre_login_opcodes = [0x0001, 0x6102, 0x0003, 0x0005, 0x0007, 0x0009, 0x000B]
 pre_login_max_frames = 30
 # pre_login_timeout_secs = 120   # end a connection that never logs in
 # idle_timeout_secs = 900        # end a connection that sends nothing

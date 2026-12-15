@@ -51,7 +51,11 @@ BUILT, from `docs/protocol`:
   account name and never keeps the password.
 - `0x0005` → `0x0006` the front-end theme.
 - `0x0009` → `0x000A` the pack manifest.
-- The pre-login set `0x0001, 0x6102, 0x0003, 0x0005, 0x0007, 0x0009`.
+- `0x000B` the device id a client sends right before its login, never
+  answered (`OpDeviceHello`, `server/internal/session/device.go`,
+  `docs/protocol/device_id.md`). The filter lets it through before login and
+  does not yet read it (BUILT: let through; PROPOSED: read).
+- The pre-login set `0x0001, 0x6102, 0x0003, 0x0005, 0x0007, 0x0009, 0x000B`.
 
 Everything else is forwarded by opcode and size alone.
 

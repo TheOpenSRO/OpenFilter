@@ -839,6 +839,7 @@ const KNOWN = {
   0x000A: 'pack list',
   0x6102: 'login',
   0xA102: 'login result',
+  0x000B: 'device id',
   0x0020: 'enter world',
   0x0021: 'enter world result',
   0x00A5: 'chat',
