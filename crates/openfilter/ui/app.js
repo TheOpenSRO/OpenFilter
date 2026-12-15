@@ -362,6 +362,17 @@ function hhmm(unix) {
   return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// A sample's time on a chart: the hour and minute within a day, the day (and
+// the hour, when asked) past it.
+function chartTime(unix, withHour) {
+  if (state.minutes <= 1440) return hhmm(unix);
+  const d = new Date(unix * 1000);
+  const day = d.getDate() + ' ' + MONTHS[d.getMonth()];
+  return withHour ? day + ' ' + hhmm(unix) : day;
+}
+
 function niceTop(n) {
   if (n <= 4) return 4;
   const power = Math.pow(10, Math.floor(Math.log10(n)));
@@ -374,7 +385,7 @@ function niceTop(n) {
 function chart(box, data, top, draw, read) {
   clear(box);
   if (data.length < 2) {
-    box.appendChild(el('div', 'The history starts when the filter does: a line appears after two minutes.', 'empty'));
+    box.appendChild(el('div', state.minutes <= 1440 ? 'Nothing to draw yet: a line appears after two minutes.' : 'Nothing to draw yet: the longer views fill in an hour at a time.', 'empty'));
     return;
   }
   const w = Math.max(200, box.clientWidth);
@@ -401,7 +412,7 @@ function chart(box, data, top, draw, read) {
       x: x(i), y: h - 3, class: 'axis',
       'text-anchor': t === 0 ? 'start' : t === ticks - 1 ? 'end' : 'middle',
     });
-    label.textContent = hhmm(data[i].unix);
+    label.textContent = chartTime(data[i].unix, false);
     root.appendChild(label);
   }
   draw(root, x, y, data, pw, ph);
@@ -415,7 +426,7 @@ function chart(box, data, top, draw, read) {
     cursor.setAttribute('x1', x(i));
     cursor.setAttribute('x2', x(i));
     cursor.setAttribute('visibility', 'visible');
-    readout.textContent = hhmm(data[i].unix) + '  ' + read(data[i]);
+    readout.textContent = chartTime(data[i].unix, true) + '  ' + read(data[i]);
   });
   root.addEventListener('mouseleave', () => {
     cursor.setAttribute('visibility', 'hidden');
@@ -765,9 +776,25 @@ const pages = {
       figures.appendChild(figure('Server unreachable', num(st.upstream_failures), '', 'connections lost to it', true));
     }
 
-    const h = await api('/history?minutes=' + state.minutes);
+    // Past a day the samples are an hour each.
+    const h = await api(state.minutes <= 1440 ? '/history?minutes=' + state.minutes : '/history?hours=' + state.minutes / 60);
     state.samples = h.samples;
     drawCharts();
+
+    const top = await api('/top?limit=10');
+    fill('troubled', grid('troubled', [
+      { label: 'Address', get: (r) => r.ip, cls: 'mono' },
+      { label: 'Turned away', get: (r) => r.rejected, show: (r) => num(r.rejected), cls: 'num' },
+      { label: 'Violations', get: (r) => r.violations, show: (r) => num(r.violations), cls: 'num' },
+      { label: 'Failed logins', get: (r) => r.login_failures, show: (r) => num(r.login_failures), cls: 'num' },
+      { label: 'Last', get: (r) => r.last_unix, show: (r) => ago(r.last_unix) },
+      { label: '', get: (r) => (r.banned ? 1 : 0), show: (r) => (r.banned ? el('span', 'banned', 'tag') : '') },
+    ], top.addresses, {
+      none: 'No address has given any trouble in the last day.',
+      acts: role === 'admin' ? (r, td) => {
+        if (!r.banned) td.appendChild(button('Ban address…', () => banDialog('address', r.ip), 'small danger'));
+      } : null,
+    }));
 
     fill('rejected', tally(st.rejected));
     fill('violations', tally(st.violations));

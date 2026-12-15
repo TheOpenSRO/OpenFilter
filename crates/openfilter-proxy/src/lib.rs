@@ -19,10 +19,12 @@ pub mod proxyproto;
 mod session;
 mod stats;
 mod store;
+mod top;
 
 pub use history::Sample;
 pub use hub::{AccountInfo, AuditEntry, ChatEntry, Hub, SessionInfo, Stamped};
 pub use listener::{serve, ListenerConfig, Mode};
 pub use stats::{OpcodeCount, StatsSnapshot};
+pub use top::Troubled;
 
 pub use openfilter_core as core;

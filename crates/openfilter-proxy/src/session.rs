@@ -188,6 +188,8 @@ struct Framed<'a> {
 impl Framed<'_> {
     fn report(&self, violation: &Violation, action: &'static str) {
         self.hub.stats.violation(violation.reason, violation.opcode);
+        self.hub
+            .trouble(self.shared.peer.ip(), crate::top::Trouble::Violation);
         self.shared.violations.fetch_add(1, Ordering::Relaxed);
         self.hub.emit(Event::Violation {
             session: self.shared.id,
@@ -528,6 +530,7 @@ async fn framed(
                 }
                 if let Some(reason) = state.guard.on_timer(hub.now_ms()) {
                     hub.stats.timeout(reason);
+                    hub.trouble(shared.peer.ip(), crate::top::Trouble::Violation);
                     break Close::Refused(reason);
                 }
             }

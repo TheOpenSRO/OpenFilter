@@ -84,7 +84,8 @@ do, not how; nothing here was taken from their code.
 | Event history and live stream | BUILT | `/events`, `/events/stream` |
 | What the game server refused or punished, in the same list | BUILT | with `[control]`: its event feed is followed, so a login refused for the PC limit, a kick, a dropped message or a ban shows in Activity with the reason the player saw |
 | Counters and per-opcode statistics | BUILT | |
-| A day of history, a sample a minute | BUILT | `/history`; in memory, so it starts with the filter |
+| A day of history a sample a minute, thirty days a sample an hour | BUILT | `/history`; kept across a restart in `history.json` when there is a state directory. The Overview draws 1 hour to 30 days |
+| The addresses giving the most trouble | BUILT | `/top` and the Overview: turned-away connections, violations and failed logins by address over the last day, with a ban button. In memory, at most 4,096 addresses |
 | Web panel | BUILT | overview with charts, players, bans, activity feed, traffic, packs, settings; no external resources |
 | REST API | BUILT | |
 | Reload without restart | BUILT | rules and limits; not sockets |

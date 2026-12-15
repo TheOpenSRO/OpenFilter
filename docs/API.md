@@ -45,7 +45,8 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | GET | `/maintenance` | read | whether maintenance is on |
 | PUT | `/maintenance` | admin | turn maintenance on or off |
 | GET | `/metrics` | read | the counters in Prometheus' text format |
-| GET | `/history?minutes=<n>` | read | the last minutes, one sample each (at most a day) |
+| GET | `/history?minutes=<n>` | read | the last minutes, one sample each (at most a day); `?hours=<n>` for a sample an hour (at most thirty days) |
+| GET | `/top?limit=<n>` | read | the addresses there has been the most trouble with in the last day |
 | POST | `/alerts/test` | admin | posts one line to every `[[alert]]`: `{"alerts": [{"name": "staff", "ok": true, "error": null}]}`; `404` when none is set up. An error names the kind of failure, never the webhook's address |
 | GET | `/audit` | read | what operators did, oldest first: `{"audit": [{"unix": 1797297000, "by": "owner", "event": {"type": "banned", ...}}]}`. The newest 1,000 (`?limit=`, default 200): bans, mutes and kicks placed or lifted by hand, maintenance, reloads, requests to the game server. Kept apart from `/events` and, in `audit.json` in the state folder, across a restart |
 | GET | `/opcodes` | read | per-opcode counts since start |
@@ -260,7 +261,8 @@ the scraper a `read` token as its bearer token.
 ### `GET /history`
 
 ```json
-{"samples": [{"unix": 1797297540, "connections": 3, "accounts": 2,
+{"every": "minute",
+ "samples": [{"unix": 1797297540, "connections": 3, "accounts": 2,
   "accepted": 4, "rejected": 0, "violations": 1, "logins": 2,
   "login_failures": 0, "client_bytes": 5120, "server_bytes": 88000}]}
 ```
@@ -268,8 +270,37 @@ the scraper a `read` token as its bearer token.
 One sample a minute, oldest first. `connections` and `accounts` are as they
 stood when the minute ended; the rest is what happened during it
 (`login_failures` counts wrong passwords and logins the filter refused).
-`minutes` defaults to 60 and is held to 1 to 1440. The history is kept in
-memory: it starts when the filter does.
+`minutes` defaults to 60 and is held to 1 to 1440.
+
+With `hours` (held to 1 to 720) the samples are an hour each, `"every":
+"hour"`: `unix` is when the hour began, `connections` and `accounts` are the
+most any of its minutes ended with, and the rest is the hour's sum. The last
+sample is the hour that has not ended, as far as it has got.
+
+With a state directory the history is kept across a restart in
+`history.json`, written every five minutes and as the filter stops; the time
+the filter was not running is missing from it, not filled in. Without one it
+starts when the filter does.
+
+### `GET /top`
+
+```json
+{"addresses": [{"ip": "198.51.100.4", "rejected": 1930, "violations": 12,
+  "login_failures": 0, "total": 1942, "first_unix": 1797290000,
+  "last_unix": 1797297500, "banned": true}]}
+```
+
+The addresses with the most counted against them, the worst first: connections
+turned away at the door, refused frames and timeouts, and logins refused (a
+wrong password, or a rule of the filter's). `banned` says whether a ban holds
+for the address now. `limit` defaults to 20 and is held to 1 to 200.
+
+An address is forgotten a day after it was last counted. The table is kept in
+memory and starts when the filter does. It holds at most 4,096 addresses
+(DECIDED, not measured): when it is full, those not counted in the last hour
+make room, and if none are, a new address is not entered until some are. Under
+a flood from very many addresses it therefore shows who came first, not
+necessarily who is worst.
 
 ### `GET /events`
 

@@ -451,8 +451,9 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
         tracing::warn!("some requests were still open after {STOP_GRACE:?}; ending them");
         tasks.shutdown().await;
     }
-    // The bans as they stand now.
+    // The bans as they stand now, and the history up to this minute.
     hub.housekeeping();
+    hub.save_history(true);
     let _ = stop_events.send(true);
     for task in [events_task, chat_task].into_iter().flatten() {
         let _ = task.await;

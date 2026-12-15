@@ -259,6 +259,7 @@ impl Admin {
             .route("/maintenance", get(maintenance).put(set_maintenance))
             .route("/metrics", get(metrics))
             .route("/history", get(history))
+            .route("/top", get(top))
             .route("/opcodes", get(opcodes))
             .route("/opcodes/names", get(opcode_names))
             .route("/events", get(events))
@@ -1236,14 +1237,51 @@ struct EventsQuery {
 struct HistoryQuery {
     /// How many minutes back.
     minutes: Option<usize>,
+    /// How many hours back, a sample an hour, instead of minutes.
+    hours: Option<usize>,
 }
 
 /// The most minutes of history kept: a day.
 const MAX_HISTORY: usize = 24 * 60;
+/// The most hours of history kept: thirty days.
+const MAX_HISTORY_HOURS: usize = 24 * 30;
+
+#[derive(Deserialize)]
+struct TopQuery {
+    /// How many addresses.
+    limit: Option<usize>,
+}
+
+/// The most addresses `/top` lists in one answer.
+const MAX_TOP: usize = 200;
+
+/// The addresses there has been the most trouble with, each with whether a
+/// ban holds for it now.
+async fn top(State(admin): State<Arc<Admin>>, Query(query): Query<TopQuery>) -> Response {
+    let limit = query.limit.unwrap_or(20).clamp(1, MAX_TOP);
+    let bans = admin.hub.bans();
+    let addresses: Vec<_> = admin
+        .hub
+        .troubled(limit)
+        .into_iter()
+        .map(|t| {
+            let banned = bans.iter().any(|b| b.target.contains(t.ip));
+            let mut row = serde_json::to_value(&t).unwrap_or_default();
+            row["banned"] = json!(banned);
+            row
+        })
+        .collect();
+    Json(json!({ "addresses": addresses })).into_response()
+}
 
 async fn history(State(admin): State<Arc<Admin>>, Query(query): Query<HistoryQuery>) -> Response {
+    if let Some(hours) = query.hours {
+        let hours = hours.clamp(1, MAX_HISTORY_HOURS);
+        return Json(json!({ "every": "hour", "samples": admin.hub.history_hours(hours) }))
+            .into_response();
+    }
     let minutes = query.minutes.unwrap_or(60).clamp(1, MAX_HISTORY);
-    Json(json!({ "samples": admin.hub.history(minutes) })).into_response()
+    Json(json!({ "every": "minute", "samples": admin.hub.history(minutes) })).into_response()
 }
 
 async fn events(State(admin): State<Arc<Admin>>, Query(query): Query<EventsQuery>) -> Response {
@@ -2438,6 +2476,27 @@ role = "read"
         assert!(body["samples"].is_array());
         let (status, _, _) = call(&rig, get_as("/api/v1/history?minutes=x", READER)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _, body) = call(&rig, get_as("/api/v1/history?hours=999999", READER)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["every"], "hour");
+        assert!(body["samples"].is_array());
+    }
+
+    #[tokio::test]
+    async fn the_most_troublesome_addresses_are_listed() {
+        let rig = rig("top");
+        let (status, _, body) = call(&rig, get_as("/api/v1/top", READER)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["addresses"], json!([]));
+        // What is counted is tested where there are connections to count
+        // (the proxy's end-to-end tests); here, that a number out of range
+        // is brought into it and that a token is needed.
+        let (status, _, _) = call(&rig, get_as("/api/v1/top?limit=999999", READER)).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _, _) = call(&rig, get_as("/api/v1/top?limit=x", READER)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _, _) = call(&rig, get_as("/api/v1/top", "nope")).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]

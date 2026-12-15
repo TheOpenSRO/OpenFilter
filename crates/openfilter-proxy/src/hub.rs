@@ -27,6 +27,7 @@ use tokio::sync::{broadcast, Notify};
 use crate::history::{History, Sample};
 use crate::stats::{OpcodeCount, Stats, StatsSnapshot};
 use crate::store;
+use crate::top::{Trouble, Troubled, Troubles};
 
 /// Events kept for the API's list.
 const EVENT_RING: usize = 2_000;
@@ -164,6 +165,10 @@ pub struct Hub {
     next_session: AtomicU64,
     pub(crate) stats: Stats,
     history: Mutex<History>,
+    /// Where the history is kept across a restart.
+    history_path: Option<PathBuf>,
+    /// The addresses there has been the most trouble with.
+    troubles: Mutex<Troubles>,
     events: Mutex<EventLog>,
     event_tx: broadcast::Sender<Stamped>,
     inspectors: RwLock<Vec<Arc<dyn InspectorFactory>>>,
@@ -186,6 +191,8 @@ pub struct Hub {
 
 /// The audit trail's file: beside the bans'.
 const AUDIT_FILE: &str = "audit.json";
+/// The file the history is kept in, beside the bans.
+const HISTORY_FILE: &str = "history.json";
 /// How many operator actions the audit trail keeps: the newest.
 const AUDIT_RING: usize = 1_000;
 
@@ -324,6 +331,19 @@ impl Hub {
                 .into(),
             None => VecDeque::new(),
         };
+        // The history is a convenience: a file of it that cannot be read is
+        // set aside by starting again, not a reason to stay down.
+        let history_path = bans_path.as_ref().map(|p| p.with_file_name(HISTORY_FILE));
+        let history = match &history_path {
+            Some(path) => match store::load_value::<crate::history::Saved>(path) {
+                Ok(saved) => History::restore(saved.unwrap_or_default(), unix_now()),
+                Err(e) => {
+                    tracing::warn!(error = %e, "the history file could not be read; starting it again");
+                    History::default()
+                }
+            },
+            None => History::default(),
+        };
         let (event_tx, _) = broadcast::channel(EVENT_CHANNEL);
         let (chat_tx, _) = broadcast::channel(EVENT_CHANNEL);
         Ok(Arc::new(Hub {
@@ -334,7 +354,9 @@ impl Hub {
             sessions: Mutex::new(HashMap::new()),
             next_session: AtomicU64::new(1),
             stats: Stats::new(),
-            history: Mutex::new(History::default()),
+            history: Mutex::new(history),
+            history_path,
+            troubles: Mutex::new(Troubles::default()),
             events: Mutex::new(EventLog {
                 next_seq: 1,
                 ring: VecDeque::with_capacity(EVENT_RING),
@@ -677,6 +699,7 @@ impl Hub {
         let verdict = lock(&self.gate).admit(peer.ip(), self.now_ms(), unix_now());
         if let Err(why) = verdict {
             self.stats.rejected(why);
+            self.trouble(peer.ip(), Trouble::Rejected);
             self.emit(Event::Rejected {
                 listener: listener.to_string(),
                 ip: peer.ip(),
@@ -774,6 +797,7 @@ impl Hub {
         let verdict = lock(&self.accounts).check_login(name, ip, trusted, unix_now());
         if let Err(refusal) = &verdict {
             self.stats.login_refusals.fetch_add(1, Ordering::Relaxed);
+            self.trouble(ip, Trouble::LoginFailure);
             self.emit(Event::LoginRefused {
                 session: shared.id,
                 ip,
@@ -815,6 +839,7 @@ impl Hub {
         }
         let ip = shared.peer.ip();
         self.stats.login_failures.fetch_add(1, Ordering::Relaxed);
+        self.trouble(ip, Trouble::LoginFailure);
         self.emit(Event::LoginFailed {
             session: shared.id,
             ip,
@@ -1043,6 +1068,8 @@ impl Hub {
     pub fn housekeeping(&self) {
         let stats = self.stats();
         lock(&self.history).record(unix_now(), &stats);
+        lock(&self.troubles).sweep(unix_now());
+        self.save_history(false);
         let expired = lock(&self.gate).sweep(self.now_ms(), unix_now());
         if !expired.is_empty() {
             self.bans_dirty.store(true, Ordering::Release);
@@ -1144,10 +1171,44 @@ impl Hub {
         )
     }
 
-    /// The last `minutes` minutes, one sample each, oldest first: at most a
-    /// day, and only since the filter started.
+    /// The last `minutes` minutes the filter ran, one sample each, oldest
+    /// first: at most a day.
     pub fn history(&self, minutes: usize) -> Vec<Sample> {
         lock(&self.history).recent(minutes)
+    }
+
+    /// The last `hours` hours the filter ran, one sample each, oldest first:
+    /// at most thirty days. The last is the hour that has not ended.
+    pub fn history_hours(&self, hours: usize) -> Vec<Sample> {
+        lock(&self.history).hours(hours)
+    }
+
+    /// Writes the history to disk when it is due, or `now` whatever is new
+    /// (the program does that as it stops). Without a state directory it
+    /// does nothing.
+    pub fn save_history(&self, now: bool) {
+        let Some(path) = &self.history_path else {
+            return;
+        };
+        let Some(saved) = lock(&self.history).take_due(now) else {
+            return;
+        };
+        if let Err(e) = store::save_value(path, Some(&saved)) {
+            tracing::warn!(error = %e, "the history could not be written to disk");
+            lock(&self.history).not_saved();
+        }
+    }
+
+    /// Counts one against an address in the table of the most troublesome.
+    pub(crate) fn trouble(&self, ip: IpAddr, what: Trouble) {
+        lock(&self.troubles).count(ip, what, unix_now());
+    }
+
+    /// The `limit` addresses with the most turned-away connections, refused
+    /// frames, timeouts and refused logins in the last day, the worst first.
+    /// Counted since the filter started.
+    pub fn troubled(&self, limit: usize) -> Vec<Troubled> {
+        lock(&self.troubles).worst(limit)
     }
 
     /// Every opcode seen, the busiest first.

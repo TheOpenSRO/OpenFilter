@@ -1484,6 +1484,86 @@ async fn mutes_are_written_and_read_back() {
 }
 
 #[tokio::test]
+async fn trouble_is_counted_against_the_address_it_came_from() {
+    let rig = rig(Policy {
+        rules: HashMap::from([(0x00FD, drop_rule())]),
+        ..Policy::default()
+    })
+    .await;
+    assert!(rig.hub.troubled(10).is_empty());
+    let mut client = Client::connect(rig.addr).await;
+    client.send(0x00FD, &[]).await;
+    client.send(0x00FD, &[]).await;
+    client.send(ECHO, &[1]).await;
+    assert_eq!(client.recv().await.unwrap().opcode(), ECHO_REPLY);
+    let worst = rig.hub.troubled(10);
+    assert_eq!(worst.len(), 1);
+    assert_eq!(worst[0].ip.to_string(), "127.0.0.1");
+    assert_eq!(worst[0].violations, 2);
+    assert_eq!(worst[0].total, 2);
+
+    // Banned, it is turned away at the door, and that is counted too.
+    rig.hub
+        .ban("127.0.0.1".parse().unwrap(), "test", "admin", Some(60));
+    client.expect_closed().await;
+    for _ in 0..3 {
+        Client::connect(rig.addr).await.expect_closed().await;
+    }
+    let worst = rig.hub.troubled(10);
+    assert_eq!(worst[0].rejected, 3);
+    assert_eq!(worst[0].violations, 2);
+    assert_eq!(worst[0].total, 5);
+    assert!(worst[0].first_unix <= worst[0].last_unix);
+}
+
+#[tokio::test]
+async fn the_history_a_file_holds_is_there_after_a_restart() {
+    let dir = std::env::temp_dir().join(format!("openfilter-e2e-history-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("bans.json");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let sample = |unix: u64, accepted: u64| {
+        serde_json::json!({
+            "unix": unix, "connections": 4, "accounts": 3, "accepted": accepted,
+            "rejected": 0, "violations": 0, "logins": 0, "login_failures": 0,
+            "client_bytes": 10, "server_bytes": 20,
+        })
+    };
+    let hour = now / 3600 * 3600;
+    let file = serde_json::json!({
+        "minutes": [sample(now - 120, 5), sample(now - 60, 6), sample(now - 3 * 86_400, 9)],
+        "hours": [sample(hour - 7200, 100), sample(hour - 3600, 50)],
+        "hour": sample(hour, 11),
+    });
+    std::fs::write(dir.join("history.json"), file.to_string()).unwrap();
+    {
+        let hub = Hub::new(Policy::default(), GateConfig::default(), Some(path.clone())).unwrap();
+        // The minute from three days ago is too old to keep.
+        let minutes = hub.history(100);
+        assert_eq!(
+            minutes.iter().map(|s| s.accepted).collect::<Vec<_>>(),
+            [5, 6]
+        );
+        assert_eq!(minutes[0].connections, 4);
+        let hours = hub.history_hours(100);
+        assert_eq!(
+            hours.iter().map(|s| s.accepted).collect::<Vec<_>>(),
+            [100, 50, 11]
+        );
+        assert_eq!(hub.history_hours(1)[0].accepted, 11);
+    }
+    // A file that cannot be read does not keep the filter down.
+    std::fs::write(dir.join("history.json"), "{ not json").unwrap();
+    let hub = Hub::new(Policy::default(), GateConfig::default(), Some(path)).unwrap();
+    assert!(hub.history(100).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn maintenance_is_kept_across_a_restart() {
     let dir =
         std::env::temp_dir().join(format!("openfilter-e2e-maintenance-{}", std::process::id()));

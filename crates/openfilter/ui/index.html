@@ -64,12 +64,14 @@
             <button type="button" data-minutes="60">1 h</button>
             <button type="button" data-minutes="360">6 h</button>
             <button type="button" data-minutes="1440">24 h</button>
+            <button type="button" data-minutes="10080">7 d</button>
+            <button type="button" data-minutes="43200">30 d</button>
           </div>
         </div>
         <div id="chart-online" class="chart"></div>
         <p class="legend"><span class="key key-a"></span>connections <span class="key key-b"></span>accounts logged in</p>
         <div id="chart-trouble" class="chart chart-small"></div>
-        <p class="legend"><span class="key key-c"></span>refused at the door <span class="key key-d"></span>violations <span class="key key-e"></span>failed logins, each minute</p>
+        <p class="legend"><span class="key key-c"></span>refused at the door <span class="key key-d"></span>violations <span class="key key-e"></span>failed logins</p>
       </div>
 
       <div class="cols">
@@ -81,6 +83,12 @@
           <h2>Violations</h2>
           <div id="violations"></div>
         </div>
+      </div>
+
+      <div class="block">
+        <h2>Most trouble from</h2>
+        <p class="dim">The addresses turned away, refused or failing logins the most in the last day, counted since the filter started.</p>
+        <div id="troubled"></div>
       </div>
 
       <div class="block">
