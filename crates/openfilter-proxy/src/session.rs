@@ -433,6 +433,10 @@ impl Framed<'_> {
             if let Some(character) = self.guard.take_entered() {
                 self.hub.entered_world(self.shared, character);
             }
+            if let Some(answered) = self.guard.take_bot_answered() {
+                self.hub
+                    .bot_answered(self.shared, self.guard.bot(), answered);
+            }
             to_client.extend_from_slice(frame.as_bytes());
         }
         if !to_client.is_empty() {

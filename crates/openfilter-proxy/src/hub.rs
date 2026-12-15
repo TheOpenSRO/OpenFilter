@@ -16,10 +16,10 @@ use openfilter_core::chat::{Channel, ChatConfig, ChatRules, Mute, MuteKind};
 use openfilter_core::event::Event;
 use openfilter_core::gate::{Ban, GateConfig, Gatekeeper, Reject};
 use openfilter_core::gm::GmConfig;
-use openfilter_core::guard::RefusedLogin;
+use openfilter_core::guard::{BotAnswered, RefusedLogin};
 use openfilter_core::inspect::{Inspector, InspectorFactory};
 use openfilter_core::net::{any_contains, canonical, Cidr};
-use openfilter_core::opensro::{ChatSent, GmCommand};
+use openfilter_core::opensro::{BotKind, ChatSent, GmCommand};
 use openfilter_core::policy::Policy;
 use serde::Serialize;
 use tokio::sync::{broadcast, Notify};
@@ -82,6 +82,11 @@ pub struct SessionInfo {
     /// id's first 12 hex characters, as OpenSRO's server shows it. Two
     /// connections with one tag are one installed client. Set at login.
     pub device: Option<String>,
+    /// The kind of bot the server has accepted on it (`external`,
+    /// `beside-client` or `builtin`), from the bot hello and the server's
+    /// answer as they passed. A bot that does not declare itself is not
+    /// detected.
+    pub bot: Option<BotKind>,
     /// Frames the client has sent.
     pub client_frames: u64,
     /// Bytes the client has sent.
@@ -115,6 +120,8 @@ pub(crate) struct SessionShared {
     pub character: Mutex<Option<String>>,
     /// The tag of the device id its client sent before logging in.
     pub device: Mutex<Option<String>>,
+    /// The kind of bot the server has accepted on it.
+    pub bot: Mutex<Option<BotKind>>,
 }
 
 impl SessionShared {
@@ -129,6 +136,7 @@ impl SessionShared {
             username: lock(&self.username).clone(),
             character: lock(&self.character).clone(),
             device: lock(&self.device).clone(),
+            bot: *lock(&self.bot),
             client_frames: self.client_frames.load(Ordering::Relaxed),
             client_bytes: self.client_bytes.load(Ordering::Relaxed),
             server_frames: self.server_frames.load(Ordering::Relaxed),
@@ -511,6 +519,24 @@ impl Hub {
         });
     }
 
+    /// The server answered a connection's bot hello: `bot` is the kind it
+    /// now has on, if any.
+    pub(crate) fn bot_answered(
+        &self,
+        shared: &SessionShared,
+        bot: Option<BotKind>,
+        answered: BotAnswered,
+    ) {
+        *lock(&shared.bot) = bot;
+        self.emit(Event::BotDeclared {
+            session: shared.id,
+            ip: shared.peer.ip(),
+            username: lock(&shared.username).clone(),
+            kind: answered.kind,
+            on: answered.on,
+            verdict: answered.verdict,
+        });
+    }
     /// Ends the connections a character is in the world on. Returns how
     /// many.
     pub fn kick_character(&self, character: &str, by: &str) -> usize {
@@ -637,6 +663,7 @@ impl Hub {
             kicked_by: Mutex::new(None),
             character: Mutex::new(None),
             device: Mutex::new(None),
+            bot: Mutex::new(None),
         });
         lock(&self.sessions).insert(shared.id, Arc::clone(&shared));
         self.emit(Event::SessionOpened {

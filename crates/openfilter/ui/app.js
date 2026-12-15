@@ -511,6 +511,15 @@ function banDialog(kind, target) {
 // ---------------------------------------------------------- game server
 
 // The game server's own events. kind: [activity filter, tag, tone, verb].
+// The kinds of bot a client can declare and the server's refusals, in the
+// names OpenSRO uses.
+const BOT_KINDS = { external: 'own program', 'beside-client': 'beside the client', builtin: 'built in' };
+const BOT_VERDICTS = {
+  refused: 'no bots are allowed',
+  builtin_only: 'only the built-in bot is allowed',
+  address_limit: 'too many bots from that address',
+};
+
 const SERVER_EVENTS = {
   login_refused: ['login', 'refused', 'warn', 'was refused at login by the game server'],
   kicked: ['staff', 'kick', 'warn', 'was kicked from the game'],
@@ -780,7 +789,7 @@ const pages = {
       return;
     }
     const s = await api('/sessions');
-    const rows = s.sessions.filter((r) => matches(needle, [r.username, r.character, r.ip, r.device, r.listener, '#' + r.id]));
+    const rows = s.sessions.filter((r) => matches(needle, [r.username, r.character, r.ip, r.device, r.listener, '#' + r.id, r.bot ? 'bot' : '']));
     $('players-count').textContent = rows.length + ' of ' + s.sessions.length;
     fill('players', grid('sessions', [
       { label: '#', get: (r) => r.id, cls: 'num' },
@@ -789,6 +798,13 @@ const pages = {
         show: (r) => (r.username ? r.username : el('span', r.authenticated ? 'logged in' : 'not logged in', 'dim')),
       },
       { label: 'Character', get: (r) => r.character || '', show: (r) => r.character || el('span', '–', 'dim') },
+      {
+        label: 'Bot', get: (r) => r.bot || '',
+        show: (r) => (r.bot ? el('span', BOT_KINDS[r.bot] || r.bot, 'tag warn') : el('span', '–', 'dim')),
+        title: (r) => (r.bot
+          ? 'This client told the server it runs a bot, and the server accepted it.'
+          : 'This client has not declared a bot. One that hides is not detected.'),
+      },
       { label: 'Address', get: (r) => r.ip, cls: 'mono' },
       {
         label: 'Device', get: (r) => r.device || '', cls: 'mono',
@@ -1236,6 +1252,22 @@ function describe(e) {
       kind = 'login'; tag = ['enter', 'good'];
       parts = [who(e.character), ' entered the world' + (e.username ? ' (account ' + e.username + ')' : '') + ' from ', from(e.ip)];
       break;
+    case 'bot_declared': {
+      const what = BOT_KINDS[e.kind] || e.kind;
+      const name = who(e.username || e.ip);
+      kind = 'login';
+      if (!e.on) {
+        tag = ['bot', 'dim'];
+        parts = [name, ' turned its bot off (' + what + ')'];
+      } else if (e.verdict === 'accepted') {
+        tag = ['bot', 'warn'];
+        parts = [name, ' declared a bot (' + what + ') and the server accepted it'];
+      } else {
+        tag = ['bot', 'bad'];
+        parts = [name, ' declared a bot (' + what + ') and the server refused it: ' + (BOT_VERDICTS[e.verdict] || e.verdict)];
+      }
+      break;
+    }
     case 'chat_refused':
       kind = 'trouble'; tag = ['chat', 'warn'];
       parts = ['A ' + e.channel + ' chat line from ', who(e.character || e.username || e.ip), ' was dropped: ' + reason(e.reason)];

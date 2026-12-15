@@ -12,6 +12,7 @@ use crate::accounts::AccountBan;
 use crate::chat::{Channel, Mute, MuteKind};
 use crate::gate::{Ban, Reject};
 use crate::guard::Reason;
+use crate::opensro::{BotKind, BotVerdict};
 
 /// Something that happened.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -111,6 +112,23 @@ pub enum Event {
         username: Option<String>,
         /// The character.
         character: String,
+    },
+    /// The server answered a client that said it runs a bot, or no longer
+    /// does (`docs/protocol/bot_hello.md` in OpenSRO). The filter only
+    /// watched: the decision is the server's.
+    BotDeclared {
+        /// The connection.
+        session: u64,
+        /// The client's address.
+        ip: IpAddr,
+        /// The account, when the connection has logged in.
+        username: Option<String>,
+        /// The kind of bot the client declared.
+        kind: BotKind,
+        /// Whether it said a bot plays (`true`) or no longer does.
+        on: bool,
+        /// What the server answered.
+        verdict: BotVerdict,
     },
     /// The chat rules dropped a chat line. The line is in the chat log when
     /// that is kept, never here.

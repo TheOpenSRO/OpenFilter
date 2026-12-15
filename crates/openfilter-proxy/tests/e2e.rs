@@ -13,7 +13,7 @@ use openfilter_core::chat::{Channel, ChatConfig, MuteKind};
 use openfilter_core::gate::GateConfig;
 use openfilter_core::gm::{GmConfig, GmLimit};
 use openfilter_core::opensro::{
-    PackManifest, OP_BOT_HELLO, OP_CHAT_GLOBAL, OP_CHAT_SEND, OP_CLIENT_PACKS,
+    PackManifest, OP_BOT_ANSWER, OP_BOT_HELLO, OP_CHAT_GLOBAL, OP_CHAT_SEND, OP_CLIENT_PACKS,
     OP_CLIENT_PACKS_REQUEST, OP_DEVICE_HELLO, OP_GATEWAY_LOGIN, OP_GATEWAY_LOGIN_ACK,
     OP_GM_COMMAND, OP_LOGIN, OP_LOGIN_RESULT, OP_START, OP_START_RESULT,
 };
@@ -121,6 +121,19 @@ async fn start_upstream(framed: bool) -> Upstream {
                                 };
                                 Some(Frame::new(OP_GATEWAY_LOGIN_ACK, payload).unwrap())
                             }
+                            // A server that allows only the built-in bot:
+                            // turning off is always accepted, turning on
+                            // only for kind 3. An unreadable hello gets no
+                            // answer.
+                            OP_BOT_HELLO => match *frame.payload() {
+                                [1, 1..=3, 0] | [1, 3, 1] => {
+                                    Some(Frame::new(OP_BOT_ANSWER, &[1, 1, 2]).unwrap())
+                                }
+                                [1, 1..=2, 1] => {
+                                    Some(Frame::new(OP_BOT_ANSWER, &[1, 3, 2]).unwrap())
+                                }
+                                _ => None,
+                            },
                             ECHO => Some(Frame::new(ECHO_REPLY, frame.payload()).unwrap()),
                             // Any character enters the world.
                             OP_START => Some(Frame::new(OP_START_RESULT, &[1]).unwrap()),
@@ -1188,9 +1201,65 @@ async fn the_bot_hello_goes_through_before_login() {
     // An external bot turning on, as OpenSRO's document writes it.
     c.send(OP_BOT_HELLO, &[1, 1, 1]).await;
     c.send(OP_LOGIN, &login_payload("Pain", "hunter2")).await;
+    // The server's answer reaches the client as it was sent, then the login's.
+    let answer = c.recv().await.unwrap();
+    assert_eq!(answer.opcode(), OP_BOT_ANSWER);
+    assert_eq!(answer.payload(), &[1, 3, 2]);
     assert_eq!(c.recv().await.unwrap().opcode(), OP_LOGIN_RESULT);
     assert_eq!(rig.hub.stats().refused_frames, 0);
     assert!(rig.hub.sessions()[0].username.is_some());
+}
+
+#[tokio::test]
+async fn a_connection_is_a_bot_once_the_server_accepts_it() {
+    let rig = rig(Policy::default()).await;
+    let mut c = Client::connect(rig.addr).await;
+    c.send(OP_LOGIN, &login_payload("Pain", "hunter2")).await;
+    assert_eq!(c.recv().await.unwrap().opcode(), OP_LOGIN_RESULT);
+    assert_eq!(rig.hub.sessions()[0].bot, None);
+    let bot_events = |rig: &Rig| -> Vec<serde_json::Value> {
+        rig.hub
+            .recent_events(100)
+            .iter()
+            .map(|e| serde_json::to_value(e).unwrap())
+            .filter(|v| v["type"] == "bot_declared")
+            .collect()
+    };
+
+    // A program beside the client: this server refuses it, so it is no bot.
+    c.send(OP_BOT_HELLO, &[1, 2, 1]).await;
+    assert_eq!(c.recv().await.unwrap().payload(), &[1, 3, 2]);
+    assert_eq!(rig.hub.sessions()[0].bot, None);
+
+    // The built-in bot is accepted.
+    c.send(OP_BOT_HELLO, &[1, 3, 1]).await;
+    assert_eq!(c.recv().await.unwrap().payload(), &[1, 1, 2]);
+    let listed = serde_json::to_value(rig.hub.sessions()).unwrap();
+    assert_eq!(listed[0]["bot"], "builtin");
+
+    // A hello the server cannot read is sent on and changes nothing.
+    c.send(OP_BOT_HELLO, &[7, 3, 0]).await;
+    c.send(ECHO, &[1]).await;
+    assert_eq!(c.recv().await.unwrap().opcode(), ECHO_REPLY);
+    assert_eq!(
+        serde_json::to_value(rig.hub.sessions()).unwrap()[0]["bot"],
+        "builtin"
+    );
+
+    // Turned off.
+    c.send(OP_BOT_HELLO, &[1, 3, 0]).await;
+    assert_eq!(c.recv().await.unwrap().payload(), &[1, 1, 2]);
+    assert_eq!(rig.hub.sessions()[0].bot, None);
+
+    let events = bot_events(&rig);
+    assert_eq!(events.len(), 3, "{events:?}");
+    assert_eq!(events[0]["kind"], "beside-client");
+    assert_eq!(events[0]["verdict"], "builtin_only");
+    assert_eq!(events[0]["username"], "Pain");
+    assert_eq!(events[1]["verdict"], "accepted");
+    assert_eq!(events[1]["on"], true);
+    assert_eq!(events[2]["on"], false);
+    assert_eq!(rig.hub.stats().refused_frames, 0);
 }
 
 /// A GM console line as a client sends it.

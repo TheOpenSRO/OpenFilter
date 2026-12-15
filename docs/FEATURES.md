@@ -58,6 +58,7 @@ do, not how; nothing here was taken from their code.
 | Inventory size, starting silk, GM accounts, inspection mode, PK, free teleport | SERVER | |
 | Any other `OPENSRO_*` setting | SERVER | `[server.env]` |
 | Changing these without a restart | BUILT | the panel's Game server page and `/api/v1/server/settings`, passed on to OpenSRO's control API (`[control]`); the server applies a change at once |
+| Which connections are declared bots, and of what kind, on the Players page and in the session list; each declaration and the server's answer in Activity | BUILT | Read from the bot hello and the server's answer as they pass (`docs/protocol/bot_hello.md`). The filter decides nothing here, and a bot that hides is not detected |
 | Bot policy: declared bots allowed, only the client's built-in bot, or refused; declared bots per address | BUILT | OpenSRO's rules (`bot_policy`, `max_bots_per_ip`, round 907, `docs/protocol/bot_hello.md`), set from the Game server page on a server that has them. It governs bots that declare themselves; it does not detect one that hides |
 | Notices now and on a schedule, a welcome line | BUILT | the same way: `/api/v1/server/notice`, `/notices/schedule`, the `welcome_text` rule. The server sends them; the filter writes nothing into a game stream |
 | Ban, mute, kick in the game by character, account or PC | BUILT | the same way: `/api/v1/server/ban`, `/mute`, `/kick`. The game's own punishments: the player is told |

@@ -63,8 +63,11 @@ BUILT, from `docs/protocol`:
 - `0x000C` a client saying it runs a bot, before its login or after it, which
   the server answers with `0x000D` (`OpBotHello`, `OpBotAnswer`,
   `docs/protocol/bot_hello.md`, OpenSRO round 907). The filter lets it through
-  before login and reads nothing from it (BUILT): whether bots are allowed is
-  the server's policy. A bot the server refuses before login is closed by the
+  before login, unchanged, and never answers it (BUILT): whether bots are
+  allowed is the server's policy. It reads the hello and the answer only to
+  show which connections the server accepted as bots (BUILT): a hello is
+  matched to its answer by order, as the document says every readable hello
+  gets exactly one answer, in order. A bot the server refuses before login is closed by the
   server; the filter passes that on as an ordinary close.
 - The pre-login set `0x0001, 0x6102, 0x0003, 0x0005, 0x0007, 0x0009, 0x000B,
   0x000C`.

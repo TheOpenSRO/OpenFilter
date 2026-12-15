@@ -84,7 +84,7 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 ```json
 {"sessions": [{
   "id": 17, "listener": "game", "ip": "198.51.100.4", "port": 51234,
-  "opened_unix": 1797297000, "authenticated": true, "username": "Pain", "character": "Nagato", "device": "a0b1c2d3e4f5",
+  "opened_unix": 1797297000, "authenticated": true, "username": "Pain", "character": "Nagato", "device": "a0b1c2d3e4f5", "bot": null,
   "client_frames": 420, "client_bytes": 9000,
   "server_frames": 800, "server_bytes": 64000, "violations": 0
 }]}
@@ -94,6 +94,12 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 before logging in, or `null` for a client that sent none. Connections with
 the same one are the same installed client. The whole id is never returned.
 A `login` event carries the same `device`.
+
+`bot` is `external`, `beside-client` or `builtin` for a connection whose
+client told the server it runs a bot and was accepted, else `null`. The filter
+reads it from the bot hello and the server's answer as they pass (OpenSRO's
+`docs/protocol/bot_hello.md`); it does not decide anything and does not detect
+a bot that hides.
 
 ### `POST /bans`
 
@@ -259,7 +265,9 @@ Types: `session_opened`, `session_closed`, `rejected`, `violation`, `login`,
 `account_address`, `account_sessions`, `address_accounts` or `maintenance`),
 `banned`, `unbanned`, `ban_expired`, `account_banned`, `account_unbanned`,
 `account_ban_expired`, `character_entered` (a character entered the world:
-`username`, `character`), `chat_refused` (the chat rules dropped a line:
+`username`, `character`), `bot_declared` (the server answered a client that
+said it runs a bot or no longer does: `username`, `kind`, `on`, `verdict`
+which is `accepted`, `refused`, `builtin_only` or `address_limit`), `chat_refused` (the chat rules dropped a line:
 `channel`, `reason`; the text is only in the chat log), `muted`, `unmuted`,
 `mute_expired`, `gm_command` (a GM console line: `username`, `character`,
 `line`, and `refused`, which is `gm_account` or `gm_command` when the GM rules

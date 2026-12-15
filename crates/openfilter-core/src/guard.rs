@@ -10,14 +10,31 @@ use serde::Serialize;
 use crate::bucket::TokenBucket;
 use crate::inspect::{Decision, Inspector, SessionView};
 use crate::opensro::{
-    device_tag, entered_world, entering_character, gateway_login_ack_ok,
+    bot_answer, bot_hello, device_tag, entered_world, entering_character, gateway_login_ack_ok,
     gateway_login_ack_wrong_password, gateway_login_username, login_result_ok,
-    login_result_wrong_password, login_username, OP_CLIENT_PACKS, OP_CLIENT_PACKS_REQUEST,
-    OP_FRONT_END_THEME, OP_FRONT_END_THEME_REQUEST, OP_GATEWAY_LOGIN, OP_GATEWAY_LOGIN_ACK,
-    OP_LOGIN, OP_LOGIN_RESULT,
+    login_result_wrong_password, login_username, BotHello, BotKind, BotVerdict, OP_CLIENT_PACKS,
+    OP_CLIENT_PACKS_REQUEST, OP_FRONT_END_THEME, OP_FRONT_END_THEME_REQUEST, OP_GATEWAY_LOGIN,
+    OP_GATEWAY_LOGIN_ACK, OP_LOGIN, OP_LOGIN_RESULT,
 };
 use crate::policy::{Action, Penalty, Policy};
 
+/// The most bot hellos one connection has waiting for the server's answer.
+/// A client waits for each answer, so one is usual; a hello past this many
+/// is sent on but not followed, and the filter's idea of that connection's
+/// bot state can then differ from the server's, which is the one that
+/// counts. Not measured: a starting point.
+pub const MAX_PENDING_BOT_HELLOS: usize = 32;
+
+/// A bot hello the server has answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BotAnswered {
+    /// The kind the client declared.
+    pub kind: BotKind,
+    /// Whether it said a bot plays (`true`) or no longer does.
+    pub on: bool,
+    /// What the server answered.
+    pub verdict: BotVerdict,
+}
 /// Why a frame was refused or a connection ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -152,6 +169,12 @@ pub struct SessionGuard {
     refused_login: Option<RefusedLogin>,
     /// The tag of the device id the client sent before its login.
     device: Option<String>,
+    /// The kind of bot the server has accepted on this connection.
+    bot: Option<BotKind>,
+    /// The bot hellos sent on and not answered yet, oldest first.
+    bot_hellos: VecDeque<BotHello>,
+    /// The last answered bot hello, until the proxy takes it.
+    bot_answered: Option<BotAnswered>,
     /// The character in the world on this connection.
     character: Option<String>,
     /// The character of the last enter-world request, until it is answered.
@@ -188,6 +211,9 @@ impl SessionGuard {
             pending_username: None,
             refused_login: None,
             device: None,
+            bot: None,
+            bot_hellos: VecDeque::new(),
+            bot_answered: None,
             character: None,
             pending_character: None,
             entered: false,
@@ -251,6 +277,18 @@ impl SessionGuard {
         self.device.as_deref()
     }
 
+    /// The kind of bot the server has accepted on this connection, as far
+    /// as the hellos and answers that passed say; `None` for a connection
+    /// that declared none, turned it off, or was refused.
+    pub fn bot(&self) -> Option<BotKind> {
+        self.bot
+    }
+
+    /// The bot hello the server has just answered, once: the proxy takes it
+    /// after [`SessionGuard::on_server_frame`].
+    pub fn take_bot_answered(&mut self) -> Option<BotAnswered> {
+        self.bot_answered.take()
+    }
     /// The character in the world on this connection: the name of the last
     /// enter-world request the server accepted.
     pub fn character(&self) -> Option<&str> {
@@ -579,6 +617,15 @@ impl SessionGuard {
             }
         }
 
+        // A bot hello going on to the server: remember it until its answer
+        // comes. The server answers every hello it can read, in order, so
+        // only those are remembered.
+        if let Some(hello) = bot_hello(opcode, frame.payload()) {
+            if self.bot_hellos.len() < MAX_PENDING_BOT_HELLOS {
+                self.bot_hellos.push_back(hello);
+            }
+        }
+
         Verdict::Forward
     }
 
@@ -624,6 +671,22 @@ impl SessionGuard {
                     });
                 }
                 _ => {}
+            }
+        }
+        // The server's answer to the oldest bot hello still waiting. As on
+        // the server: accepted records the hello's state, a refusal leaves
+        // the connection no bot.
+        if let Some(verdict) = bot_answer(frame.opcode(), frame.payload()) {
+            if let Some(hello) = self.bot_hellos.pop_front() {
+                self.bot = match verdict {
+                    BotVerdict::Accepted if hello.on => Some(hello.kind),
+                    _ => None,
+                };
+                self.bot_answered = Some(BotAnswered {
+                    kind: hello.kind,
+                    on: hello.on,
+                    verdict,
+                });
             }
         }
         match entered_world(frame.opcode(), frame.payload()) {
@@ -721,6 +784,58 @@ mod tests {
 
     fn login_refused() -> Frame {
         Frame::new(OP_LOGIN_RESULT, &[0, 3, 0, b'b', b'a', b'd']).unwrap()
+    }
+
+    #[test]
+    fn follows_the_bot_state_the_server_accepted() {
+        use crate::opensro::{OP_BOT_ANSWER, OP_BOT_HELLO};
+        let hello = |kind, state| Frame::new(OP_BOT_HELLO, &[1, kind, state]).unwrap();
+        let answer = |verdict| Frame::new(OP_BOT_ANSWER, &[1, verdict, 1]).unwrap();
+        let mut g = guard(Policy::default());
+
+        // Declared, and no bot until the server says so.
+        assert!(matches!(
+            g.on_client_frame(&hello(1, 1), 0),
+            Verdict::Forward
+        ));
+        assert_eq!(g.bot(), None);
+        assert!(!g.on_server_frame(&answer(1), 1));
+        assert_eq!(g.bot(), Some(BotKind::External));
+        assert_eq!(
+            g.take_bot_answered(),
+            Some(BotAnswered {
+                kind: BotKind::External,
+                on: true,
+                verdict: BotVerdict::Accepted
+            })
+        );
+        assert_eq!(g.take_bot_answered(), None);
+
+        // Two in flight are answered in order: the first refused, which
+        // leaves it no bot, the second accepted.
+        g.on_client_frame(&hello(2, 1), 2);
+        g.on_client_frame(&hello(3, 1), 3);
+        g.on_server_frame(&answer(3), 4);
+        assert_eq!(g.bot(), None);
+        assert_eq!(
+            g.take_bot_answered().map(|a| a.verdict),
+            Some(BotVerdict::BuiltinOnly)
+        );
+        g.on_server_frame(&answer(1), 5);
+        assert_eq!(g.bot(), Some(BotKind::Builtin));
+
+        // Turned off.
+        g.on_client_frame(&hello(3, 0), 6);
+        g.on_server_frame(&answer(1), 7);
+        assert_eq!(g.bot(), None);
+        assert_eq!(g.take_bot_answered().map(|a| a.on), Some(false));
+
+        // A hello the server cannot read gets no answer, so none is awaited;
+        // an answer nobody asked for changes nothing.
+        g.on_client_frame(&Frame::new(OP_BOT_HELLO, &[9, 1, 1]).unwrap(), 8);
+        g.on_server_frame(&answer(1), 9);
+        assert_eq!(g.bot(), None);
+        assert_eq!(g.take_bot_answered(), None);
     }
 
     fn reason(v: &Verdict) -> Option<Reason> {

@@ -18,6 +18,8 @@
 //! A string on OpenSRO's own wire is a `u16` little-endian byte length and
 //! then that many UTF-8 bytes (`encodeStrings`, `session/wire.go`).
 
+use serde::Serialize;
+
 use crate::accounts::LoginRefusal;
 
 /// Client to server: log in. Payload: two strings, the user name and the
@@ -70,8 +72,120 @@ pub const PRE_LOGIN_OPCODES: [u16; 8] = [
 /// `u8 version, u8 kind, u8 state` (`OpBotHello`,
 /// `docs/protocol/bot_hello.md`). The server answers each with `0x000D`, and
 /// one it refuses before login it closes itself. The filter lets it through
-/// and reads nothing from it: the policy on bots is the server's.
+/// unchanged and never answers it: the policy on bots is the server's. It
+/// reads the hello and the answer only to show which connections the server
+/// has accepted as bots.
 pub const OP_BOT_HELLO: u16 = 0x000C;
+
+/// The server's answer to one [`OP_BOT_HELLO`]: `u8 version, u8 verdict,
+/// u8 policy` (`OpBotAnswer`, `docs/protocol/bot_hello.md`). Every hello the
+/// server can read gets exactly one, in order; one it cannot read gets none.
+pub const OP_BOT_ANSWER: u16 = 0x000D;
+
+/// What kind of bot a client says it runs (`kind` in
+/// `docs/protocol/bot_hello.md`). The names are the ones OpenSRO's log,
+/// metrics and control API use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BotKind {
+    /// 1: a program of its own with no game client.
+    External,
+    /// 2: a program beside a running client, acting through it.
+    BesideClient,
+    /// 3: the client's built-in bot.
+    Builtin,
+}
+
+impl BotKind {
+    /// OpenSRO's name for the kind.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BotKind::External => "external",
+            BotKind::BesideClient => "beside-client",
+            BotKind::Builtin => "builtin",
+        }
+    }
+}
+
+/// One readable [`OP_BOT_HELLO`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BotHello {
+    /// The kind of bot.
+    pub kind: BotKind,
+    /// `state`: `true` a bot plays or is about to, `false` it no longer does.
+    pub on: bool,
+}
+
+/// Reads a bot hello as the server does: `None` for another opcode and for a
+/// hello the server ignores and does not answer (a version other than 1, a
+/// length other than 3, a kind outside 1..3, a state outside 0..1).
+pub fn bot_hello(opcode: u16, payload: &[u8]) -> Option<BotHello> {
+    if opcode != OP_BOT_HELLO {
+        return None;
+    }
+    let [1, kind, state] = *payload else {
+        return None;
+    };
+    let kind = match kind {
+        1 => BotKind::External,
+        2 => BotKind::BesideClient,
+        3 => BotKind::Builtin,
+        _ => return None,
+    };
+    let on = match state {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    Some(BotHello { kind, on })
+}
+
+/// The server's verdict on one bot hello (`verdict` in
+/// `docs/protocol/bot_hello.md`), under the names OpenSRO's log and metrics
+/// use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BotVerdict {
+    /// 1: accepted, the state is recorded.
+    Accepted,
+    /// 2: refused, the server allows no bots.
+    Refused,
+    /// 3: refused, the server allows only the built-in bot.
+    BuiltinOnly,
+    /// 4: refused, too many bots from this address.
+    AddressLimit,
+}
+
+impl BotVerdict {
+    /// OpenSRO's name for the verdict.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BotVerdict::Accepted => "accepted",
+            BotVerdict::Refused => "refused",
+            BotVerdict::BuiltinOnly => "builtin_only",
+            BotVerdict::AddressLimit => "address_limit",
+        }
+    }
+}
+
+/// Reads the verdict of an [`OP_BOT_ANSWER`]: `None` for another opcode, a
+/// version other than 1, a length other than 3 or a verdict outside 1..4.
+/// The policy byte is not read.
+pub fn bot_answer(opcode: u16, payload: &[u8]) -> Option<BotVerdict> {
+    if opcode != OP_BOT_ANSWER {
+        return None;
+    }
+    let [1, verdict, _policy] = *payload else {
+        return None;
+    };
+    match verdict {
+        1 => Some(BotVerdict::Accepted),
+        2 => Some(BotVerdict::Refused),
+        3 => Some(BotVerdict::BuiltinOnly),
+        4 => Some(BotVerdict::AddressLimit),
+        _ => None,
+    }
+}
 
 /// The client's device id, sent right before its login and never answered:
 /// `u8 version, 32-byte id` (`OpDeviceHello`,
@@ -1030,6 +1144,65 @@ mod tests {
         );
         assert_eq!(entered_world(OP_ENTER_WORLD_RESULT, &[]), None);
         assert_eq!(entered_world(OP_LOGIN_RESULT, &[1]), None);
+    }
+
+    #[test]
+    fn reads_a_bot_hello_and_its_answer_as_the_server_does() {
+        // The vectors of OpenSRO's document.
+        assert_eq!(
+            bot_hello(OP_BOT_HELLO, &[1, 1, 1]),
+            Some(BotHello {
+                kind: BotKind::External,
+                on: true
+            })
+        );
+        assert_eq!(
+            bot_hello(OP_BOT_HELLO, &[1, 3, 0]),
+            Some(BotHello {
+                kind: BotKind::Builtin,
+                on: false
+            })
+        );
+        assert_eq!(BotKind::BesideClient.as_str(), "beside-client");
+        assert_eq!(
+            serde_json::to_string(&BotKind::BesideClient).unwrap(),
+            r#""beside-client""#
+        );
+        // What the server ignores is no hello.
+        for bad in [
+            &[2u8, 1, 1][..],
+            &[1, 0, 1],
+            &[1, 4, 1],
+            &[1, 1, 2],
+            &[1, 1],
+            &[1, 1, 1, 0],
+            &[],
+        ] {
+            assert_eq!(bot_hello(OP_BOT_HELLO, bad), None, "{bad:?}");
+        }
+        assert_eq!(bot_hello(OP_DEVICE_HELLO, &[1, 1, 1]), None);
+
+        assert_eq!(
+            bot_answer(OP_BOT_ANSWER, &[1, 1, 1]),
+            Some(BotVerdict::Accepted)
+        );
+        assert_eq!(
+            bot_answer(OP_BOT_ANSWER, &[1, 3, 2]),
+            Some(BotVerdict::BuiltinOnly)
+        );
+        assert_eq!(
+            bot_answer(OP_BOT_ANSWER, &[1, 2, 3]),
+            Some(BotVerdict::Refused)
+        );
+        assert_eq!(
+            bot_answer(OP_BOT_ANSWER, &[1, 4, 1]),
+            Some(BotVerdict::AddressLimit)
+        );
+        assert_eq!(BotVerdict::AddressLimit.as_str(), "address_limit");
+        for bad in [&[2u8, 1, 1][..], &[1, 0, 1], &[1, 5, 1], &[1, 1], &[]] {
+            assert_eq!(bot_answer(OP_BOT_ANSWER, bad), None, "{bad:?}");
+        }
+        assert_eq!(bot_answer(OP_BOT_HELLO, &[1, 1, 1]), None);
     }
 
     #[test]

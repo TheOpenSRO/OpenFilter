@@ -275,6 +275,7 @@ td.wrap { word-break: break-word; }
   border: 1px solid currentColor;
   border-radius: 2px;
   line-height: 1.45;
+  white-space: nowrap;
 }
 .tag.good { color: var(--good); }
 .tag.warn { color: var(--warn); }
