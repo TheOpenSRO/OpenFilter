@@ -243,6 +243,14 @@ token_file = "control-token.txt"    # the filter's secret for it, alone in a fil
   recorded as a `server_control` event with who asked.
 - The server's answer is the answer. A refusal from the game's rules (409)
   reaches the operator in the server's words.
+- The filter follows the server's event feed (`GET /v1/events`, OpenSRO
+  v0.1.675 and later) and reports each event as its own `server` event: a
+  login the server refused (device limit, address limit, ban, full), a kick,
+  a message or trade it dropped, a punishment placed or lifted. They appear in
+  Activity, the event log and the event stream beside the filter's own. It
+  starts from what happens after the filter started; a server without the
+  feed is asked again every five minutes. The feed itself is not passed on
+  at `/api/v1/server/events` (DECIDED): the filter's `/events` carries it.
 - The filter keeps no copy of the server's rules, bans or schedule (DECIDED):
   the server is the one place they live.
 - The token is read from its file at each request, sent in one header, and

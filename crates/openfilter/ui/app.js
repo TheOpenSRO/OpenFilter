@@ -510,7 +510,24 @@ function banDialog(kind, target) {
 
 // ---------------------------------------------------------- game server
 
-const PUNISHMENTS = { login: 'ban', login_inspection: 'inspection block', chat: 'mute', trade: 'trade ban' };
+// The game server's own events. kind: [activity filter, tag, tone, verb].
+const SERVER_EVENTS = {
+  login_refused: ['login', 'refused', 'warn', 'was refused at login by the game server'],
+  kicked: ['staff', 'kick', 'warn', 'was kicked from the game'],
+  chat_dropped: ['trouble', 'chat', 'warn', 'had a message dropped by the game server'],
+  trade_refused: ['trouble', 'trade', 'warn', 'was refused by the game server'],
+  rule_refused: ['trouble', 'rule', 'dim', 'was held back by a server rule'],
+  muted: ['ban', 'mute', 'bad', 'was muted in the game'],
+  unmuted: ['ban', 'unmute', 'good', 'was unmuted in the game'],
+  trade_banned: ['ban', 'trade ban', 'bad', 'was banned from trading'],
+  trade_unbanned: ['ban', 'trade ban', 'good', 'may trade again'],
+  banned: ['ban', 'ban', 'bad', 'was banned in the game'],
+  unbanned: ['ban', 'unban', 'good', 'was unbanned in the game'],
+};
+// Codes that say no more than the verb already did.
+const SERVER_PLAIN = ['kick', 'ban', 'mute', 'unmute', 'unban', 'chat_ban', 'trade_ban', 'trade_unban'];
+
+const PUNISHMENTS ={ login: 'ban', login_inspection: 'inspection block', chat: 'mute', trade: 'trade ban' };
 
 // name: [label, kind]. Kinds: x (a rate), level, secs, n, yes, text, as.
 const RULES = {
@@ -1216,6 +1233,24 @@ function describe(e) {
       parts = [who(e.character || e.username), (e.username ? ' (account ' + e.username + ')' : '') + ' typed ', { m: e.line },
         e.refused ? ' – dropped: ' + reason(e.refused) : ''];
       break;
+    case 'server': {
+      const s = SERVER_EVENTS[e.kind] || ['staff', e.kind.replace(/_/g, ' '), 'dim', e.kind.replace(/_/g, ' ')];
+      kind = s[0]; tag = [s[1], s[2]];
+      const subject = e.character || e.account || (e.device ? 'PC ' + e.device : '') || e.ip;
+      const by = (e.by || '').replace(/^(gm|control):/, '');
+      const end = isoUnix(e.until);
+      parts = [who(subject),
+        (e.character && e.account ? ' (account ' + e.account + ')' : '') + ' ' + s[3]
+        + (e.action ? ' (' + e.action.replace(/_/g, ' ') + ')' : '')
+        + (e.code && SERVER_PLAIN.indexOf(e.code) < 0 ? ': ' + reason(e.code) : '')
+        + (by && by !== 'server' ? ' by ' + by : '')
+        + (e.forever ? ', for good' : end ? ', ' + until(end) : '')
+        + (e.reason ? ' – ' + e.reason : '')
+        + (e.suppressed ? ' (and ' + num(e.suppressed) + ' more)' : '')
+        + (e.ip && subject !== e.ip ? ' from ' : ''),
+        e.ip && subject !== e.ip ? from(e.ip) : ''];
+      break;
+    }
     case 'server_control':
       kind = 'staff'; tag = ['server', e.refused ? 'bad' : 'warn'];
       bad = !!e.refused;

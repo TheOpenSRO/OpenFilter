@@ -16,7 +16,11 @@
 //! logged or returned.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
+
+use openfilter_core::event::Event;
+use openfilter_proxy::Hub;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -204,6 +208,172 @@ impl Control {
             return Err(ControlError::Answer("the answer is too large".to_string()));
         }
         parse_answer(&raw).map_err(ControlError::Answer)
+    }
+}
+
+/// How long the server is asked to hold an empty page of its event feed
+/// open, in seconds. Below [`DEADLINE`].
+const FEED_WAIT: u32 = 15;
+/// The most events asked for at once.
+const FEED_PAGE: u32 = 200;
+
+/// One page of the server's event feed (`GET /v1/events`).
+#[derive(Debug)]
+pub struct FeedPage {
+    /// The server process the ids belong to: 16 hex digits.
+    pub boot: String,
+    /// The id to ask after next.
+    pub next: u64,
+    /// The server started again, or the place asked after is gone.
+    pub reset: bool,
+    /// Events the server had already let go of.
+    pub missed: u64,
+    /// The events, oldest first.
+    pub events: Vec<Event>,
+}
+
+/// A text field of a feed event, without control characters, cut at 300.
+fn feed_text(event: &serde_json::Value, key: &str) -> Option<String> {
+    let text: String = event
+        .get(key)?
+        .as_str()?
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(300)
+        .collect();
+    (!text.is_empty()).then_some(text)
+}
+
+/// Reads a page of the event feed. An event without a kind is left out.
+pub fn read_feed(body: &[u8]) -> Result<FeedPage, String> {
+    let page: serde_json::Value =
+        serde_json::from_slice(body).map_err(|_| "the event feed's answer is not JSON")?;
+    let boot = page
+        .get("boot")
+        .and_then(|b| b.as_str())
+        .filter(|b| b.len() == 16 && b.bytes().all(|c| c.is_ascii_hexdigit()))
+        .ok_or("the event feed's answer has no boot id")?
+        .to_string();
+    let next = page
+        .get("next")
+        .and_then(|n| n.as_u64())
+        .ok_or("the event feed's answer has no next id")?;
+    let events = page
+        .get("events")
+        .and_then(|e| e.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|e| {
+                    Some(Event::Server {
+                        kind: feed_text(e, "kind")?,
+                        code: feed_text(e, "code").unwrap_or_default(),
+                        action: feed_text(e, "action"),
+                        character: feed_text(e, "character"),
+                        account: feed_text(e, "account"),
+                        ip: feed_text(e, "ip"),
+                        device: feed_text(e, "device"),
+                        message: feed_text(e, "message"),
+                        reason: feed_text(e, "reason"),
+                        by: feed_text(e, "by"),
+                        until: feed_text(e, "until"),
+                        forever: e.get("forever").and_then(|f| f.as_bool()) == Some(true),
+                        suppressed: e.get("suppressed").and_then(|s| s.as_u64()).unwrap_or(0),
+                        time: feed_text(e, "time").unwrap_or_default(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(FeedPage {
+        boot,
+        next,
+        reset: page.get("reset").and_then(|r| r.as_bool()) == Some(true),
+        missed: page.get("missed").and_then(|m| m.as_u64()).unwrap_or(0),
+        events,
+    })
+}
+
+/// Follows the server's event feed until `until` completes, and reports
+/// each event as the filter's own (`Event::Server`). It starts from what
+/// happens next, not from what the server still holds. A server that cannot
+/// be reached, or has no feed, is asked again later.
+pub async fn follow(control: Control, hub: Arc<Hub>, until: impl std::future::Future<Output = ()>) {
+    tokio::pin!(until);
+    let mut after = "latest".to_string();
+    let mut boot: Option<String> = None;
+    // The last trouble said, so the log says it once.
+    let mut trouble = String::new();
+    loop {
+        let mut path = format!("events?after={after}&limit={FEED_PAGE}&wait={FEED_WAIT}");
+        if let Some(boot) = &boot {
+            path.push_str(&format!("&boot={boot}"));
+        }
+        let asked = std::time::Instant::now();
+        let outcome = tokio::select! {
+            () = &mut until => return,
+            outcome = control.call("GET", &path, None) => outcome,
+        };
+        let (problem, pause) = match outcome {
+            Ok(answer) if answer.status == 200 => match read_feed(&answer.body) {
+                Ok(page) => {
+                    if page.reset && boot.is_some() {
+                        tracing::info!("the game server's event feed started over");
+                    }
+                    if page.missed > 0 {
+                        tracing::warn!(
+                            missed = page.missed,
+                            "the game server let go of events before they were read"
+                        );
+                    }
+                    if !trouble.is_empty() {
+                        tracing::info!("following the game server's events again");
+                        trouble.clear();
+                    }
+                    let none = page.events.is_empty();
+                    for event in page.events {
+                        hub.emit(event);
+                    }
+                    after = page.next.to_string();
+                    boot = Some(page.boot);
+                    // A server that answers an empty page at once is not
+                    // asked in a tight loop.
+                    if none && asked.elapsed() < Duration::from_secs(1) {
+                        (String::new(), Duration::from_secs(1))
+                    } else {
+                        continue;
+                    }
+                }
+                Err(why) => (why, Duration::from_secs(60)),
+            },
+            Ok(answer) if answer.status == 404 => (
+                "the game server has no event feed (it came with OpenSRO v0.1.675)".to_string(),
+                Duration::from_secs(300),
+            ),
+            Ok(answer) if answer.status == 401 => (
+                "the game server did not accept the filter's control token".to_string(),
+                Duration::from_secs(60),
+            ),
+            Ok(answer) => (
+                format!("the game server's event feed answered {}", answer.status),
+                Duration::from_secs(30),
+            ),
+            Err(ControlError::Token(why)) => (
+                format!("the control token could not be read: {why}"),
+                Duration::from_secs(60),
+            ),
+            Err(ControlError::Unreachable(why) | ControlError::Answer(why)) => (
+                format!("the game server's control API: {why}"),
+                Duration::from_secs(10),
+            ),
+        };
+        if !problem.is_empty() && problem != trouble {
+            tracing::warn!("not following the game server's events: {problem}");
+            trouble = problem;
+        }
+        tokio::select! {
+            () = &mut until => return,
+            () = tokio::time::sleep(pause) => {}
+        }
     }
 }
 
@@ -438,6 +608,113 @@ mod tests {
         assert!(sent.contains(&format!("\r\nHost: {addr}\r\n")));
         assert!(sent.contains("\r\nContent-Length: 16\r\n"));
         assert!(sent.ends_with("\r\n\r\n{\"text\":\"hello\"}"));
+        let _ = std::fs::remove_file(file);
+    }
+
+    const PAGE: &str = r#"{"boot":"0123456789abcdef","next":7,"reset":false,"missed":0,"events":[
+        {"id":6,"time":"2026-12-15T08:00:00Z","kind":"login_refused","code":"device_limit","account":"mule3","ip":"198.51.100.7","device":"a0b1c2d3e4f5","message":"Too many accounts\non this PC.","suppressed":2},
+        {"id":7,"time":"2026-12-15T08:00:05Z","kind":"banned","code":"ban","character":"Bram","account":"bram1","by":"control:openfilter","reason":"botting","forever":true,"serial":9},
+        {"id":8,"time":"x"}]}"#;
+
+    #[test]
+    fn reads_a_page_of_the_event_feed() {
+        let page = read_feed(PAGE.as_bytes()).unwrap();
+        assert_eq!(page.boot, "0123456789abcdef");
+        assert_eq!(page.next, 7);
+        assert!(!page.reset);
+        // The one without a kind is left out.
+        assert_eq!(page.events.len(), 2);
+        let first = serde_json::to_value(&page.events[0]).unwrap();
+        assert_eq!(first["type"], "server");
+        assert_eq!(first["kind"], "login_refused");
+        assert_eq!(first["code"], "device_limit");
+        assert_eq!(first["device"], "a0b1c2d3e4f5");
+        assert_eq!(first["message"], "Too many accountson this PC.");
+        assert_eq!(first["suppressed"], 2);
+        assert_eq!(first["forever"], false);
+        let second = serde_json::to_value(&page.events[1]).unwrap();
+        assert_eq!(second["character"], "Bram");
+        assert_eq!(second["forever"], true);
+        assert_eq!(second["by"], "control:openfilter");
+
+        assert!(read_feed(b"[]").is_err());
+        assert!(read_feed(br#"{"boot":"../../etc","next":1}"#).is_err());
+        assert!(read_feed(br#"{"boot":"0123456789abcdef"}"#).is_err());
+    }
+
+    #[tokio::test]
+    async fn follows_the_feed_from_where_it_left_off() {
+        use openfilter_core::gate::GateConfig;
+        use openfilter_core::policy::Policy;
+        use std::sync::Mutex;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+        let kept = Arc::clone(&asked);
+        let server = tokio::spawn(async move {
+            let mut held = Vec::new();
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut got = Vec::new();
+                let mut buf = [0u8; 2048];
+                while find(&got, b"\r\n\r\n").is_none() {
+                    let n = stream.read(&mut buf).await.unwrap();
+                    got.extend_from_slice(&buf[..n]);
+                }
+                let line = String::from_utf8_lossy(&got)
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .to_string();
+                let first = {
+                    let mut asked = kept.lock().unwrap();
+                    asked.push(line);
+                    asked.len() == 1
+                };
+                if first {
+                    let answer = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{PAGE}",
+                        PAGE.len()
+                    );
+                    stream.write_all(answer.as_bytes()).await.unwrap();
+                } else {
+                    // A long poll with nothing new: held open.
+                    held.push(stream);
+                }
+            }
+        });
+
+        let file = token_file("feed", "s3cr3t-token-of-the-filter\n");
+        let control = Control::new(&format!("http://{addr}"), file.clone()).unwrap();
+        let hub = Hub::new(Policy::default(), GateConfig::default(), None).unwrap();
+        let follower = tokio::spawn(follow(
+            control,
+            Arc::clone(&hub),
+            std::future::pending::<()>(),
+        ));
+
+        let mut seen = serde_json::Value::Null;
+        for _ in 0..100 {
+            seen = serde_json::to_value(hub.recent_events(10)).unwrap();
+            if seen.as_array().unwrap().len() == 2 && asked.lock().unwrap().len() == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        let seen = seen.to_string();
+        assert!(seen.contains("\"login_refused\""), "{seen}");
+        assert!(seen.contains("\"banned\""), "{seen}");
+        let asked = asked.lock().unwrap().clone();
+        assert_eq!(
+            asked,
+            [
+                "GET /v1/events?after=latest&limit=200&wait=15 HTTP/1.1",
+                "GET /v1/events?after=7&limit=200&wait=15&boot=0123456789abcdef HTTP/1.1",
+            ]
+        );
+        follower.abort();
+        server.abort();
         let _ = std::fs::remove_file(file);
     }
 

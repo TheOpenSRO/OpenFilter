@@ -222,6 +222,40 @@ pub enum Event {
         /// Who asked.
         by: String,
     },
+    /// Something the game server did to a player, read from its own event
+    /// feed: a login it refused, a kick, a message or trade it dropped, a
+    /// punishment placed or lifted. The words are the server's.
+    Server {
+        /// What happened: `login_refused`, `kicked`, `chat_dropped`,
+        /// `trade_refused`, `rule_refused`, `muted`, `banned`, ...
+        kind: String,
+        /// Why, as the server's code for it.
+        code: String,
+        /// What the player was doing, where the server says.
+        action: Option<String>,
+        /// The character.
+        character: Option<String>,
+        /// The account.
+        account: Option<String>,
+        /// The player's address, as the server saw it.
+        ip: Option<String>,
+        /// The device's tag.
+        device: Option<String>,
+        /// What the player was shown.
+        message: Option<String>,
+        /// The reason given with a punishment.
+        reason: Option<String>,
+        /// Who did it: a GM, a control token's name, or the server.
+        by: Option<String>,
+        /// When a punishment ends, as the server wrote it.
+        until: Option<String>,
+        /// Whether a punishment has no end.
+        forever: bool,
+        /// How many more of the same the server held back before this one.
+        suppressed: u64,
+        /// When, by the server's clock, as it wrote it.
+        time: String,
+    },
     /// An operator asked the game server, through its control API, to change
     /// something: a rule, a notice, a kick, a mute, a ban.
     ServerControl {

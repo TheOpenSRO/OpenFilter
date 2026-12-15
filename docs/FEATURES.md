@@ -76,6 +76,7 @@ do, not how; nothing here was taken from their code.
 | Ban by account | BUILT | timed or until lifted, kept across restarts; the login is refused before it reaches the server and the player is shown the reason and the end time. The filter's own list, not the server's account store |
 | Ban by character | BUILT | through the server's control API (`[control]`): it bans the character's account |
 | Event history and live stream | BUILT | `/events`, `/events/stream` |
+| What the game server refused or punished, in the same list | BUILT | with `[control]`: its event feed is followed, so a login refused for the PC limit, a kick, a dropped message or a ban shows in Activity with the reason the player saw |
 | Counters and per-opcode statistics | BUILT | |
 | A day of history, a sample a minute | BUILT | `/history`; in memory, so it starts with the filter |
 | Web panel | BUILT | overview with charts, players, bans, activity feed, traffic, packs, settings; no external resources |

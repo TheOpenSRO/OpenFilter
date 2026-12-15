@@ -378,6 +378,16 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
         });
     }
 
+    // Validated at load: a bad [control] never gets this far.
+    if let Ok(Some(control)) = config.control() {
+        tracing::info!("following the game server's events");
+        tasks.spawn(control::follow(
+            control,
+            Arc::clone(&hub),
+            until_stopped(stopped.clone()),
+        ));
+    }
+
     if let Some((addr, socket)) = admin_socket {
         let admin = api::Admin::new(
             Arc::clone(&hub),
