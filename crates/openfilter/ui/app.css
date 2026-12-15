@@ -82,7 +82,7 @@ code { font: 0.92em var(--mono); background: var(--rule-soft); padding: 0.05em 0
 
 /* --- controls --- */
 
-button, input, select {
+button, input, select, textarea {
   font: inherit;
   color: inherit;
   background: var(--sheet);
@@ -91,6 +91,8 @@ button, input, select {
   padding: 0.36rem 0.7rem;
 }
 input, select { min-width: 0; }
+textarea { width: 100%; resize: vertical; font-family: var(--mono); line-height: 1.45; padding: 0.4rem 0.55rem; }
+textarea:focus { outline: none; border-color: var(--accent); }
 input:focus, select:focus, button:focus-visible {
   outline: 2px solid var(--mark);
   outline-offset: 1px;
@@ -300,6 +302,9 @@ td.wrap { word-break: break-word; }
 /* --- settings --- */
 
 .settings-group { margin-bottom: 1.6rem; }
+.settings-group.editable table { table-layout: fixed; }
+.settings-group.editable th:first-child { width: 42%; }
+.settings-group.editable th:last-child { width: 6rem; }
 
 .player-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin: 0.4rem 0 1.1rem; }
 .player-head h1 { margin: 0 0.4rem 0 0; font-size: 1.45rem; font-weight: 600; letter-spacing: -0.01em; }

@@ -24,7 +24,7 @@ do, not how; nothing here was taken from their code.
 | Flood protection per connection | BUILT | frame and byte rates |
 | Flood protection per opcode | BUILT | `rate` per opcode |
 | Connection flood protection | BUILT | `connect_rate`, `max_per_ip`, `max_connections` |
-| Block lists from files | BUILT | `[gate] deny_files`: one address or range a line, read at start and at every reload; overlapping ranges are merged and looked up by binary search. The filter does not fetch lists itself (DECIDED: it makes no outbound requests); a scheduled job writes the file and calls `/reload` |
+| Block lists from files | BUILT | `[gate] deny_files`: one address or range a line, read at start and at every reload; overlapping ranges are merged and looked up by binary search. The filter does not fetch lists itself (DECIDED); a scheduled job writes the file and calls `/reload` |
 | Automatic ban of repeat offenders | BUILT | `[strikes]` |
 | Idle connection timeout | BUILT | `idle_timeout_secs` |
 | Exploit signatures for specific messages | PROPOSED | as inspectors, one per documented message |
@@ -88,6 +88,7 @@ do, not how; nothing here was taken from their code.
 | Web panel | BUILT | overview with charts, players, bans, activity feed, traffic, packs, settings; no external resources |
 | REST API | BUILT | |
 | Reload without restart | BUILT | rules and limits; not sockets |
+| Change limits and rules from the panel | BUILT | `PATCH /api/v1/config` and the Settings page: connection and address limits, allow and deny lists, per-connection rates, strikes, account limits, wrong-password bans, chat and GM rules. The change is made in the file's text (comments kept), checked as a reload checks it before the file is replaced, the file as it was kept as `.bak`, and recorded in the audit trail. What decides who can reach the filter or its API is not changeable this way |
 | GM address whitelist | BUILT | `[[accounts.restricted]]`: the accounts named log in only from the addresses named |
 | GM command log | BUILT | `[gm] log`: every GM console line (`0x00F1`) in an event, with the account, the character and the address. Whether the server ran it is not read |
 | GM command permissions | BUILT | `[gm] accounts` (only these may send commands), `blocked_commands` (nobody may), `[[gm.limited]]` (helpers held to a list of commands). A second lock: the server's own GM list still decides who is a GM. A refused line is dropped and the sender is not told |

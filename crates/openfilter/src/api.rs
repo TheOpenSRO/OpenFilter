@@ -108,6 +108,8 @@ pub struct Admin {
     shutdown: watch::Receiver<bool>,
     /// The game server's control API, when `[control]` names it.
     control: Option<Control>,
+    /// Held while the configuration file is read or replaced.
+    editing: tokio::sync::Mutex<()>,
 }
 
 fn sha256(bytes: &[u8]) -> [u8; 32] {
@@ -169,6 +171,7 @@ impl Admin {
             hub,
             // Validated before this is called; a bad one means no client.
             control: config.control().ok().flatten(),
+            editing: tokio::sync::Mutex::new(()),
             config_path,
             allow: config.admin.allow.clone(),
             tokens,
@@ -262,7 +265,7 @@ impl Admin {
             .route("/audit", get(audit))
             .route("/events/stream", get(events_stream))
             .route("/packs", get(packs))
-            .route("/config", get(config))
+            .route("/config", get(config).patch(edit_config))
             .route("/reload", post(reload))
             .route("/alerts/test", post(test_alerts))
             .route("/server/{*path}", any(server_control))
@@ -1312,7 +1315,7 @@ fn redacted(config: &Config) -> Config {
 
 async fn config(State(admin): State<Arc<Admin>>) -> Response {
     let running = admin.running.lock().unwrap_or_else(|e| e.into_inner());
-    Json(json!({ "config": redacted(&running) })).into_response()
+    Json(json!({ "config": redacted(&running), "editable": crate::edit::EDITABLE })).into_response()
 }
 
 /// Posts one line to every alert, so that an operator sees each webhook
@@ -1351,40 +1354,31 @@ fn differs<T: Serialize>(a: &T, b: &T) -> bool {
     serde_json::to_value(a).ok() != serde_json::to_value(b).ok()
 }
 
-async fn reload(
-    State(admin): State<Arc<Admin>>,
-    Extension(identity): Extension<Identity>,
-) -> Response {
-    if let Err(refused) = admin_only(&identity) {
-        return refused;
-    }
-    let path = admin.config_path.clone();
-    // Reading a file blocks: keep it off the request threads.
-    let loaded = tokio::task::spawn_blocking(move || Config::load(&path)).await;
-    let new = match loaded {
-        Ok(Ok(config)) => config,
-        Ok(Err(e)) => return error(StatusCode::UNPROCESSABLE_ENTITY, &e.0),
-        Err(_) => {
-            return error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "the file could not be read",
-            )
-        }
-    };
-    let checked = new.validate().and_then(|warnings| {
-        let policy = new.policy(admin.packs_answer.clone())?;
-        let gate = new.gate()?;
-        let accounts = new.accounts()?;
-        let chat = new.chat()?;
-        let gm = new.gm()?;
-        Ok((warnings, policy, gate, accounts, chat, gm))
-    });
-    let (warnings, policy, gate, accounts, chat, gm) = match checked {
-        Ok(parts) => parts,
-        // Nothing is changed: the running configuration stays in force.
-        Err(e) => return error(StatusCode::UNPROCESSABLE_ENTITY, &e.0),
-    };
+/// The parts of a configuration a reload puts in force, built and checked.
+struct Checked {
+    warnings: Vec<String>,
+    policy: openfilter_core::policy::Policy,
+    gate: openfilter_core::gate::GateConfig,
+    accounts: openfilter_core::accounts::AccountsConfig,
+    chat: openfilter_core::chat::ChatConfig,
+    gm: openfilter_core::gm::GmConfig,
+}
 
+/// Everything a reload checks, on `new`. Nothing is changed.
+fn check(admin: &Admin, new: &Config) -> Result<Checked, crate::config::ConfigError> {
+    let warnings = new.validate()?;
+    Ok(Checked {
+        warnings,
+        policy: new.policy(admin.packs_answer.clone())?,
+        gate: new.gate()?,
+        accounts: new.accounts()?,
+        chat: new.chat()?,
+        gm: new.gm()?,
+    })
+}
+
+/// Puts a checked configuration in force and answers what a reload answers.
+fn install(admin: &Admin, new: &Config, checked: Checked, by: &str) -> serde_json::Value {
     // What only a restart can apply: sockets, tokens, the pack set.
     let mut restart: Vec<&str> = Vec::new();
     {
@@ -1422,16 +1416,151 @@ async fn reload(
         running.theme = new.theme.clone();
         running.server = new.server.clone();
     }
-    admin.hub.set_accounts(accounts);
-    admin.hub.set_chat(chat);
-    admin.hub.set_gm(gm);
-    admin.hub.reload(policy, gate, &identity.name);
-    Json(json!({
+    admin.hub.set_accounts(checked.accounts);
+    admin.hub.set_chat(checked.chat);
+    admin.hub.set_gm(checked.gm);
+    admin.hub.reload(checked.policy, checked.gate, by);
+    json!({
         "reloaded": true,
-        "warnings": warnings,
+        "warnings": checked.warnings,
         "restart_needed_for": restart,
-    }))
-    .into_response()
+    })
+}
+
+async fn reload(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    // One change at a time: a reload does not read a file half replaced.
+    let _one = admin.editing.lock().await;
+    let path = admin.config_path.clone();
+    // Reading a file blocks: keep it off the request threads.
+    let loaded = tokio::task::spawn_blocking(move || Config::load(&path)).await;
+    let new = match loaded {
+        Ok(Ok(config)) => config,
+        Ok(Err(e)) => return error(StatusCode::UNPROCESSABLE_ENTITY, &e.0),
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "the file could not be read",
+            )
+        }
+    };
+    match check(&admin, &new) {
+        Ok(checked) => Json(install(&admin, &new, checked, &identity.name)).into_response(),
+        // Nothing is changed: the running configuration stays in force.
+        Err(e) => error(StatusCode::UNPROCESSABLE_ENTITY, &e.0),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditRequest {
+    /// Settings to write, by `section.key`.
+    #[serde(default)]
+    set: serde_json::Map<String, serde_json::Value>,
+    /// Settings to take out of the file, so that their defaults hold.
+    #[serde(default)]
+    unset: Vec<String>,
+}
+
+/// Why an edit of the file was not made.
+enum EditRefusal {
+    /// The change itself cannot be made, or its result is not a
+    /// configuration the filter accepts.
+    Unacceptable(String),
+    /// The file could not be read or written.
+    File(String),
+}
+
+/// Changes settings in the configuration file and puts the result in force.
+///
+/// The new text is written beside the file and loaded and checked exactly as
+/// a reload would. Only when it passes is the file replaced, the one before
+/// it kept as `<name>.bak`. A change that does not pass leaves the file and
+/// the running configuration as they were.
+async fn edit_config(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    body: Result<Json<EditRequest>, JsonRejection>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    let Json(request) = match body {
+        Ok(body) => body,
+        Err(e) => return error(StatusCode::BAD_REQUEST, &e.body_text()),
+    };
+    if request.set.is_empty() && request.unset.is_empty() {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "nothing to change: give set or unset",
+        );
+    }
+    let _one = admin.editing.lock().await;
+    let path = admin.config_path.clone();
+    let changes = crate::edit::describe(&request.set, &request.unset);
+    let written = tokio::task::spawn_blocking(move || {
+        let io = |what: &str, e: std::io::Error| EditRefusal::File(format!("{what}: {}", e.kind()));
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| io("the file could not be read", e))?;
+        let new_text = crate::edit::apply(&text, &request.set, &request.unset)
+            .map_err(EditRefusal::Unacceptable)?;
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "openfilter.toml".to_string());
+        // Beside the file, so that paths in it mean what they will mean.
+        let candidate = path.with_file_name(format!(".{name}.new"));
+        std::fs::write(&candidate, &new_text)
+            .map_err(|e| io("the new file could not be written", e))?;
+        match Config::load(&candidate) {
+            Ok(config) => Ok((config, candidate, name)),
+            Err(e) => {
+                let _ = std::fs::remove_file(&candidate);
+                // The candidate's own name means nothing to the operator.
+                let why = e.0.replace(&candidate.display().to_string(), &name);
+                Err(EditRefusal::Unacceptable(why))
+            }
+        }
+    })
+    .await;
+    let (new, candidate, name) = match written {
+        Ok(Ok(parts)) => parts,
+        Ok(Err(EditRefusal::Unacceptable(why))) => {
+            return error(StatusCode::UNPROCESSABLE_ENTITY, &why)
+        }
+        Ok(Err(EditRefusal::File(why))) => return error(StatusCode::INTERNAL_SERVER_ERROR, &why),
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "the edit was cut short"),
+    };
+    let checked = match check(&admin, &new) {
+        Ok(checked) => checked,
+        Err(e) => {
+            let _ = std::fs::remove_file(&candidate);
+            return error(StatusCode::UNPROCESSABLE_ENTITY, &e.0);
+        }
+    };
+    // It passes: keep the file as it was, and put the new one in its place.
+    let path = admin.config_path.clone();
+    let backup = path.with_file_name(format!("{name}.bak"));
+    let swapped = std::fs::copy(&path, &backup).and_then(|_| std::fs::rename(&candidate, &path));
+    if let Err(e) = swapped {
+        let _ = std::fs::remove_file(&candidate);
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("the file could not be replaced: {}", e.kind()),
+        );
+    }
+    admin.hub.emit(Event::ConfigEdited {
+        by: identity.name.clone(),
+        changes,
+    });
+    let mut answer = install(&admin, &new, checked, &identity.name);
+    answer["backup"] = json!(format!("{name}.bak"));
+    Json(answer).into_response()
 }
 
 #[cfg(test)]
@@ -2325,6 +2454,97 @@ role = "read"
         )
         .await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn settings_are_changed_in_the_file_and_put_in_force() {
+        let rig = rig("edit");
+        let path = rig.dir.join("openfilter.toml");
+        let before = std::fs::read_to_string(&path).unwrap();
+        let patch = |token, body| Call {
+            method: Method::PATCH,
+            path: "/api/v1/config",
+            from: "127.0.0.1",
+            token: Some(token),
+            body: Some(body),
+        };
+        let (_, _, body) = call(&rig, get_as("/api/v1/config", READER)).await;
+        assert!(body["editable"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("accounts.max_sessions")));
+
+        let change =
+            r#"{"set": {"accounts.max_sessions": 1, "chat.blocked_words": ["cheap gold"]}}"#;
+        let (status, _, _) = call(&rig, patch(READER, change)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _, body) = call(&rig, patch(ADMIN, change)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["reloaded"], true);
+        assert_eq!(body["restart_needed_for"], json!([]));
+        assert_eq!(body["backup"], "openfilter.toml.bak");
+        // In force, in the file, and the file before it is kept.
+        assert_eq!(rig.hub.accounts_config().max_sessions, 1);
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(after.contains("max_sessions = 1"), "{after}");
+        assert!(after.contains("cheap gold"));
+        assert!(after.starts_with(before.lines().next().unwrap()));
+        assert_eq!(
+            std::fs::read_to_string(rig.dir.join("openfilter.toml.bak")).unwrap(),
+            before
+        );
+        let (_, _, body) = call(&rig, get_as("/api/v1/config", READER)).await;
+        assert_eq!(body["config"]["accounts"]["max_sessions"], 1);
+        // Who did it is in the audit trail.
+        let trail = rig.hub.audit(10);
+        assert_eq!(trail[0].event["type"], "config_edited");
+        assert_eq!(trail[0].by, "owner");
+        assert!(trail[0].event["changes"]
+            .as_str()
+            .unwrap()
+            .contains("accounts.max_sessions = 1"));
+
+        // A value the filter would not accept changes nothing, and neither
+        // does a setting that is not for the API to change.
+        for (bad, says) in [
+            (
+                r#"{"set": {"accounts.max_sessions": "many"}}"#,
+                "max_sessions",
+            ),
+            (r#"{"set": {"gate.allow": ["not an address"]}}"#, ""),
+            (
+                r#"{"set": {"admin.allow": ["0.0.0.0/0"]}}"#,
+                "cannot be changed from here",
+            ),
+            (
+                r#"{"unset": ["admin.token"]}"#,
+                "cannot be changed from here",
+            ),
+        ] {
+            let (status, _, body) = call(&rig, patch(ADMIN, bad)).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {body}");
+            assert!(
+                body["error"].as_str().unwrap().contains(says),
+                "{bad}: {body}"
+            );
+            assert!(!body["error"].as_str().unwrap().contains(".new"), "{body}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
+        }
+        assert_eq!(rig.hub.accounts_config().max_sessions, 1);
+        assert!(!rig.dir.join(".openfilter.toml.new").exists());
+        let (status, _, _) = call(&rig, patch(ADMIN, "{}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _, _) = call(&rig, patch(ADMIN, r#"{"sett": {}}"#)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        // Taken out again: the default holds.
+        let (status, _, _) = call(
+            &rig,
+            patch(ADMIN, r#"{"unset": ["accounts.max_sessions"]}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(rig.hub.accounts_config().max_sessions, 0);
     }
 
     #[tokio::test]

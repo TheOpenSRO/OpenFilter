@@ -9,6 +9,7 @@ mod alerts;
 mod api;
 mod config;
 mod control;
+mod edit;
 mod eventlog;
 mod packs;
 mod serverenv;

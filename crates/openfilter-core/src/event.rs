@@ -240,6 +240,14 @@ pub enum Event {
         /// Who asked.
         by: String,
     },
+    /// An operator changed settings in the configuration file through the
+    /// API. A `reloaded` follows when the change is in force.
+    ConfigEdited {
+        /// Who.
+        by: String,
+        /// What was set or removed, as it was asked (cut at 300 characters).
+        changes: String,
+    },
     /// Something the game server did to a player, read from its own event
     /// feed: a login it refused, a kick, a message or trade it dropped, a
     /// punishment placed or lifted. The words are the server's.
@@ -305,6 +313,7 @@ impl Event {
             | Event::Kicked { by, .. }
             | Event::Maintenance { by, .. }
             | Event::Reloaded { by }
+            | Event::ConfigEdited { by, .. }
             | Event::ServerControl { by, .. } => by,
             _ => return None,
         };

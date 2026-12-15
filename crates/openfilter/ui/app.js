@@ -197,6 +197,10 @@ function ask(opts) {
         option.value = o[0];
         input.appendChild(option);
       });
+    } else if (f.lines) {
+      input = el('textarea');
+      input.rows = f.lines;
+      input.spellcheck = false;
     } else {
       input = el('input');
       input.type = f.type || 'text';
@@ -1261,6 +1265,30 @@ const pages = {
   async settings() {
     const got = await api('/config');
     const box = el('div');
+    const editable = got.editable || [];
+    const lookup = (name) => name.split('.').reduce((v, k) => (v === null || v === undefined ? undefined : v[k]), got.config);
+    SETTINGS.forEach((section) => {
+      const rows = section.items
+        .filter((item) => editable.indexOf(item.name) >= 0 || (item.kind === 'trio' && editable.indexOf(item.name + '.limit') >= 0))
+        .map((item) => Object.assign({ value: lookup(item.name) }, item));
+      if (!rows.length) return;
+      const group = el('div', null, 'settings-group editable');
+      group.appendChild(el('h2', section.title));
+      if (section.text) group.appendChild(el('p', section.text, 'dim'));
+      group.appendChild(grid('', [
+        { label: 'Setting', show: (r) => r.label, title: (r) => r.name },
+        { label: 'Now', show: (r) => settingValue(r), cls: 'wrap' },
+      ], rows, {
+        acts: role === 'admin' ? (r, td) => td.appendChild(button('Change', () => settingDialog(r), 'small')) : null,
+      }));
+      box.appendChild(group);
+    });
+    if (box.firstChild) {
+      const rest = el('div', null, 'settings-group');
+      rest.appendChild(el('h2', 'The whole file, as it is in force'));
+      rest.appendChild(el('p', 'Everything else is changed in the file itself: who may reach the filter and this panel, files and folders, the game server’s link, alerts.', 'dim'));
+      box.appendChild(rest);
+    }
     Object.keys(got.config).forEach((name) => {
       const value = got.config[name];
       if (value === null || value === undefined) return;
@@ -1272,6 +1300,155 @@ const pages = {
     clear($('settings')).appendChild(box);
   },
 };
+
+// The settings the panel changes, in the order an operator thinks of them.
+// kind: n (a number), n0 (0 is no limit), opt (a number, or empty for the
+// default), yes, rate, list, choice, trio (limit, window, ban: a rule that is
+// off when it is not there).
+const SETTINGS = [
+  { title: 'Who gets in', items: [
+    { name: 'gate.max_connections', label: 'Connections open at once', kind: 'n' },
+    { name: 'gate.max_per_ip', label: 'Connections from one address', kind: 'n0' },
+    { name: 'gate.connect_rate', label: 'How fast one address may connect', kind: 'rate', unit: 'connections' },
+    { name: 'gate.allow', label: 'Addresses the limits and bans never apply to', kind: 'list', hint: 'One address or range a line, like 203.0.113.10 or 198.51.100.0/24.' },
+    { name: 'gate.deny', label: 'Addresses never let in', kind: 'list', hint: 'One address or range a line.' },
+  ] },
+  { title: 'Every connection', items: [
+    { name: 'session.frames', label: 'Messages a connection may send', kind: 'rate', unit: 'messages' },
+    { name: 'session.bytes', label: 'Bytes a connection may send', kind: 'rate', unit: 'bytes' },
+    { name: 'session.on_rate', label: 'A message past those limits', kind: 'choice', choices: [['drop', 'is dropped'], ['disconnect', 'ends the connection']] },
+    { name: 'session.unlisted', label: 'A message with no rule of its own', kind: 'choice', choices: [['forward', 'is sent on'], ['drop', 'is dropped'], ['disconnect', 'ends the connection']] },
+    { name: 'session.max_payload', label: 'Largest message, in bytes', kind: 'opt', none: 'the most a message can carry' },
+    { name: 'session.pre_login_max_frames', label: 'Messages allowed before login', kind: 'opt', none: 'no limit' },
+    { name: 'session.pre_login_timeout_secs', label: 'Seconds to log in', kind: 'opt', none: 'no limit' },
+    { name: 'session.idle_timeout_secs', label: 'Seconds a connection may stay silent', kind: 'opt', none: 'no limit' },
+    { name: 'session.strict_login', label: 'End a connection whose login cannot be read', kind: 'yes' },
+  ] },
+  { title: 'Strikes', text: 'Each refused message is a strike. Enough of them in a short time ends the connection and can ban the address.', items: [
+    { name: 'strikes', label: 'Strikes', kind: 'trio', words: ['strikes', 'end the connection'] },
+  ] },
+  { title: 'Accounts', items: [
+    { name: 'accounts.max_sessions', label: 'Logins of one account at once', kind: 'n0' },
+    { name: 'accounts.max_per_ip', label: 'Accounts logged in from one address', kind: 'n0' },
+    { name: 'accounts.login_failures', label: 'Wrong passwords', kind: 'trio', words: ['wrong passwords', 'ban the address'] },
+    { name: 'accounts.maintenance_accounts', label: 'Accounts that log in during maintenance', kind: 'list', hint: 'One account a line.' },
+  ] },
+  { title: 'Chat', items: [
+    { name: 'chat.log', label: 'Keep public chat for the Chat page', kind: 'yes' },
+    { name: 'chat.log_private', label: 'Keep whispers, party and guild chat too', kind: 'yes' },
+    { name: 'chat.blocked_words', label: 'Words a line may not contain', kind: 'list', hint: 'One word or phrase a line. A line with one is dropped.' },
+    { name: 'chat.max_chars', label: 'Longest line, in characters', kind: 'n0' },
+  ] },
+  { title: 'GM console', items: [
+    { name: 'gm.log', label: 'Note every GM command in Activity', kind: 'yes' },
+    { name: 'gm.accounts', label: 'The only accounts that may send GM commands', kind: 'list', hint: 'One account a line. Empty: the game server alone decides.' },
+    { name: 'gm.blocked_commands', label: 'Commands nobody may send', kind: 'list', hint: 'One command a line, with or without the slash.' },
+  ] },
+];
+
+function settingValue(r) {
+  const v = r.value;
+  const none = (text) => el('span', text, 'dim');
+  switch (r.kind) {
+    case 'yes': return v ? 'yes' : 'no';
+    case 'n': return num(v);
+    case 'n0': return v ? num(v) : none('no limit');
+    case 'opt': return v === null || v === undefined ? none(r.none) : num(v);
+    case 'rate':
+      return v ? num(v.burst) + ' at once, then ' + v.per_second + ' a second' : none('no limit');
+    case 'list':
+      return v && v.length ? v.join(', ') : none('none');
+    case 'choice': {
+      const picked = r.choices.filter((c) => c[0] === v)[0] || r.choices[0];
+      return picked[1];
+    }
+    case 'trio':
+      if (!v) return none('off');
+      return num(v.limit) + ' ' + r.words[0] + ' in ' + span(v.window_secs) + ' ' + r.words[1]
+        + (v.ban_secs ? ' for ' + span(v.ban_secs) : r.name === 'strikes' ? ', with no ban' : ' (no ban: only counted)');
+    default: return String(v);
+  }
+}
+
+function settingDialog(r) {
+  const whole = (text, what) => {
+    const n = Number(text);
+    if (text === '' || !Number.isInteger(n) || n < 0) throw new Error(what + ' must be a whole number.');
+    return n;
+  };
+  const send = async (set, unset) => {
+    const body = {};
+    if (set) body.set = set;
+    if (unset) body.unset = unset;
+    const done = await api('/config', { method: 'PATCH', body: body });
+    toast(r.label + ' changed.' + (done.warnings.length ? ' ' + done.warnings.join(' ') : ''));
+  };
+  const one = (value) => { const set = {}; set[r.name] = value; return set; };
+  const v = r.value;
+  let fields;
+  let run;
+  switch (r.kind) {
+    case 'yes':
+      fields = [{ name: 'value', label: r.label, value: v ? 'true' : 'false', options: [['true', 'Yes'], ['false', 'No']] }];
+      run = (f) => send(one(f.value === 'true'));
+      break;
+    case 'n':
+    case 'n0':
+      fields = [{ name: 'value', label: r.label, value: String(v || 0), hint: r.kind === 'n0' ? '0 for no limit.' : '' }];
+      run = (f) => send(one(whole(f.value, 'It')));
+      break;
+    case 'opt':
+      fields = [{ name: 'value', label: r.label, value: v === null || v === undefined ? '' : String(v), hint: 'Empty for ' + r.none + '.' }];
+      run = (f) => (f.value === '' ? send(null, [r.name]) : send(one(whole(f.value, 'It'))));
+      break;
+    case 'choice':
+      fields = [{ name: 'value', label: r.label, value: v || r.choices[0][0], options: r.choices }];
+      run = (f) => send(one(f.value));
+      break;
+    case 'list':
+      fields = [{ name: 'value', label: r.label, value: (v || []).join('\n'), lines: 8, hint: r.hint }];
+      run = (f) => send(one(f.value.split('\n').map((line) => line.trim()).filter((line) => line)));
+      break;
+    case 'rate':
+      fields = [
+        { name: 'on', label: r.label, value: v ? 'on' : 'off', options: [['on', 'Limited'], ['off', 'No limit']] },
+        { name: 'burst', label: 'At once', value: v ? String(v.burst) : '', showIf: (f) => f.on === 'on', hint: 'How many ' + r.unit + ' in one go before the limit bites.' },
+        { name: 'per', label: 'Then, each second', value: v ? String(v.per_second) : '', showIf: (f) => f.on === 'on', hint: 'May be a fraction: 0.2 is one every five seconds.' },
+      ];
+      run = (f) => {
+        if (f.on === 'off') return send(null, [r.name]);
+        const per = Number(f.per);
+        if (f.per === '' || Number.isNaN(per) || per <= 0) throw new Error('Each second must be a number above 0.');
+        return send(one({ burst: whole(f.burst, 'At once'), per_second: per }));
+      };
+      break;
+    case 'trio': {
+      const ban = r.name === 'strikes' ? 'Then ban the address for, in seconds' : 'Ban the address for, in seconds';
+      fields = [
+        { name: 'on', label: r.label, value: v ? 'on' : 'off', options: [['on', 'On'], ['off', 'Off']] },
+        { name: 'limit', label: 'How many', value: v ? String(v.limit) : '', showIf: (f) => f.on === 'on' },
+        { name: 'window', label: 'Within, in seconds', value: v ? String(v.window_secs) : '', showIf: (f) => f.on === 'on' },
+        { name: 'ban', label: ban, value: v ? String(v.ban_secs || 0) : '0', showIf: (f) => f.on === 'on', hint: '0 for no ban.' },
+      ];
+      run = (f) => {
+        if (f.on === 'off') return send(null, [r.name]);
+        const rule = { limit: whole(f.limit, 'How many'), window_secs: whole(f.window, 'Within'), ban_secs: whole(f.ban, 'The ban') };
+        if (r.name !== 'strikes') return send(one(rule));
+        return send({ 'strikes.limit': rule.limit, 'strikes.window_secs': rule.window_secs, 'strikes.ban_secs': rule.ban_secs });
+      };
+      break;
+    }
+    default:
+      return;
+  }
+  ask({
+    title: 'Change a setting',
+    text: 'It is written to the configuration file and applies at once. The file as it was is kept beside it as a .bak.',
+    ok: 'Change',
+    fields: fields,
+    run: run,
+  });
+}
 
 const KNOWN = {
   0x0001: 'login (older clients)',

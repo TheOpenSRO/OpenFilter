@@ -301,7 +301,7 @@ always for a dropped line), `server_control` (see `/server/<path>`),
 `account`, `ip`, `device`, `message`, `reason`, `by`, `until`, `forever`,
 `suppressed`, `time`; the kinds and codes are OpenSRO's, in its
 `docs/CONTROL_API.md`), `kicked`, `maintenance` (turned on or off: `on`, `by`,
-`kicked`), `reloaded`. `seq` rises by one
+`kicked`), `reloaded`, `config_edited` (settings changed through`n`PATCH /config`: `by`, `changes`). `seq` rises by one
 per event; pass the last one seen as `after` to continue. The history keeps the
 most recent 2,000. An event never carries a password or a token, and no payload but one: the
 line of a `gm_command`.
@@ -331,6 +331,35 @@ reader, or poll `/events?after=`.
 ```
 
 `422` with the reason if the file is not valid; then nothing has changed.
+
+### `PATCH /config`
+
+Admin only. Changes settings in the configuration file and puts them in force,
+as a reload would.
+
+```json
+{"set": {"accounts.max_sessions": 1, "gate.connect_rate": {"burst": 20, "per_second": 1},
+         "chat.blocked_words": ["cheap gold"]},
+ "unset": ["session.idle_timeout_secs", "strikes"]}
+```
+
+`set` writes a setting, named `section.key`; `unset` takes one out of the
+file, so that its default holds. Only the settings `GET /config` lists under
+`editable` can be changed, and of whole tables only `strikes` can be taken
+out. They are limits and rules a reload applies at once. Listeners, the API's
+own addresses and tokens, files and folders, `[control]`, `[[alert]]`,
+`[[opcode]]` rules and the restricted-account lists are changed in the file by
+hand (DECIDED: a token for the API is not a way to widen what that token can
+reach).
+
+The answer is `/reload`'s, with `"backup": "<file name>.bak"`. The change is
+made in the text of the file: comments, order and everything not named stay as
+they were. The result is loaded and checked as a reload checks it before the
+file is replaced, and the file as it was is kept beside it as `<name>.bak`
+(one backup: the next change overwrites it). `422` with the reason if a
+setting cannot be changed here or the result is not a valid configuration;
+then neither the file nor what is in force has changed. A change is recorded
+as a `config_edited` event and in the audit trail.
 
 ## Stability
 

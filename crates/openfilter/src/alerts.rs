@@ -24,7 +24,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::broadcast::Receiver;
 
 /// Every kind of event there is, by the name the API gives it.
-pub const KNOWN_EVENTS: [&str; 25] = [
+pub const KNOWN_EVENTS: [&str; 26] = [
     "session_opened",
     "session_closed",
     "rejected",
@@ -48,6 +48,7 @@ pub const KNOWN_EVENTS: [&str; 25] = [
     "kicked",
     "maintenance",
     "reloaded",
+    "config_edited",
     "server",
     "server_control",
 ];
@@ -369,6 +370,7 @@ pub fn sentence(e: &Value) -> String {
             }
         ),
         "reloaded" => format!("Configuration reloaded by {}", s(&e["by"])),
+        "config_edited" => format!("{} changed the settings: {}", s(&e["by"]), s(&e["changes"])),
         "violation" => {
             let code = e["opcode"].as_u64().unwrap_or(0) as u16;
             let name = opcode_name(code)
