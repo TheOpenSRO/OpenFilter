@@ -1021,8 +1021,12 @@ const pages = {
       }));
       return;
     }
-    const s = await api('/sessions');
-    const rows = s.sessions.filter((r) => matches(needle, [r.username, r.character, r.ip, r.device, r.listener, '#' + r.id, r.bot ? 'bot' : '']));
+    const [s, game] = await Promise.all([api('/sessions'), inGame()]);
+    const where = (r) => {
+      const p = r.character && game && game[r.character.toLowerCase()];
+      return p ? zoneName(p.zone) : '';
+    };
+    const rows = s.sessions.filter((r) => matches(needle, [r.username, r.character, r.ip, r.device, r.listener, '#' + r.id, r.bot ? 'bot' : '', where(r)]));
     $('players-count').textContent = rows.length + ' of ' + s.sessions.length;
     fill('players', grid('sessions', [
       { label: '#', get: (r) => r.id, cls: 'num' },
@@ -1030,14 +1034,8 @@ const pages = {
         label: 'Account', get: (r) => r.username || '',
         show: (r) => (r.username ? playerLink(r.username) : el('span', r.authenticated ? 'logged in' : 'not logged in', 'dim')),
       },
-      { label: 'Character', get: (r) => r.character || '', show: (r) => r.character || el('span', '–', 'dim') },
-      {
-        label: 'Bot', get: (r) => r.bot || '',
-        show: (r) => (r.bot ? el('span', BOT_KINDS[r.bot] || r.bot, 'tag warn') : el('span', '–', 'dim')),
-        title: (r) => (r.bot
-          ? 'This client told the server it runs a bot, and the server accepted it.'
-          : 'This client has not declared a bot. One that hides is not detected.'),
-      },
+      { label: 'Character', get: (r) => r.character || '', show: (r) => characterCell(r, '–') },
+    ].concat(gameColumns(game), [
       { label: 'Address', get: (r) => r.ip, cls: 'mono' },
       {
         label: 'Device', get: (r) => r.device || '', cls: 'mono',
@@ -1049,13 +1047,17 @@ const pages = {
         title: (r) => (r.device ? 'The start of the id this client sent. Connections with the same one are the same installed client.' : 'This client sent no device id.'),
       },
       { label: 'Connected', get: (r) => -r.opened_unix, show: (r) => span(nowUnix() - r.opened_unix), title: (r) => stamp(r.opened_unix) },
-      { label: 'Sent', get: (r) => r.client_bytes, show: (r) => bytes(r.client_bytes), cls: 'num', title: (r) => num(r.client_frames) + ' frames' },
-      { label: 'Received', get: (r) => r.server_bytes, show: (r) => bytes(r.server_bytes), cls: 'num', title: (r) => num(r.server_frames) + ' frames' },
+      {
+        label: 'Traffic', get: (r) => r.client_bytes + r.server_bytes, cls: 'num',
+        show: (r) => bytes(r.client_bytes + r.server_bytes),
+        title: (r) => 'Sent ' + bytes(r.client_bytes) + ' in ' + num(r.client_frames) + ' frames; received '
+          + bytes(r.server_bytes) + ' in ' + num(r.server_frames) + ' frames',
+      },
       {
         label: 'Violations', get: (r) => r.violations, cls: 'num',
         show: (r) => (r.violations ? el('span', num(r.violations), 'bad') : '0'),
       },
-    ], rows, {
+    ]), rows, {
       none: 'No connections.',
       sort: { i: 0, down: true },
       acts: role === 'admin' ? (r, td) => {
@@ -1170,7 +1172,7 @@ const pages = {
   },
 
   async player() {
-    const p = await api('/accounts/' + encodeURIComponent(state.player));
+    const [p, game] = await Promise.all([api('/accounts/' + encodeURIComponent(state.player)), inGame()]);
     const admin = role === 'admin';
     const box = el('div');
 
@@ -1249,15 +1251,18 @@ const pages = {
       now.appendChild(el('h2', 'Connected now'));
       now.appendChild(grid('player-sessions', [
         { label: '#', get: (r) => r.id, cls: 'num' },
-        { label: 'Character', get: (r) => r.character || '', show: (r) => r.character || el('span', 'not in the world', 'dim') },
+        { label: 'Character', get: (r) => r.character || '', show: (r) => characterCell(r, 'not in the world') },
+      ].concat(gameColumns(game), [
         { label: 'Address', get: (r) => r.ip, cls: 'mono' },
         { label: 'Device', get: (r) => r.device || '', show: (r) => r.device || el('span', '–', 'dim'), cls: 'mono' },
-        { label: 'Bot', get: (r) => r.bot || '', show: (r) => (r.bot ? el('span', BOT_KINDS[r.bot] || r.bot, 'tag warn') : el('span', '–', 'dim')) },
         { label: 'Connected', get: (r) => -r.opened_unix, show: (r) => span(nowUnix() - r.opened_unix), title: (r) => stamp(r.opened_unix) },
-        { label: 'Sent', get: (r) => r.client_bytes, show: (r) => bytes(r.client_bytes), cls: 'num' },
-        { label: 'Received', get: (r) => r.server_bytes, show: (r) => bytes(r.server_bytes), cls: 'num' },
+        {
+          label: 'Traffic', get: (r) => r.client_bytes + r.server_bytes, cls: 'num',
+          show: (r) => bytes(r.client_bytes + r.server_bytes),
+          title: (r) => 'Sent ' + bytes(r.client_bytes) + ', received ' + bytes(r.server_bytes),
+        },
         { label: 'Violations', get: (r) => r.violations, cls: 'num', show: (r) => (r.violations ? el('span', num(r.violations), 'bad') : '0') },
-      ], p.sessions, {
+      ]), p.sessions, {
         acts: admin ? (r, td) => {
           td.appendChild(button('Kick', () => confirmThen(
             'End connection #' + r.id + '?', p.account + ' is disconnected and can connect again.', 'Kick',
@@ -2074,6 +2079,59 @@ function openPlayer(name) {
 }
 
 // An account's name as a link to its page.
+// What the game server says of each character online (its level and where
+// it is), by name without regard to case; null without [control] or when the
+// server does not answer: the pages then go without.
+async function inGame() {
+  if (!state.status || !state.status.control) return null;
+  try {
+    const got = await api('/server/players');
+    const by = {};
+    (got.players || []).forEach((p) => { by[String(p.name).toLowerCase()] = p; });
+    return by;
+  } catch (e) {
+    if (e.message === 'signed out') throw e;
+    return null;
+  }
+}
+
+function zoneName(zone) {
+  return String(zone || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+// The Level and Where columns, when the game server answered.
+function gameColumns(game) {
+  if (!game) return [];
+  const of = (r) => (r.character && game[r.character.toLowerCase()]) || null;
+  return [
+    {
+      label: 'Level', cls: 'num',
+      get: (r) => (of(r) ? of(r).level : -1),
+      show: (r) => (of(r) ? String(of(r).level) : el('span', '–', 'dim')),
+    },
+    {
+      label: 'Where',
+      get: (r) => (of(r) ? of(r).zone : ''),
+      show: (r) => (of(r) ? zoneName(of(r).zone) : el('span', '–', 'dim')),
+      title: (r) => (of(r) ? 'Region ' + of(r).region + ' at ' + of(r).x + ', ' + of(r).z : ''),
+    },
+  ];
+}
+
+// A connection's character, with a tag when its client declared a bot the
+// server accepted.
+function characterCell(r, none) {
+  const cell = el('span');
+  cell.appendChild(r.character ? document.createTextNode(r.character) : el('span', none, 'dim'));
+  if (r.bot) {
+    const tag = el('span', BOT_KINDS[r.bot] || r.bot, 'tag warn');
+    tag.title = 'This client told the server it runs a bot, and the server accepted it. One that hides is not detected.';
+    cell.appendChild(document.createTextNode(' '));
+    cell.appendChild(tag);
+  }
+  return cell;
+}
+
 function playerLink(name) {
   const b = button(name, () => openPlayer(name), 'link');
   b.title = 'Everything about this account';

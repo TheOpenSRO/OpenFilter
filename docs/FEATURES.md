@@ -73,6 +73,7 @@ do, not how; nothing here was taken from their code.
 | Feature | State | Notes |
 | --- | --- | --- |
 | Live session list with account names | BUILT | |
+| Each character's level and zone in the session list and on its account's page | BUILT | from the game server's `GET /v1/players` (OpenSRO's `docs/CONTROL_API.md`) with `[control]`, joined by character name; without it the columns are not shown |
 | Alerts to Discord or any webhook: bans, mutes, kicks, GM commands, what the game server reports, or any kinds of event you name | BUILT | `[[alert]]`; events are gathered into at most one post every few seconds; the webhook's address is read from a file and never logged or shown; mentions are switched off, since names and chat are what players typed. A failed post is dropped, not queued |
 | Audit trail: who banned, muted, kicked, reloaded or changed a server rule, and when | BUILT | the newest 1,000 operator actions, apart from the event list and kept across a restart (`audit.json` in the state directory); `GET /api/v1/audit` and its own page |
 | Opcodes shown by name in the traffic list and in violations | BUILT | the names OpenSRO's server code gives them, 540 of them (`tools/opcode_names.py` writes the table from its `Op` constants; the table's head says from which commit). An opcode OpenSRO does not name is shown by number |

@@ -126,8 +126,10 @@ or address. From here you can kick a connection or an account, or ban.
 account or character name, by address (`198.51.100.` finds the range) or by
 PC tag.
 
-The **Bot** column shows a connection the server accepted as a declared bot.
-It only shows bots that say they are bots; it does not detect one that hides.
+With `[control]` set, each character's **Level** and **Where** (its zone)
+come from the game server; hover over the zone for the region and position.
+A tag beside a character shows a bot the server accepted as declared. It
+only shows bots that say they are bots; it does not detect one that hides.
 
 Click an account's name for its own page: where it is connected from, its
 characters, the PCs it has used (a short tag, never the full identifier), its
