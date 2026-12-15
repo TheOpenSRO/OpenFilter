@@ -1,0 +1,543 @@
+# OpenSRO's opcodes by name. Written by tools/opcode_names.py: do not edit.
+# From the Op constants of OpenSRO's server/internal at ac85ab7b17a9.
+# opcode	name	constant	where
+0x0001	login	OpLogin	server/internal/session/login.go
+0x0002	login answer	OpLoginResult	server/internal/session/login.go
+0x0003	register	OpRegister	server/internal/session/register.go
+0x0004	register answer	OpRegisterResult	server/internal/session/register.go
+0x0005	front end theme request	OpFrontEndThemeRequest	server/internal/session/frontendtheme.go
+0x0006	front end theme	OpFrontEndTheme	server/internal/session/frontendtheme.go
+0x0007	server status request	OpServerStatusRequest	server/internal/session/serverstatus.go
+0x0008	server status	OpServerStatus	server/internal/session/serverstatus.go
+0x0009	client packs request	OpClientPacksRequest	server/internal/session/clientpacks.go
+0x000A	client packs	OpClientPacks	server/internal/session/clientpacks.go
+0x000B	device hello	OpDeviceHello	server/internal/session/device.go
+0x000C	bot hello	OpBotHello	server/internal/session/bot.go
+0x000D	bot answer	OpBotAnswer	server/internal/session/bot.go
+0x0010	character list (older clients)	legacyOpCharacterList	server/internal/session/character.go
+0x0011	character list answer (older clients)	legacyOpCharacterListResult	server/internal/session/character.go
+0x0012	character create (older clients)	legacyOpCharacterCreate	server/internal/session/character.go
+0x0013	character create answer (older clients)	legacyOpCharacterCreateResult	server/internal/session/character.go
+0x0014	character delete (older clients)	legacyOpCharacterDelete	server/internal/session/character.go
+0x0015	character delete answer (older clients)	legacyOpCharacterDeleteResult	server/internal/session/character.go
+0x0020	enter world	OpEnterWorld	server/internal/session/world.go
+0x0021	enter world answer	OpEnterWorldResult	server/internal/session/world.go
+0x0022	world move	OpMove	server/internal/session/world.go
+0x0023	world entity entered	OpEntityEntered	server/internal/session/world.go
+0x0024	world entity moved	OpEntityMoved	server/internal/session/world.go
+0x0025	world entity left	OpEntityLeft	server/internal/session/world.go
+0x0026	world change zone	OpChangeZone	server/internal/session/world.go
+0x0027	world change zone answer	OpChangeZoneResult	server/internal/session/world.go
+0x0028	revive	OpRevive	server/internal/session/deadstate.go
+0x0029	revive answer	OpReviveResult	server/internal/session/deadstate.go
+0x0030	inventory list	OpInventoryList	server/internal/session/inventory.go
+0x0031	inventory list answer	OpInventoryListResult	server/internal/session/inventory.go
+0x0032	inventory move	OpInventoryMove	server/internal/session/inventorymove.go
+0x0033	inventory move answer	OpInventoryMoveResult	server/internal/session/inventorymove.go
+0x0040	equipment list	OpEquipmentList	server/internal/session/equipment.go
+0x0041	equipment answer	OpEquipmentResult	server/internal/session/equipment.go
+0x0042	equipment equip	OpEquip	server/internal/session/equipment.go
+0x0043	equipment unequip	OpUnequip	server/internal/session/equipment.go
+0x0044	avatar list	OpAvatarList	server/internal/session/avatarwire.go
+0x0045	avatar list answer	OpAvatarListResult	server/internal/session/avatarwire.go
+0x0050	shop buy	OpShopBuy	server/internal/session/shop.go
+0x0051	shop buy answer	OpShopBuyResult	server/internal/session/shop.go
+0x0052	shop list	OpShopList	server/internal/session/shop.go
+0x0053	shop list answer	OpShopListResult	server/internal/session/shop.go
+0x0054	shop sell	OpShopSell	server/internal/session/shop.go
+0x0055	shop sell answer	OpShopSellResult	server/internal/session/shop.go
+0x0056	storage list	OpStorageList	server/internal/session/storage.go
+0x0057	storage list answer	OpStorageListResult	server/internal/session/storage.go
+0x0058	storage deposit	OpStorageDeposit	server/internal/session/storage.go
+0x0059	storage deposit answer	OpStorageDepositResult	server/internal/session/storage.go
+0x005A	storage withdraw	OpStorageWithdraw	server/internal/session/storage.go
+0x005B	storage withdraw answer	OpStorageWithdrawResult	server/internal/session/storage.go
+0x005C	storage gold	OpStorageGold	server/internal/session/storage.go
+0x005D	storage gold answer	OpStorageGoldResult	server/internal/session/storage.go
+0x0060	combat attack	OpAttack	server/internal/session/combat.go
+0x0061	combat attack answer	OpAttackResult	server/internal/session/combat.go
+0x0062	combat monster damaged	OpMonsterDamaged	server/internal/session/combat.go
+0x0063	combat monster died	OpMonsterDied	server/internal/session/combat.go
+0x0064	combat loot dropped	OpLootDropped	server/internal/session/combat.go
+0x0065	combat monster list	OpMonsterList	server/internal/session/combat.go
+0x0066	combat monster list answer	OpMonsterListResult	server/internal/session/combat.go
+0x0067	combat level up	OpLevelUp	server/internal/session/combat.go
+0x0068	combat berserk	OpBerserk	server/internal/session/combat.go
+0x0069	combat berserk answer	OpBerserkResult	server/internal/session/combat.go
+0x006A	ground item list	OpGroundItemList	server/internal/session/grounditem.go
+0x006B	ground item list answer	OpGroundItemListResult	server/internal/session/grounditem.go
+0x006C	ground item spawned	OpGroundItemSpawned	server/internal/session/grounditem.go
+0x006D	ground item removed	OpGroundItemRemoved	server/internal/session/grounditem.go
+0x006E	ground item owner released	OpGroundItemOwnerReleased	server/internal/session/grounditem.go
+0x006F	ground item pick up	OpPickUp	server/internal/session/grounditem.go
+0x0070	learn skill	OpLearnSkill	server/internal/session/skill.go
+0x0071	learn skill answer	OpLearnSkillResult	server/internal/session/skill.go
+0x0072	use skill	OpUseSkill	server/internal/session/skill.go
+0x0073	skill list	OpSkillList	server/internal/session/skill.go
+0x0074	skill list answer	OpSkillListResult	server/internal/session/skill.go
+0x0075	skill state	OpSkillState	server/internal/session/skill.go
+0x0076	skill state answer	OpSkillStateResult	server/internal/session/skill.go
+0x0077	skill raise mastery	OpRaiseMastery	server/internal/session/skill.go
+0x0078	skill raise mastery answer	OpRaiseMasteryResult	server/internal/session/skill.go
+0x0079	ground item pick up answer	OpPickUpResult	server/internal/session/grounditem.go
+0x007A	repair	OpRepair	server/internal/session/repair.go
+0x007B	repair answer	OpRepairResult	server/internal/session/repair.go
+0x007C	monster moved	OpMonsterMoved	server/internal/session/monstermove.go
+0x007D	monsterstrike monster attacked	OpMonsterAttacked	server/internal/session/monsterstrike.go
+0x007E	combat monster spawned	OpMonsterSpawned	server/internal/session/combat.go
+0x007F	monster motion list	OpMonsterMotionList	server/internal/session/monstermove.go
+0x008A	use item	OpUseItem	server/internal/session/useitem.go
+0x008B	use item answer	OpUseItemResult	server/internal/session/useitem.go
+0x0090	guild create	OpGuildCreate	server/internal/session/guild.go
+0x0091	guild create answer	OpGuildCreateResult	server/internal/session/guild.go
+0x0092	guild join	OpGuildJoin	server/internal/session/guild.go
+0x0093	guild join answer	OpGuildJoinResult	server/internal/session/guild.go
+0x0094	guild leave	OpGuildLeave	server/internal/session/guild.go
+0x0095	guild leave answer	OpGuildLeaveResult	server/internal/session/guild.go
+0x0096	guild info	OpGuildInfo	server/internal/session/guild.go
+0x0097	guild info answer	OpGuildInfoResult	server/internal/session/guild.go
+0x0098	guild points	OpGuildPoints	server/internal/session/guild.go
+0x0099	guild points answer	OpGuildPointsResult	server/internal/session/guild.go
+0x009A	guild level	OpGuildLevel	server/internal/session/guild.go
+0x009B	guild level answer	OpGuildLevelResult	server/internal/session/guild.go
+0x00A5	chat send	OpChatSend	server/internal/session/chat.go
+0x00A6	chat update	OpChatUpdate	server/internal/session/chat.go
+0x00A7	chat answer	OpChatResult	server/internal/session/chat.go
+0x00A8	chat global	OpChatGlobal	server/internal/session/chat.go
+0x00B1	quest log	OpLog	server/internal/quest/wire.go
+0x00B5	aoi monster left	OpMonsterLeft	server/internal/session/aoi.go
+0x00B6	npc spawn npc facing unknown	OpNpcFacingUnknown	server/internal/npcspawn/wire.go
+0x00B7	playerview player zone notice	OpPlayerZoneNotice	server/internal/session/playerview.go
+0x00B8	unstuck	OpUnstuck	server/internal/session/unstuck.go
+0x00B9	unstuck answer	OpUnstuckResult	server/internal/session/unstuck.go
+0x00BA	testnpc npc shop def	OpNpcShopDef	server/internal/testnpc/testnpc.go
+0x00BB	testnpc npc shop goods	OpNpcShopGoods	server/internal/testnpc/testnpc.go
+0x00BC	job info	OpJobInfo	server/internal/jobs/wire.go
+0x00BD	testnpc npc action def	OpNpcActionDef	server/internal/testnpc/testnpc.go
+0x00BE	testnpc npc action	OpNpcAction	server/internal/testnpc/testnpc.go
+0x00BF	fgwreset timers reset	OpTimersReset	server/internal/session/fgwreset.go
+0x00C0	duel challenge	OpDuelChallenge	server/internal/session/duel.go
+0x00C1	duel challenge answer	OpDuelChallengeResult	server/internal/session/duel.go
+0x00C2	duel invite	OpDuelInvite	server/internal/session/duel.go
+0x00C3	duel respond	OpDuelRespond	server/internal/session/duel.go
+0x00C4	duel respond answer	OpDuelRespondResult	server/internal/session/duel.go
+0x00C5	duel started	OpDuelStarted	server/internal/session/duel.go
+0x00C6	duel declined	OpDuelDeclined	server/internal/session/duel.go
+0x00C7	duel attack	OpDuelAttack	server/internal/session/duel.go
+0x00C8	duel attack answer	OpDuelAttackResult	server/internal/session/duel.go
+0x00C9	duel opponent damaged	OpDuelOpponentDamaged	server/internal/session/duel.go
+0x00CA	duel ended	OpDuelEnded	server/internal/session/duel.go
+0x00D0	mall chest list	OpChestList	server/internal/mall/chest.go
+0x00D1	mall chest list answer	OpChestListResult	server/internal/mall/chest.go
+0x00D2	mall chest take	OpChestTake	server/internal/mall/chest.go
+0x00D3	mall chest take answer	OpChestTakeResult	server/internal/mall/chest.go
+0x00D4	mall chest log	OpChestLog	server/internal/mall/chest.go
+0x00D5	mall chest log answer	OpChestLogResult	server/internal/mall/chest.go
+0x00D6	mall chest received	OpChestReceived	server/internal/mall/chest.go
+0x00D8	loginnotice big notice	OpBigNotice	server/internal/session/loginnotice.go
+0x00E0	letter block list	OpBlockList	server/internal/session/letter.go
+0x00EE	character stats	OpCharacterStats	server/internal/session/stats.go
+0x00EF	character stats answer	OpCharacterStatsResult	server/internal/session/stats.go
+0x00F0	spend stat points	OpSpendStatPoints	server/internal/session/stats.go
+0x00F1	gm command	OpGMCommand	server/internal/session/gm.go
+0x00F2	gm command answer	OpGMCommandResult	server/internal/session/gm.go
+0x00F3	teleport use	OpTeleportUse	server/internal/session/teleport.go
+0x00F4	teleport answer	OpTeleportResult	server/internal/session/teleport.go
+0x00F5	buff start	OpBuffStart	server/internal/session/buffs.go
+0x00F6	buff end	OpBuffEnd	server/internal/session/buffs.go
+0x00F7	buff cancel	OpBuffCancel	server/internal/session/buffs.go
+0x00F8	buffs skill move	OpSkillMove	server/internal/session/buffs.go
+0x00F9	buffs self id	OpSelfID	server/internal/session/buffs.go
+0x00FA	friendlycast skill cast	OpSkillCast	server/internal/session/friendlycast.go
+0x00FB	item info more	OpItemInfoMore	server/internal/session/iteminfomore.go
+0x00FC	ping	OpPing	server/internal/session/ping.go
+0x00FD	ping echo	OpPingEcho	server/internal/session/ping.go
+0x00FE	scroll reverse saved	OpReverseSaved	server/internal/session/scroll838.go
+0x00FF	scroll reverse saved answer	OpReverseSavedResult	server/internal/session/scroll838.go
+0x0104	composite use	OpCompositeUse	server/internal/session/composite.go
+0x0105	composite use answer	OpCompositeUseResult	server/internal/session/composite.go
+0x0106	composite list	OpCompositeList	server/internal/session/composite.go
+0x0107	composite state	OpCompositeState	server/internal/session/composite.go
+0x0108	composite end	OpCompositeEnd	server/internal/session/composite.go
+0x0110	unique notice	OpUniqueNotice	server/internal/session/uniquenotice.go
+0x0111	recall designate	OpRecallDesignate	server/internal/session/recall.go
+0x0112	recall designate answer	OpRecallDesignateResult	server/internal/session/recall.go
+0x0113	alchemy	OpAlchemy	server/internal/session/alchemy.go
+0x0114	alchemy reinforce answer	OpAlchemyReinforceResult	server/internal/session/alchemy.go
+0x0115	alchemy stone answer	OpAlchemyStoneResult	server/internal/session/alchemy.go
+0x0116	auto potion config	OpAutoPotionConfig	server/internal/session/autopotion.go
+0x0117	auto potion load	OpAutoPotionLoad	server/internal/session/autopotion.go
+0x0118	jobpvp player struck	OpPlayerStruck	server/internal/session/jobpvp.go
+0x0120	character lock status	OpCharLockStatus	server/internal/session/characterlock.go
+0x0121	character lock reply	OpCharLockReply	server/internal/session/characterlock.go
+0x0122	character lock create	OpCharLockCreate	server/internal/session/characterlock.go
+0x0123	character lock verify	OpCharLockVerify	server/internal/session/characterlock.go
+0x0124	character lock remove	OpCharLockRemove	server/internal/session/characterlock.go
+0x0130	crest get	OpCrestGet	server/internal/session/crest.go
+0x0131	crest data	OpCrestData	server/internal/session/crest.go
+0x0138	service scroll service line	OpServiceLine	server/internal/session/servicescroll.go
+0x0139	service scroll rename	OpRename	server/internal/session/servicescroll.go
+0x013A	service scroll rename answer	OpRenameResult	server/internal/session/servicescroll.go
+0x013B	service scroll plate colours	OpPlateColours	server/internal/session/servicescroll.go
+0x01A8	title scroll custom title	OpCustomTitle	server/internal/session/titlescroll.go
+0x2001	retail gateway identity	OpIdentity	server/internal/retailgw/wire.go
+0x2002	retail gateway keep alive	OpKeepAlive	server/internal/retailgw/login_client.go
+0x2322	gateway login captcha challenge	OpGatewayLoginIBUVChallenge	server/internal/proto/opcodes.go
+0x300A	logout done	OpLogoutDone	server/internal/session/logout.go
+0x3012	arrival ready to play	OpReadyToPlay	server/internal/session/arrival.go
+0x3015	npc spawn single spawn	OpSingleSpawn	server/internal/npcspawn/wire.go
+0x3016	npc spawn single despawn	OpSingleDespawn	server/internal/npcspawn/wire.go
+0x3017	npc spawn group begin	OpGroupBegin	server/internal/npcspawn/wire.go
+0x3018	npc spawn group end	OpGroupEnd	server/internal/npcspawn/wire.go
+0x3019	npc spawn group data	OpGroupData	server/internal/npcspawn/wire.go
+0x3020	celestial position	OpCelestialPosition	server/internal/session/celestial.go
+0x3027	celestial update	OpCelestialUpdate	server/internal/session/celestial.go
+0x3036	ground item pick up motion	OpPickUpMotion	server/internal/session/grounditem.go
+0x3038	equip broadcast	OpEquipBroadcast	server/internal/session/equip_broadcast.go
+0x3039	unequip broadcast	OpUnequipBroadcast	server/internal/session/equip_broadcast.go
+0x3040	pet or mount item state	OpItemState	server/internal/cos/wire.go
+0x3041	job suit strip start	OpStripStart	server/internal/session/jobsuit.go
+0x3042	job suit strip cancel	OpStripCancel	server/internal/session/jobsuit.go
+0x304E	charmsg character info	OpCharInfo	server/internal/charmsg/charmsg.go
+0x3052	combat durability changed	OpDurabilityChanged	server/internal/session/combat_durability.go
+0x3054	combat levelup level up effect	OpLevelUpEffect	server/internal/session/combat_levelup.go
+0x3056	charmsg exp gain	OpExpGain	server/internal/charmsg/charmsg.go
+0x3057	object status	OpObjectStatus	server/internal/session/status.go
+0x305C	useitem effect item use effect	OpItemUseEffect	server/internal/session/useitem_effect.go
+0x3065	party info	OpInfo	server/internal/party/wire.go
+0x3068	party item notice	OpItemNotice	server/internal/party/itemnotice.go
+0x306E	party match answer	OpMatchAnswer	server/internal/party/wire.go
+0x3078	avatar item state notice	OpItemStateNotice	server/internal/session/avatarwire.go
+0x3080	exchange request box	OpRequestBox	server/internal/session/exchange.go
+0x3085	exchange started	OpExchangeStarted	server/internal/session/exchange.go
+0x3086	exchange confirmed	OpExchangeConfirmed	server/internal/session/exchange.go
+0x3087	exchange done	OpExchangeDone	server/internal/session/exchange.go
+0x3088	exchange closed	OpExchangeClosed	server/internal/session/exchange.go
+0x3089	exchange update	OpExchangeUpdate	server/internal/session/exchange.go
+0x308C	exchange offer	OpExchangeOffer	server/internal/session/exchange.go
+0x3091	emote	OpEmote	server/internal/session/emote.go
+0x30B7	stall event	OpStallEvent	server/internal/session/stall.go
+0x30B8	stall appear	OpStallAppear	server/internal/session/stall.go
+0x30B9	stall gone	OpStallGone	server/internal/session/stall.go
+0x30BB	stall renamed	OpStallRenamed	server/internal/session/stall.go
+0x30BF	motion state change	OpStateChange	server/internal/session/motion.go
+0x30C8	pet or mount data	OpCOSData	server/internal/cos/wire.go
+0x30C9	pet or mount update	OpCOSUpdate	server/internal/cos/wire.go
+0x30CA	pet or mount owner state	OpCOSOwnerState	server/internal/cos/wire.go
+0x30CD	free pvp pk penalty	OpPKPenalty	server/internal/session/freepvp.go
+0x30CE	free pvp pk daily	OpPKDaily	server/internal/session/freepvp.go
+0x30CF	job suit job lock end	OpJobLockEnd	server/internal/session/jobsuit.go
+0x30D0	cosride speed change	OpSpeedChange	server/internal/session/cosride.go
+0x30D3	free pvp pk total	OpPKTotal	server/internal/session/freepvp.go
+0x30D4	quest talk answer alt	OpTalkAnswerAlt	server/internal/quest/wire.go
+0x30D5	quest update	OpUpdate	server/internal/quest/wire.go
+0x30D6	quest mark	OpMark	server/internal/quest/wire.go
+0x30D7	quest unmark	OpUnmark	server/internal/quest/wire.go
+0x30DF	title scroll hwan level	OpHwanLevel	server/internal/session/titlescroll.go
+0x30E0	specialty trade prices	OpTradePrices	server/internal/session/specialtytrade.go
+0x30E6	job exp	OpJobExp	server/internal/jobs/wire.go
+0x30E7	specialty trade leash	OpTradeLeash	server/internal/session/specialtytrade.go
+0x30E8	specialty trade scale	OpTradeScale	server/internal/session/specialtytrade.go
+0x30EC	quest event message	OpEventMessage	server/internal/quest/wire.go
+0x30EF	guild war state	OpGuildWarState	server/internal/session/guildwar.go
+0x30FF	entity guild update	OpEntityGuildUpdate	server/internal/session/guildplate.go
+0x3100	guild object left	OpObjectLeft	server/internal/guild/wire.go
+0x3101	guild block chunk	OpBlockChunk	server/internal/guild/wire.go
+0x3102	guild union info	OpUnionInfo	server/internal/guild/union.go
+0x3109	guild hostile list	OpHostileList	server/internal/guild/war_rules.go
+0x3120	gacha announce	OpGachaAnnounce	server/internal/session/gacha.go
+0x3153	mall silk	OpSilk	server/internal/mall/chest.go
+0x3154	mall silk change	OpSilkChange	server/internal/mall/chest.go
+0x315C	composite buff item start	OpBuffItemStart	server/internal/session/compositeextra.go
+0x315D	composite buff item refresh	OpBuffItemRefresh	server/internal/session/compositeextra.go
+0x315E	composite buff item end	OpBuffItemEnd	server/internal/session/compositeextra.go
+0x3201	ammo count	OpAmmoCount	server/internal/session/ammo.go
+0x3204	skill withdraw window	OpSkillWithdrawWindow	server/internal/session/skillwithdraw.go
+0x3206	gold time	OpGoldTime	server/internal/session/goldtime.go
+0x320C	timed job push	OpTimedJobPush	server/internal/proto/opcodes.go
+0x3253	guild storage begin	OpGuildStorageBegin	server/internal/session/guildstorage.go
+0x3254	guild storage end	OpGuildStorageEnd	server/internal/session/guildstorage.go
+0x3255	guild storage data	OpGuildStorageData	server/internal/session/guildstorage.go
+0x3256	guild nickname update	OpGuildNicknameUpdate	server/internal/session/guildplate.go
+0x3257	guild crest update	OpGuildCrestUpdate	server/internal/session/crest.go
+0x3303	friend answer	OpFriendAnswer	server/internal/session/friend.go
+0x3305	friend list	OpFriendList	server/internal/session/friend.go
+0x3405	restriction	OpRestriction	server/internal/session/restriction.go
+0x347F	academy match join answer	OpAcademyMatchJoinAnswer	server/internal/proto/opcodes.go
+0x34A7	avatar enchant	OpAvatarEnchant	server/internal/session/avatarwire.go
+0x34A8	avatar enchant answer	OpAvatarEnchantResult	server/internal/session/avatarwire.go
+0x34A9	avatar grant	OpAvatarGrant	server/internal/session/avatarwire.go
+0x34AA	avatar grant answer	OpAvatarGrantResult	server/internal/session/avatarwire.go
+0x34B3	guild block begin	OpBlockBegin	server/internal/guild/wire.go
+0x34B4	guild block end	OpBlockEnd	server/internal/guild/wire.go
+0x34BF	gold time pause	OpGoldTimePause	server/internal/session/goldtime.go
+0x34D5	safe trade	OpSafeTrade	server/internal/session/safetrade.go
+0x3514	quest reward window	OpRewardWindow	server/internal/quest/wire.go
+0x351E	event zone state	OpEventZoneState	server/internal/proto/opcodes.go
+0x3864	party event	OpEvent	server/internal/party/wire.go
+0x38F5	guild update	OpUpdate	server/internal/guild/wire.go
+0x3908	guild vote update	OpVoteUpdate	server/internal/session/guildvote.go
+0x3B07	friend messenger push	OpMessengerPush	server/internal/session/friend.go
+0x3C80	academy update	OpAcademyUpdate	server/internal/proto/opcodes.go
+0x3C81	academy info	OpAcademyInfo	server/internal/proto/opcodes.go
+0x3C82	academy save buff	OpAcademySaveBuff	server/internal/proto/opcodes.go
+0x3C86	academy save buff time	OpAcademySaveBuffTime	server/internal/proto/opcodes.go
+0x3C87	academy reserve buff time	OpAcademyReserveBuffTime	server/internal/proto/opcodes.go
+0x5000	handshake request	OpHandshakeRequest	server/internal/proto/opcodes.go
+0x600D	retail gateway massive	OpMassive	server/internal/retailgw/wire.go
+0x6100	gateway patch request	OpGatewayPatchRequest	server/internal/proto/opcodes.go
+0x6101	gateway shard list request	OpGatewayShardListRequest	server/internal/proto/opcodes.go
+0x6102	gateway login	OpGatewayLogin	server/internal/session/loginack.go
+0x6103	agent login auth request	OpAgentLoginAuthRequest	server/internal/proto/opcodes.go
+0x6106	gateway shard list ping request	OpGatewayShardListPingRequest	server/internal/proto/opcodes.go
+0x6323	gateway login captcha confirm request	OpGatewayLoginIBUVConfirmRequest	server/internal/proto/opcodes.go
+0x7001	lobby start	OpStart	server/internal/session/lobby.go
+0x7005	logout request	OpLogoutRequest	server/internal/proto/opcodes.go
+0x7006	logout cancel	OpLogoutCancel	server/internal/session/logout.go
+0x7007	lobby	OpLobby	server/internal/session/lobby.go
+0x7021	movement request	OpMovementRequest	server/internal/proto/opcodes.go
+0x7023	movement stop request	OpMovementStopRequest	server/internal/session/destmove.go
+0x7024	movement turn request	OpMovementTurnRequest	server/internal/session/destmove.go
+0x7030	guild recall ask	OpRecallAsk	server/internal/session/guildrecall.go
+0x7031	guild recall answer	OpRecallAnswer	server/internal/session/guildrecall.go
+0x7034	item move	OpItemMove	server/internal/session/itemop.go
+0x7045	npc talk select	OpSelect	server/internal/npctalk/wire.go
+0x7046	npc talk open	OpOpen	server/internal/npctalk/wire.go
+0x704B	npc talk end	OpEnd	server/internal/npctalk/wire.go
+0x704F	motion request	OpMotionRequest	server/internal/session/motion.go
+0x7050	increase str request	OpIncreaseStrRequest	server/internal/proto/opcodes.go
+0x7051	increase int request	OpIncreaseIntRequest	server/internal/proto/opcodes.go
+0x705A	teleport use	OpTeleportUse	server/internal/proto/opcodes.go
+0x705B	scroll cancel	OpScrollCancel	server/internal/session/scroll.go
+0x7060	party create	OpCreate	server/internal/party/wire.go
+0x7061	party leave	OpLeave	server/internal/party/wire.go
+0x7062	party invite	OpInvite	server/internal/party/wire.go
+0x7063	party kick	OpKick	server/internal/party/wire.go
+0x7069	party match register	OpMatchRegister	server/internal/party/wire.go
+0x706A	party match change	OpMatchChange	server/internal/party/wire.go
+0x706B	party match delete	OpMatchDelete	server/internal/party/wire.go
+0x706C	party match list	OpMatchList	server/internal/party/wire.go
+0x706D	party match join	OpMatchJoin	server/internal/party/wire.go
+0x7074	trace character action request	OpCharacterActionRequest	server/internal/session/trace.go
+0x7081	exchange request	OpExchangeRequest	server/internal/session/exchange.go
+0x7082	exchange confirm	OpExchangeConfirm	server/internal/session/exchange.go
+0x7083	exchange approve	OpExchangeApprove	server/internal/session/exchange.go
+0x7084	exchange cancel	OpExchangeCancel	server/internal/session/exchange.go
+0x70A7	berserk request	OpBerserkRequest	server/internal/proto/opcodes.go
+0x70B1	stall open	OpStallOpen	server/internal/session/stall.go
+0x70B2	stall close	OpStallClose	server/internal/session/stall.go
+0x70B3	stall enter	OpStallEnter	server/internal/session/stall.go
+0x70B4	stall buy	OpStallBuy	server/internal/session/stall.go
+0x70B5	stall leave	OpStallLeave	server/internal/session/stall.go
+0x70B6	stall unused	OpStallUnused	server/internal/session/stall.go
+0x70BA	stall update	OpStallUpdate	server/internal/session/stall.go
+0x70C5	pet or mount command	OpCOSCommand	server/internal/cos/wire.go
+0x70C6	pet or mount terminate	OpCOSTerminate	server/internal/cos/wire.go
+0x70CB	pet or mount ride	OpCOSRide	server/internal/cos/wire.go
+0x70D4	quest talk answer	OpTalkAnswer	server/internal/quest/wire.go
+0x70D8	quest claim	OpClaim	server/internal/quest/wire.go
+0x70D9	quest abandon	OpAbandon	server/internal/quest/wire.go
+0x70E1	jobs join	OpJoin	server/internal/jobs/wire.go
+0x70E2	jobs withdraw	OpWithdraw	server/internal/jobs/wire.go
+0x70E3	jobs alias	OpAlias	server/internal/jobs/wire.go
+0x70E4	jobs ranking	OpRanking	server/internal/jobs/wire.go
+0x70E5	jobs reward	OpReward	server/internal/jobs/wire.go
+0x70E6	prev job	OpPrevJob	server/internal/jobs/wire.go
+0x70F0	guild create	OpCreate	server/internal/guild/wire.go
+0x70F1	guild disband	OpDisband	server/internal/guild/wire.go
+0x70F2	guild leave	OpLeave	server/internal/guild/wire.go
+0x70F3	guild invite	OpInvite	server/internal/guild/wire.go
+0x70F4	guild expel	OpExpel	server/internal/guild/wire.go
+0x70F9	guild notice	OpNotice	server/internal/guild/wire_manage.go
+0x70FA	guild level up	OpLevelUp	server/internal/guild/wire_manage.go
+0x70FB	guild union request	OpUnionRequest	server/internal/guild/union844.go
+0x70FC	guild union leave	OpUnionLeave	server/internal/guild/union844.go
+0x70FD	guild union expel	OpUnionExpel	server/internal/guild/union844.go
+0x7103	guild hand over	OpHandOver	server/internal/guild/wire_manage.go
+0x7104	guild permission	OpPermission	server/internal/guild/wire_manage.go
+0x7105	guild vote start	OpVoteStart	server/internal/session/guildvote.go
+0x7106	guild vote state	OpVoteState	server/internal/session/guildvote.go
+0x7107	guild vote ballot	OpVoteBallot	server/internal/session/guildvote.go
+0x7110	guild war declare	OpWarDeclare	server/internal/guild/war_rules.go
+0x7112	guild war end	OpWarEnd	server/internal/guild/war_rules.go
+0x7113	guild war claim	OpWarClaim	server/internal/guild/war_rules.go
+0x7114	guild war ask	OpWarAsk	server/internal/guild/war_rules.go
+0x7116	pet or mount unsummon	OpCOSUnsummon	server/internal/cos/wire.go
+0x7117	pet or mount name	OpCOSName	server/internal/cos/wire.go
+0x7118	gacha play	OpGachaPlay	server/internal/session/gacha.go
+0x7119	gacha exchange	OpGachaExchange	server/internal/session/gacha.go
+0x711A	mall history	OpHistory	server/internal/mall/history.go
+0x7121	mall open	OpOpen	server/internal/mall/chest.go
+0x7158	auto potion save	OpAutoPotionSave	server/internal/session/autopotion.go
+0x7160	composite avatar stall use	OpAvatarStallUse	server/internal/session/compositeextra.go
+0x7168	item buyback	OpItemBuyback	server/internal/session/itemop.go
+0x7202	skill withdraw	OpSkillWithdraw	server/internal/session/skillwithdraw.go
+0x7203	skill mastery withdraw	OpMasteryWithdraw	server/internal/session/skillwithdraw.go
+0x7250	guild storage open	OpGuildStorageOpen	server/internal/session/guildstorage.go
+0x7251	guild storage close	OpGuildStorageClose	server/internal/session/guildstorage.go
+0x7252	guild storage list	OpGuildStorageList	server/internal/session/guildstorage.go
+0x7256	guild grant name	OpGuildGrantName	server/internal/session/guildplate.go
+0x7258	guild donate	OpDonate	server/internal/guild/wire_manage.go
+0x7302	friend ask	OpFriendAsk	server/internal/session/friend.go
+0x7304	friend delete	OpFriendDelete	server/internal/session/friend.go
+0x7308	letter read	OpLetterRead	server/internal/session/letter.go
+0x7309	letter send	OpLetterSend	server/internal/session/letter.go
+0x730A	letter delete	OpLetterDelete	server/internal/session/letter.go
+0x730B	letter list	OpLetterList	server/internal/session/letter.go
+0x730C	letter multi	OpLetterMulti	server/internal/session/letter.go
+0x730D	letter whisper block	OpWhisperBlock	server/internal/session/letter.go
+0x7420	pet or mount setting	OpCOSSetting	server/internal/cos/wire.go
+0x7461	stall net search	OpStallNetSearch	server/internal/session/stallnet.go
+0x7462	stall net leave	OpStallNetLeave	server/internal/session/stallnet.go
+0x7463	stall net buy	OpStallNetBuy	server/internal/session/stallnet.go
+0x7470	academy open request	OpAcademyOpenRequest	server/internal/proto/opcodes.go
+0x7471	academy disband request	OpAcademyDisbandRequest	server/internal/proto/opcodes.go
+0x7472	academy invite request	OpAcademyInviteRequest	server/internal/proto/opcodes.go
+0x7473	academy ban request	OpAcademyBanRequest	server/internal/proto/opcodes.go
+0x7474	academy leave request	OpAcademyLeaveRequest	server/internal/proto/opcodes.go
+0x7475	academy graduation request	OpAcademyGraduationRequest	server/internal/proto/opcodes.go
+0x7476	academy force graduation request	OpAcademyForceGradRequest	server/internal/proto/opcodes.go
+0x7477	academy notice request	OpAcademyNoticeRequest	server/internal/proto/opcodes.go
+0x7478	academy honor rank request	OpAcademyHonorRankRequest	server/internal/proto/opcodes.go
+0x747A	academy match entry	OpAcademyMatchEntry	server/internal/proto/opcodes.go
+0x747B	academy match correct	OpAcademyMatchCorrect	server/internal/proto/opcodes.go
+0x747C	academy match delete	OpAcademyMatchDelete	server/internal/proto/opcodes.go
+0x747D	academy match list	OpAcademyMatchList	server/internal/proto/opcodes.go
+0x747E	academy match join	OpAcademyMatchJoin	server/internal/proto/opcodes.go
+0x7483	academy buff transfer	OpAcademyBuffTransfer	server/internal/proto/opcodes.go
+0x74D4	specialty trade info	OpTradeInfo	server/internal/session/specialtytrade.go
+0x7501	guild gp history	OpGPHistory	server/internal/session/guildgphistory.go
+0x7515	quest take reward	OpTakeReward	server/internal/quest/wire.go
+0x7516	free pvp	OpFreePvP	server/internal/session/freepvp.go
+0x7519	party recall list	OpPartyRecallList	server/internal/proto/opcodes.go
+0x751A	party recall summon	OpPartyRecallSummon	server/internal/proto/opcodes.go
+0x751C	party recall answer	OpPartyRecallAnswer	server/internal/proto/opcodes.go
+0x751D	instance exit	OpInstanceExit	server/internal/proto/opcodes.go
+0x9000	handshake accept	OpHandshakeAccept	server/internal/proto/opcodes.go
+0xA100	gateway patch answer	OpGatewayPatchAck	server/internal/proto/opcodes.go
+0xA101	gateway shard list answer	OpGatewayShardListAck	server/internal/proto/opcodes.go
+0xA102	gateway login answer	OpGatewayLoginAck	server/internal/session/loginack.go
+0xA103	agent login auth answer	OpAgentLoginAuthAck	server/internal/proto/opcodes.go
+0xA106	gateway shard list ping answer	OpGatewayShardListPingAck	server/internal/proto/opcodes.go
+0xA323	gateway login captcha confirm answer	OpGatewayLoginIBUVConfirmAck	server/internal/proto/opcodes.go
+0xB001	lobby start answer	OpStartResult	server/internal/session/lobby.go
+0xB005	logout response	OpLogoutResponse	server/internal/proto/opcodes.go
+0xB006	logout cancel response	OpLogoutCancelResponse	server/internal/session/logout.go
+0xB007	lobby answer	OpLobbyResult	server/internal/session/lobby.go
+0xB021	movement response	OpMovementResponse	server/internal/proto/opcodes.go
+0xB023	movement stop	OpMovementStop	server/internal/session/destmove.go
+0xB024	movement turn	OpMovementTurn	server/internal/session/destmove.go
+0xB031	guild recall answer answer	OpRecallAnswerResult	server/internal/session/guildrecall.go
+0xB034	item move answer	OpItemMoveResult	server/internal/session/itemop.go
+0xB045	npc talk select answer	OpSelectResult	server/internal/npctalk/wire.go
+0xB046	npc talk open answer	OpOpenResult	server/internal/npctalk/wire.go
+0xB04B	npc talk end answer	OpEndResult	server/internal/npctalk/wire.go
+0xB050	increase str answer	OpIncreaseStrAck	server/internal/proto/opcodes.go
+0xB051	increase int answer	OpIncreaseIntAck	server/internal/proto/opcodes.go
+0xB05A	teleport use answer	OpTeleportUseAck	server/internal/proto/opcodes.go
+0xB05B	scroll cancel answer	OpScrollCancelResult	server/internal/session/scroll.go
+0xB060	party create answer	OpCreateAck	server/internal/party/wire.go
+0xB062	party invite answer	OpInviteAck	server/internal/party/wire.go
+0xB067	party join answer	OpJoinAck	server/internal/party/wire.go
+0xB069	party match register answer	OpMatchRegAck	server/internal/party/wire.go
+0xB06A	party match change answer	OpMatchChgAck	server/internal/party/wire.go
+0xB06B	party match delete answer	OpMatchDelAck	server/internal/party/wire.go
+0xB06C	party match list answer	OpMatchListAck	server/internal/party/wire.go
+0xB06D	party match join answer	OpMatchJoinAck	server/internal/party/wire.go
+0xB074	trace character action response	OpCharacterActionResponse	server/internal/session/trace.go
+0xB081	exchange request answer	OpExchangeRequestResult	server/internal/session/exchange.go
+0xB082	exchange confirm answer	OpExchangeConfirmResult	server/internal/session/exchange.go
+0xB083	exchange approve answer	OpExchangeApproveResult	server/internal/session/exchange.go
+0xB084	exchange cancel answer	OpExchangeCancelResult	server/internal/session/exchange.go
+0xB0A7	berserk response	OpBerserkResponse	server/internal/proto/opcodes.go
+0xB0B1	stall open answer	OpStallOpenResult	server/internal/session/stall.go
+0xB0B2	stall close answer	OpStallCloseResult	server/internal/session/stall.go
+0xB0B3	stall enter answer	OpStallEnterResult	server/internal/session/stall.go
+0xB0B4	stall buy answer	OpStallBuyResult	server/internal/session/stall.go
+0xB0B5	stall leave answer	OpStallLeaveResult	server/internal/session/stall.go
+0xB0BA	stall update answer	OpStallUpdateResult	server/internal/session/stall.go
+0xB0C5	pet or mount command answer	OpCOSCommandAck	server/internal/cos/wire.go
+0xB0C6	pet or mount terminate answer	OpCOSTermAck	server/internal/cos/wire.go
+0xB0CB	pet or mount ride answer	OpCOSRideAck	server/internal/cos/wire.go
+0xB0D8	quest claim answer	OpClaimResult	server/internal/quest/wire.go
+0xB0D9	quest abandon answer	OpAbandonResult	server/internal/quest/wire.go
+0xB0E1	jobs join answer	OpJoinResult	server/internal/jobs/wire.go
+0xB0E2	jobs withdraw answer	OpWithdrawAck	server/internal/jobs/wire.go
+0xB0E3	jobs alias answer	OpAliasResult	server/internal/jobs/wire.go
+0xB0E4	jobs ranking answer	OpRankingResult	server/internal/jobs/wire.go
+0xB0E5	jobs reward answer	OpRewardResult	server/internal/jobs/wire.go
+0xB0E6	prev job answer	OpPrevJobResult	server/internal/jobs/wire.go
+0xB0F0	guild create answer	OpCreateResult	server/internal/guild/wire.go
+0xB0F1	guild disband answer	OpDisbandResult	server/internal/guild/wire.go
+0xB0F2	guild leave answer	OpLeaveResult	server/internal/guild/wire.go
+0xB0F3	guild invite answer	OpInviteResult	server/internal/guild/wire.go
+0xB0F4	guild expel answer	OpExpelResult	server/internal/guild/wire.go
+0xB0F8	guild join answer	OpJoinResult	server/internal/guild/wire.go
+0xB0F9	guild notice answer	OpNoticeResult	server/internal/guild/wire_manage.go
+0xB0FA	guild level up answer	OpLevelUpResult	server/internal/guild/wire_manage.go
+0xB0FB	guild union request answer	OpUnionRequestResult	server/internal/guild/union844.go
+0xB0FC	guild union leave answer	OpUnionLeaveResult	server/internal/guild/union844.go
+0xB0FD	guild union expel answer	OpUnionExpelResult	server/internal/guild/union844.go
+0xB103	guild hand over answer	OpHandOverResult	server/internal/guild/wire_manage.go
+0xB104	guild permission answer	OpPermissionResult	server/internal/guild/wire_manage.go
+0xB105	guild vote start answer	OpVoteStartResult	server/internal/session/guildvote.go
+0xB106	guild vote state answer	OpVoteStateResult	server/internal/session/guildvote.go
+0xB107	guild vote ballot answer	OpVoteBallotResult	server/internal/session/guildvote.go
+0xB110	guild war declare answer	OpWarDeclareR	server/internal/guild/war_rules.go
+0xB112	guild war end answer	OpWarEndR	server/internal/guild/war_rules.go
+0xB113	guild war claim answer	OpWarClaimR	server/internal/guild/war_rules.go
+0xB114	guild war ask answer	OpWarAskR	server/internal/guild/war_rules.go
+0xB116	pet or mount unsummon answer	OpCOSUnsumAck	server/internal/cos/wire.go
+0xB117	pet or mount name answer	OpCOSNameAck	server/internal/cos/wire.go
+0xB118	gacha play answer	OpGachaPlayResult	server/internal/session/gacha.go
+0xB119	gacha exchange answer	OpGachaExchangeResult	server/internal/session/gacha.go
+0xB11A	mall history answer	OpHistoryResult	server/internal/mall/history.go
+0xB121	mall open answer	OpOpenResult	server/internal/mall/chest.go
+0xB160	composite avatar stall answer	OpAvatarStallAck	server/internal/session/compositeextra.go
+0xB168	item buyback fail	OpItemBuybackFail	server/internal/session/itemop.go
+0xB202	skill withdraw answer	OpSkillWithdrawResult	server/internal/session/skillwithdraw.go
+0xB203	skill mastery withdraw answer	OpMasteryWithdrawResult	server/internal/session/skillwithdraw.go
+0xB250	guild storage open answer	OpGuildStorageOpenResult	server/internal/session/guildstorage.go
+0xB251	guild storage close answer	OpGuildStorageCloseResult	server/internal/session/guildstorage.go
+0xB252	guild storage list answer	OpGuildStorageListResult	server/internal/session/guildstorage.go
+0xB256	guild grant name answer	OpGuildGrantNameResult	server/internal/session/guildplate.go
+0xB258	guild donate answer	OpDonateResult	server/internal/guild/wire_manage.go
+0xB302	friend ask failed	OpFriendAskFailed	server/internal/session/friend.go
+0xB304	friend delete answer	OpFriendDeleteResult	server/internal/session/friend.go
+0xB308	letter read answer	OpLetterReadResult	server/internal/session/letter.go
+0xB309	letter send answer	OpLetterSendResult	server/internal/session/letter.go
+0xB30A	letter delete answer	OpLetterDeleteResult	server/internal/session/letter.go
+0xB30B	letter list answer	OpLetterListResult	server/internal/session/letter.go
+0xB30C	letter multi answer	OpLetterMultiResult	server/internal/session/letter.go
+0xB30D	letter whisper block answer	OpWhisperBlockResult	server/internal/session/letter.go
+0xB420	pet or mount setting answer	OpCOSSettingAck	server/internal/cos/wire.go
+0xB461	stall net search answer	OpStallNetSearchResult	server/internal/session/stallnet.go
+0xB462	stall net leave answer	OpStallNetLeaveResult	server/internal/session/stallnet.go
+0xB463	stall net buy answer	OpStallNetBuyResult	server/internal/session/stallnet.go
+0xB470	academy open answer	OpAcademyOpenAck	server/internal/proto/opcodes.go
+0xB471	academy disband answer	OpAcademyDisbandAck	server/internal/proto/opcodes.go
+0xB472	academy invite answer	OpAcademyInviteAck	server/internal/proto/opcodes.go
+0xB473	academy ban answer	OpAcademyBanAck	server/internal/proto/opcodes.go
+0xB474	academy leave answer	OpAcademyLeaveAck	server/internal/proto/opcodes.go
+0xB475	academy graduation answer	OpAcademyGraduationAck	server/internal/proto/opcodes.go
+0xB476	academy force graduation answer	OpAcademyForceGradAck	server/internal/proto/opcodes.go
+0xB477	academy notice answer	OpAcademyNoticeAck	server/internal/proto/opcodes.go
+0xB478	academy honor rank answer	OpAcademyHonorRankAck	server/internal/proto/opcodes.go
+0xB47A	academy match entry answer	OpAcademyMatchEntryAck	server/internal/proto/opcodes.go
+0xB47B	academy match correct answer	OpAcademyMatchCorrectAck	server/internal/proto/opcodes.go
+0xB47C	academy match delete answer	OpAcademyMatchDeleteAck	server/internal/proto/opcodes.go
+0xB47D	academy match list answer	OpAcademyMatchListAck	server/internal/proto/opcodes.go
+0xB47E	academy match join answer	OpAcademyMatchJoinAck	server/internal/proto/opcodes.go
+0xB483	academy buff transfer answer	OpAcademyBuffTransferAck	server/internal/proto/opcodes.go
+0xB4D4	specialty trade info answer	OpTradeInfoResult	server/internal/session/specialtytrade.go
+0xB501	guild gp history answer	OpGPHistoryResult	server/internal/session/guildgphistory.go
+0xB515	quest take reward answer	OpTakeRewardResult	server/internal/quest/wire.go
+0xB516	free pvp answer	OpFreePvPResult	server/internal/session/freepvp.go
+0xB519	party recall list answer	OpPartyRecallListAck	server/internal/proto/opcodes.go
+0xB51A	party recall summon answer	OpPartyRecallSummonAck	server/internal/proto/opcodes.go
+0xB51C	party recall answer answer	OpPartyRecallAnswerAck	server/internal/proto/opcodes.go
+0xB51D	instance exit answer	OpInstanceExitAck	server/internal/proto/opcodes.go
+0xFE00	relay hello	OpHello	server/internal/relay/relay.go
+0xFE01	relay adopt	OpAdopt	server/internal/relay/relay.go
+0xFE02	relay bind	OpBind	server/internal/relay/relay.go
+0xFE03	relay reroute	OpReroute	server/internal/relay/relay.go

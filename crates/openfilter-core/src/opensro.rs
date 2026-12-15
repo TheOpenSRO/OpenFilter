@@ -18,9 +18,10 @@
 //! A string on OpenSRO's own wire is a `u16` little-endian byte length and
 //! then that many UTF-8 bytes (`encodeStrings`, `session/wire.go`).
 
-use serde::Serialize;
+use std::sync::OnceLock;
 
 use crate::accounts::LoginRefusal;
+use serde::Serialize;
 
 /// Client to server: log in. Payload: two strings, the user name and the
 /// password.
@@ -219,6 +220,43 @@ pub fn device_tag(opcode: u16, payload: &[u8]) -> Option<String> {
             .map(|b| format!("{b:02x}"))
             .collect(),
     )
+}
+
+/// OpenSRO's opcodes by name: `opcode <tab> name <tab> constant <tab> file`,
+/// written by `tools/opcode_names.py` from the `Op` constants of OpenSRO's
+/// server code. The file's head says from which commit.
+const OPCODE_NAMES: &str = include_str!("opcode_names.tsv");
+
+/// Every opcode OpenSRO's server code names, in order, each with a few plain
+/// words made from the name of its constant there (`OpStallOpen` is "stall
+/// open"). The names are for people reading a list; no rule goes by them. An
+/// opcode missing here is one OpenSRO's code does not name, not one that is
+/// not sent.
+pub fn opcode_names() -> &'static [(u16, &'static str)] {
+    static NAMES: OnceLock<Vec<(u16, &'static str)>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        let mut names: Vec<(u16, &'static str)> = OPCODE_NAMES
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| {
+                let mut fields = line.split('\t');
+                let code = fields.next()?.strip_prefix("0x")?;
+                let name = fields.next()?;
+                Some((u16::from_str_radix(code, 16).ok()?, name))
+            })
+            .collect();
+        names.sort_by_key(|&(code, _)| code);
+        names
+    })
+}
+
+/// The name of one opcode in [`opcode_names`].
+pub fn opcode_name(opcode: u16) -> Option<&'static str> {
+    let names = opcode_names();
+    names
+        .binary_search_by_key(&opcode, |&(code, _)| code)
+        .ok()
+        .map(|at| names[at].1)
 }
 
 /// Appends a string as OpenSRO's wire writes it. The caller keeps `s` under
@@ -1144,6 +1182,29 @@ mod tests {
         );
         assert_eq!(entered_world(OP_ENTER_WORLD_RESULT, &[]), None);
         assert_eq!(entered_world(OP_LOGIN_RESULT, &[1]), None);
+    }
+
+    #[test]
+    fn names_the_opcodes_as_opensro_does() {
+        // Every line of the table is read, and no opcode is there twice.
+        let lines = OPCODE_NAMES
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .count();
+        let names = opcode_names();
+        assert_eq!(names.len(), lines);
+        assert!(names.len() > 400);
+        assert!(names.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        assert!(names.iter().all(|(_, name)| !name.is_empty()));
+        // The numbers this file names itself are the table's.
+        assert_eq!(opcode_name(OP_LOGIN), Some("login"));
+        assert_eq!(opcode_name(OP_GATEWAY_LOGIN), Some("gateway login"));
+        assert_eq!(opcode_name(OP_DEVICE_HELLO), Some("device hello"));
+        assert_eq!(opcode_name(OP_BOT_HELLO), Some("bot hello"));
+        assert_eq!(opcode_name(OP_BOT_ANSWER), Some("bot answer"));
+        assert_eq!(opcode_name(OP_CHAT_SEND), Some("chat send"));
+        assert_eq!(opcode_name(OP_GM_COMMAND), Some("gm command"));
+        assert_eq!(opcode_name(0x7777), None);
     }
 
     #[test]

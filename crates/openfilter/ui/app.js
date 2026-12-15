@@ -1203,16 +1203,8 @@ const pages = {
   },
 
   async traffic() {
-    if (!state.names) {
-      state.names = Object.assign({}, KNOWN);
-      try {
-        const c = await api('/config');
-        (c.config.opcode || []).forEach((rule) => {
-          const code = typeof rule.opcode === 'string' ? parseInt(rule.opcode, 16) : rule.opcode;
-          if (rule.name && Number.isFinite(code)) state.names[code] = rule.name;
-        });
-      } catch (e) { /* the names are a nicety */ }
-    }
+    await loadNames();
+
     const got = await api('/opcodes');
     const needle = $('traffic-filter').value.trim();
     const only = $('traffic-refused').checked;
@@ -1258,25 +1250,14 @@ const pages = {
 const KNOWN = {
   0x0001: 'login (older clients)',
   0x0002: 'login result (older clients)',
-  0x0006: 'theme',
-  0x0008: 'server status',
-  0x000A: 'pack list',
   0x6102: 'login',
   0xA102: 'login result',
   0x000B: 'device id',
-  0x000C: 'bot hello',
-  0x0020: 'enter world',
-  0x0021: 'enter world result',
   0x00A5: 'chat',
   0x00A8: 'global chat',
   0x00F1: 'GM command',
   0x7001: 'enter world',
   0x7034: 'item operation',
-  0x7060: 'party create',
-  0x7061: 'party leave',
-  0x7062: 'party invite',
-  0x7063: 'party kick',
-  0x7081: 'exchange request',
   0x70B1: 'stall open',
   0xB001: 'enter world result',
   0x7007: 'character list request',
@@ -1353,7 +1334,7 @@ function describe(e) {
       break;
     case 'violation':
       kind = 'trouble'; tag = ['violation', 'bad']; bad = true;
-      parts = [who(e.username || e.ip), ' sent ' + hex(e.opcode) + ': ' + reason(e.inspector || e.reason)
+      parts = [who(e.username || e.ip), ' sent ' + opcodeWords(e.opcode) + ': ' + reason(e.inspector || e.reason)
         + (e.action === 'disconnect' ? ', disconnected' : ', dropped')];
       break;
     case 'login':
@@ -1506,6 +1487,31 @@ function describe(e) {
   return { kind: kind, node: node, text: text };
 }
 
+// What the opcodes are called: OpenSRO's own names, then the few this panel
+// words differently, then the names the operator gave in the rules.
+async function loadNames() {
+  if (state.names) return;
+  const names = {};
+  try {
+    (await api('/opcodes/names')).names.forEach((n) => { names[n.opcode] = n.name; });
+  } catch (e) { /* the names are a nicety */ }
+  Object.assign(names, KNOWN);
+  try {
+    const c = await api('/config');
+    (c.config.opcode || []).forEach((rule) => {
+      const code = typeof rule.opcode === 'string' ? parseInt(rule.opcode, 16) : rule.opcode;
+      if (rule.name && Number.isFinite(code)) names[code] = rule.name;
+    });
+  } catch (e) { /* the names are a nicety */ }
+  state.names = names;
+}
+
+// An opcode as a sentence shows it: its number, and its name when it has one.
+function opcodeWords(code) {
+  const name = state.names && state.names[code];
+  return hex(code) + (name ? ' (' + name + ')' : '');
+}
+
 // One chat line of the chat log, as the chat page and an account's page show it.
 function chatLine(c) {
   const line = el('div', null, c.refused ? 'line bad' : 'line');
@@ -1569,6 +1575,7 @@ async function refresh() {
   busy = true;
   try {
     frame(await api('/status'));
+    await loadNames();
     await pages[page]();
     $('stale').hidden = true;
   } catch (e) {

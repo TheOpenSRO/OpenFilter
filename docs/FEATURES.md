@@ -69,6 +69,7 @@ do, not how; nothing here was taken from their code.
 | Feature | State | Notes |
 | --- | --- | --- |
 | Live session list with account names | BUILT | |
+| Opcodes shown by name in the traffic list and in violations | BUILT | the names OpenSRO's server code gives them, 540 of them (`tools/opcode_names.py` writes the table from its `Op` constants; the table's head says from which commit). An opcode OpenSRO does not name is shown by number |
 | A page per account: its connections, characters, addresses, devices, ban and mutes, recent activity and chat, with kick, mute and ban on it | BUILT | `GET /api/v1/accounts/{name}`; from the event list and chat log in memory, so only as far back as they reach |
 | Kick | BUILT | one connection, or every connection of an account |
 | Accounts logged in, with their connections and addresses | BUILT | `/accounts` |

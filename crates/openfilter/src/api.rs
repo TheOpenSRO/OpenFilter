@@ -257,6 +257,7 @@ impl Admin {
             .route("/metrics", get(metrics))
             .route("/history", get(history))
             .route("/opcodes", get(opcodes))
+            .route("/opcodes/names", get(opcode_names))
             .route("/events", get(events))
             .route("/events/stream", get(events_stream))
             .route("/packs", get(packs))
@@ -1208,6 +1209,15 @@ async fn opcodes(State(admin): State<Arc<Admin>>) -> Response {
     Json(json!({ "opcodes": admin.hub.opcodes() })).into_response()
 }
 
+/// OpenSRO's names for its opcodes, for a tool that shows them to people.
+async fn opcode_names() -> Response {
+    let names: Vec<_> = openfilter_core::opensro::opcode_names()
+        .iter()
+        .map(|&(opcode, name)| json!({ "opcode": opcode, "hex": format!("0x{opcode:04X}"), "name": name }))
+        .collect();
+    Json(json!({ "names": names })).into_response()
+}
+
 #[derive(Deserialize)]
 struct EventsQuery {
     /// List the events numbered above this.
@@ -2115,6 +2125,17 @@ role = "read"
         assert_eq!(body["logging"]["public"], false);
         let (status, _, _) = call(&rig, lift(ADMIN, "/api/v1/characters/Tobi/sessions")).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn lists_the_names_of_the_opcodes() {
+        let rig = rig("opcodenames");
+        let (status, _, body) = call(&rig, get_as("/api/v1/opcodes/names", READER)).await;
+        assert_eq!(status, StatusCode::OK);
+        let names = body["names"].as_array().unwrap();
+        let login = names.iter().find(|n| n["opcode"] == 0x6102).unwrap();
+        assert_eq!(login["hex"], "0x6102");
+        assert_eq!(login["name"], "gateway login");
     }
 
     #[tokio::test]
