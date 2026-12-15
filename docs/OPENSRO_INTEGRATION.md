@@ -45,11 +45,13 @@ admin `allow` list must include the address compose forwards from.
 BUILT, from `docs/protocol`:
 
 - The frame header and the 32,767-byte payload limit.
-- `0x0001` login (two length-prefixed strings; the filter reads the first, the
-  account name, and never keeps the second) and `0x0002` its result.
+- `0x6102` login as current clients send it (content id, account name,
+  password, shard id) and `0xA102` its answer; and the older `0x0001` login
+  (account name, password) with `0x0002` its result. The filter reads the
+  account name and never keeps the password.
 - `0x0005` → `0x0006` the front-end theme.
 - `0x0009` → `0x000A` the pack manifest.
-- The pre-login set `0x0001, 0x0003, 0x0005, 0x0007, 0x0009`.
+- The pre-login set `0x0001, 0x6102, 0x0003, 0x0005, 0x0007, 0x0009`.
 
 Everything else is forwarded by opcode and size alone.
 

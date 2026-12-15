@@ -8,6 +8,8 @@
 //! |---|---|---|---|
 //! | `0x0001` | client to server | login: user name, password | `server/internal/session/login.go` |
 //! | `0x0002` | server to client | login result: ok byte, reason | `server/internal/session/login.go`, `wire.go` |
+//! | `0x6102` | client to server | login, as current clients send it: content id, user name, password, shard id | `server/internal/session/loginack.go` |
+//! | `0xA102` | server to client | that login's answer: 1 accepted, 2 refused | `server/internal/session/loginack.go` |
 //! | `0x0003` | client to server | register | `server/internal/session/register.go` |
 //! | `0x0005` / `0x0006` | question / answer | front-end theme | `server/internal/session/frontendtheme.go` |
 //! | `0x0007` / `0x0008` | question / answer | server status | `server/internal/session/serverstatus.go` |
@@ -40,11 +42,20 @@ pub const OP_CLIENT_PACKS_REQUEST: u16 = 0x0009;
 /// Server to client: the pack manifest.
 pub const OP_CLIENT_PACKS: u16 = 0x000A;
 
+/// Client to server: log in, the message current clients send
+/// (`server/internal/session/loginack.go`). Payload: `u8` content id, the
+/// user name and the password as strings, `u16` shard id.
+pub const OP_GATEWAY_LOGIN: u16 = 0x6102;
+/// Server to client: the answer to [`OP_GATEWAY_LOGIN`]. Payload: one byte,
+/// 1 accepted or 2 refused, then fields the filter does not read.
+pub const OP_GATEWAY_LOGIN_ACK: u16 = 0xA102;
+
 /// The opcodes OpenSRO's session code names as sent by a client that has not
-/// logged in: login, register and the three pre-login questions. Whether a
-/// client build sends anything else before login was not measured.
-pub const PRE_LOGIN_OPCODES: [u16; 5] = [
+/// logged in: both logins, register and the three pre-login questions.
+/// Whether a client build sends anything else before login was not measured.
+pub const PRE_LOGIN_OPCODES: [u16; 6] = [
     OP_LOGIN,
+    OP_GATEWAY_LOGIN,
     OP_REGISTER,
     OP_FRONT_END_THEME_REQUEST,
     OP_SERVER_STATUS_REQUEST,
@@ -90,12 +101,42 @@ pub fn login_username(payload: &[u8]) -> Option<String> {
     if !rest.is_empty() {
         return None;
     }
-    let name: String = String::from_utf8_lossy(name)
+    Some(display_name(name))
+}
+
+/// A user name made safe to show: cut to [`USERNAME_DISPLAY_MAX`] characters,
+/// control characters replaced.
+fn display_name(name: &[u8]) -> String {
+    String::from_utf8_lossy(name)
         .chars()
         .take(USERNAME_DISPLAY_MAX)
         .map(|c| if c.is_control() { '?' } else { c })
-        .collect();
-    Some(name)
+        .collect()
+}
+
+/// The user name of an [`OP_GATEWAY_LOGIN`] payload, for display: a content
+/// id byte, two strings, and exactly the two bytes of the shard id, as
+/// OpenSRO's server requires (`DecodeGatewayLoginRequest`). `None` when the
+/// payload is not that shape. The password is never returned, kept or logged.
+pub fn gateway_login_username(payload: &[u8]) -> Option<String> {
+    let (_content_id, rest) = payload.split_first()?;
+    let (name, rest) = take_string(rest)?;
+    let (_password, rest) = take_string(rest)?;
+    if rest.len() != 2 {
+        return None;
+    }
+    Some(display_name(name))
+}
+
+/// Whether an [`OP_GATEWAY_LOGIN_ACK`] payload says the login was accepted:
+/// its first byte is 1 for accepted and 2 for refused. `None` for an empty
+/// payload or any other first byte.
+pub fn gateway_login_ack_ok(payload: &[u8]) -> Option<bool> {
+    match payload.first() {
+        Some(1) => Some(true),
+        Some(2) => Some(false),
+        _ => None,
+    }
 }
 
 /// Whether an [`OP_LOGIN_RESULT`] payload says the login was accepted.
@@ -600,6 +641,48 @@ mod tests {
         assert_eq!(login_result_ok(&[1, 0, 0]), Some(true));
         assert_eq!(login_result_ok(&[0, 3, 0, b'b', b'a', b'd']), Some(false));
         assert_eq!(login_result_ok(&[]), None);
+    }
+
+    fn gateway_login(name: &[u8], password: &[u8]) -> Vec<u8> {
+        let mut p = vec![22u8];
+        put_string(&mut p, name);
+        put_string(&mut p, password);
+        p.extend_from_slice(&64u16.to_le_bytes());
+        p
+    }
+
+    #[test]
+    fn reads_the_user_name_of_the_current_login() {
+        let good = gateway_login(b"Pain", b"hunter2");
+        assert_eq!(gateway_login_username(&good).as_deref(), Some("Pain"));
+        // The shard id must end it: one byte short, or one byte more, is not
+        // a login the server would read.
+        assert_eq!(gateway_login_username(&good[..good.len() - 1]), None);
+        let mut trailing = good.clone();
+        trailing.push(0);
+        assert_eq!(gateway_login_username(&trailing), None);
+        assert_eq!(gateway_login_username(&[]), None);
+        assert_eq!(gateway_login_username(&[22]), None);
+        // The older login's payload is not this one's, nor the reverse.
+        assert_eq!(gateway_login_username(&login(b"Pain", b"hunter2")), None);
+        assert_eq!(login_username(&good), None);
+        let odd = gateway_login_username(&gateway_login(b"a\nb", b"p")).unwrap();
+        assert_eq!(odd, "a?b");
+    }
+
+    #[test]
+    fn reads_the_current_logins_answer() {
+        assert_eq!(
+            gateway_login_ack_ok(&[1, 0, 0, 0, 0, 0, 0, 0, 0]),
+            Some(true)
+        );
+        assert_eq!(
+            gateway_login_ack_ok(&[2, 1, 3, 0, 0, 0, 1, 0, 0, 0]),
+            Some(false)
+        );
+        assert_eq!(gateway_login_ack_ok(&[]), None);
+        assert_eq!(gateway_login_ack_ok(&[0]), None);
+        assert_eq!(gateway_login_ack_ok(&[3]), None);
     }
 
     #[test]

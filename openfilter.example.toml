@@ -57,8 +57,9 @@ on_rate = "drop"            # or "disconnect"
 # into a whitelist (list every opcode your server uses first).
 unlisted = "forward"
 # What a connection may send before the server accepts its login. These are
-# OpenSRO's pre-login messages: login, register, theme, status, packs.
-pre_login_opcodes = [0x0001, 0x0003, 0x0005, 0x0007, 0x0009]
+# OpenSRO's pre-login messages: login (0x6102 from current clients, 0x0001
+# from older ones), register, theme, status, packs.
+pre_login_opcodes = [0x0001, 0x6102, 0x0003, 0x0005, 0x0007, 0x0009]
 pre_login_max_frames = 30
 # pre_login_timeout_secs = 120   # end a connection that never logs in
 # idle_timeout_secs = 900        # end a connection that sends nothing
@@ -79,6 +80,14 @@ opcode = 0x0001
 name = "login"
 rate = { burst = 5, per_second = 0.2 }
 min_payload = 4
+max_payload = 1024
+on_size = "disconnect"
+
+[[opcode]]
+opcode = 0x6102
+name = "login (current clients)"
+rate = { burst = 5, per_second = 0.2 }
+min_payload = 7
 max_payload = 1024
 on_size = "disconnect"
 

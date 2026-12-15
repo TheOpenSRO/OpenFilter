@@ -10,8 +10,9 @@ use serde::Serialize;
 use crate::bucket::TokenBucket;
 use crate::inspect::{Decision, Inspector, SessionView};
 use crate::opensro::{
-    login_result_ok, login_username, OP_CLIENT_PACKS, OP_CLIENT_PACKS_REQUEST, OP_FRONT_END_THEME,
-    OP_FRONT_END_THEME_REQUEST, OP_LOGIN, OP_LOGIN_RESULT,
+    gateway_login_ack_ok, gateway_login_username, login_result_ok, login_username, OP_CLIENT_PACKS,
+    OP_CLIENT_PACKS_REQUEST, OP_FRONT_END_THEME, OP_FRONT_END_THEME_REQUEST, OP_GATEWAY_LOGIN,
+    OP_GATEWAY_LOGIN_ACK, OP_LOGIN, OP_LOGIN_RESULT,
 };
 use crate::policy::{Action, Penalty, Policy};
 
@@ -437,8 +438,13 @@ impl SessionGuard {
         }
 
         // 6. A login: remember who is asking. Never the password.
-        if opcode == OP_LOGIN {
-            match login_username(frame.payload()) {
+        if opcode == OP_LOGIN || opcode == OP_GATEWAY_LOGIN {
+            let name = if opcode == OP_LOGIN {
+                login_username(frame.payload())
+            } else {
+                gateway_login_username(frame.payload())
+            };
+            match name {
                 Some(name) => self.pending_username = Some(name),
                 None => {
                     self.pending_username = None;
@@ -504,8 +510,13 @@ impl SessionGuard {
     /// the server accepting the connection's login.
     pub fn on_server_frame(&mut self, frame: &Frame, now_ms: u64) -> bool {
         let mut logged_in = false;
-        if frame.opcode() == OP_LOGIN_RESULT {
-            match login_result_ok(frame.payload()) {
+        let result = match frame.opcode() {
+            OP_LOGIN_RESULT => Some(login_result_ok(frame.payload())),
+            OP_GATEWAY_LOGIN_ACK => Some(gateway_login_ack_ok(frame.payload())),
+            _ => None,
+        };
+        if let Some(result) = result {
+            match result {
                 Some(true) if !self.authenticated => {
                     self.authenticated = true;
                     self.username = self.pending_username.take();
@@ -638,6 +649,35 @@ mod tests {
         assert_eq!(g.username(), Some("Pain"));
         // A second accepted result is not a second login.
         assert!(!g.on_server_frame(&login_ok(), 2));
+    }
+
+    #[test]
+    fn follows_the_login_current_clients_send() {
+        let mut payload = vec![22u8, 4, 0, b'P', b'a', b'i', b'n', 2, 0, b'p', b'w'];
+        payload.extend_from_slice(&64u16.to_le_bytes());
+        let login = Frame::new(0x6102, &payload).unwrap();
+        let refused = Frame::new(0xA102, &[2, 1, 3, 0, 0, 0, 1, 0, 0, 0]).unwrap();
+        let accepted = Frame::new(0xA102, &[1, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+
+        let mut g = guard(Policy::default());
+        assert_eq!(g.on_client_frame(&login, 0), Verdict::Forward);
+        assert!(!g.on_server_frame(&refused, 1));
+        assert!(!g.authenticated());
+        assert_eq!(g.on_client_frame(&login, 2), Verdict::Forward);
+        assert!(g.on_server_frame(&accepted, 3));
+        assert!(g.authenticated());
+        assert_eq!(g.username(), Some("Pain"));
+
+        // A payload the server would not read is a malformed login.
+        let mut strict = guard(Policy {
+            strict_login: true,
+            ..Policy::default()
+        });
+        let bad = Frame::new(0x6102, &payload[..payload.len() - 1]).unwrap();
+        assert_eq!(
+            reason(&strict.on_client_frame(&bad, 0)),
+            Some(Reason::MalformedLogin)
+        );
     }
 
     #[test]
