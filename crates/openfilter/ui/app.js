@@ -555,6 +555,14 @@ const RULES = {
   level_cap: ['Level cap', 'level0'],
   welcome_text: ['Welcome line', 'text'],
   welcome_as: ['Welcome shown as', 'as'],
+  bot_policy: ['Bots that declare themselves', 'bots'],
+  max_bots_per_ip: ['Declared bots per address', 'n0'],
+};
+
+// The choices of a rule that is one of a few words.
+const RULE_CHOICES = {
+  as: [['notice', 'A notice line and banner'], ['banner', 'The big banner']],
+  bots: [['allowed', 'Allowed'], ['builtin', 'Only the client’s built-in bot'], ['refused', 'Refused']],
 };
 
 function ruleLabel(name) {
@@ -572,7 +580,8 @@ function ruleValue(name, v) {
   if (kind === 'n0') return v === 0 ? 'no limit' : num(v);
   if (kind === 'n') return num(v);
   if (v === '') return '(none)';
-  return String(v);
+  const choice = (RULE_CHOICES[kind] || []).filter((c) => c[0] === v)[0];
+  return choice ? choice[1].toLowerCase() : String(v);
 }
 
 function isoUnix(text) {
@@ -589,13 +598,14 @@ function ruleDialog(r) {
     level0: '0 for the level table’s own cap.',
     secs: 'In seconds. 0 for none.',
     n0: '0 for no limit.',
+    bots: 'This governs bots that say they are bots. It does not detect one that hides. A change applies to bots that declare from now on.',
     text: '{name} becomes the character’s name. Empty for none.',
   };
   let field;
   if (typeof r.value === 'boolean') {
     field = { name: 'value', label: ruleLabel(r.name), value: r.value ? 'true' : 'false', options: [['true', 'On'], ['false', 'Off']] };
-  } else if (kind === 'as') {
-    field = { name: 'value', label: ruleLabel(r.name), value: r.value, options: [['notice', 'A notice line and banner'], ['banner', 'The big banner']] };
+  } else if (RULE_CHOICES[kind]) {
+    field = { name: 'value', label: ruleLabel(r.name), value: r.value, options: RULE_CHOICES[kind], hint: hints[kind] };
   } else {
     field = { name: 'value', label: ruleLabel(r.name), value: String(r.value), hint: hints[kind], max: 512 };
   }
@@ -952,7 +962,9 @@ const pages = {
       ['In the world', num(st.players_online) + ' characters, ' + num(st.accounts_online) + ' accounts logged in'],
       ['Capacity', num(st.capacity)],
       ['Inspection', st.inspection ? 'on: only GMs log in' : 'off'],
-    ].forEach((row) => {
+    ].concat(st.bot_policy === undefined ? [] : [
+      ['Declared bots', num(st.bots_online || 0) + ' playing; policy: ' + ruleValue('bot_policy', st.bot_policy)],
+    ]).forEach((row) => {
       facts.appendChild(el('div', row[0], 'k'));
       facts.appendChild(el('div', row[1], 'v'));
     });
