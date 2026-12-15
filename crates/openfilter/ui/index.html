@@ -37,6 +37,15 @@
 
   <section id="tab-overview" class="tab">
     <div id="stats" class="cards"></div>
+    <h2>Maintenance</h2>
+    <p id="maintenance-state" class="muted"></p>
+    <p class="muted">While it is on, players' logins are refused with the game's "server under inspection" message. The accounts in <code>maintenance_accounts</code> and the addresses in the gate's allow list still log in.</p>
+    <div class="row admin-only">
+      <input id="maintenance-note" placeholder="Note for the other operators" maxlength="200">
+      <button id="maintenance-on" type="button">Turn on</button>
+      <button id="maintenance-kick" type="button">Turn on and disconnect players</button>
+      <button id="maintenance-off" type="button">Turn off</button>
+    </div>
     <h2>Listeners</h2>
     <div id="listeners"></div>
     <h2>Refused at the door</h2>
@@ -47,6 +56,8 @@
 
   <section id="tab-sessions" class="tab" hidden>
     <div id="sessions"></div>
+    <h2>Accounts logged in</h2>
+    <div id="accounts"></div>
   </section>
 
   <section id="tab-bans" class="tab" hidden>

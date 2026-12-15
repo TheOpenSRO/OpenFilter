@@ -23,7 +23,7 @@ use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
 
-use crate::hub::{lock, Hub, SessionShared};
+use crate::hub::{lock, Hub, SessionShared, BY_MAINTENANCE};
 use crate::listener::{ListenerConfig, Mode};
 use crate::proxyproto;
 
@@ -48,6 +48,7 @@ pub(crate) enum Close {
     Answered,
     Kicked,
     Banned,
+    Maintenance,
     Shutdown,
     Refused(Reason),
     /// The account rules refused the login; the client was told why.
@@ -69,6 +70,7 @@ impl Close {
             Close::Answered => "answered",
             Close::Kicked => "kicked",
             Close::Banned => "banned",
+            Close::Maintenance => "maintenance",
             Close::Shutdown => "shutdown",
             Close::Refused(reason) => reason.as_str(),
             Close::LoginRefused(why) => why,
@@ -147,9 +149,13 @@ pub(crate) async fn run(
         Mode::Opensro => framed(hub, cfg, client, shared, shutdown).await,
         Mode::Opaque => opaque(hub, cfg, client, shared, shutdown).await,
     };
-    // A kick that came from a ban is reported as the ban.
-    if close == Close::Kicked && lock(&shared.kicked_by).as_deref() == Some("ban") {
-        return Close::Banned;
+    // A kick that came from a ban or from maintenance is reported as that.
+    if close == Close::Kicked {
+        match lock(&shared.kicked_by).as_deref() {
+            Some("ban") => return Close::Banned,
+            Some(BY_MAINTENANCE) => return Close::Maintenance,
+            _ => {}
+        }
     }
     close
 }

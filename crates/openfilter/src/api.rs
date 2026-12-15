@@ -238,6 +238,10 @@ impl Admin {
                 "/account-bans",
                 get(account_bans).post(ban_account).delete(unban_account),
             )
+            .route("/accounts", get(accounts))
+            .route("/accounts/{name}/sessions", delete(kick_account))
+            .route("/maintenance", get(maintenance).put(set_maintenance))
+            .route("/metrics", get(metrics))
             .route("/opcodes", get(opcodes))
             .route("/events", get(events))
             .route("/events/stream", get(events_stream))
@@ -360,6 +364,7 @@ async fn status(State(admin): State<Arc<Admin>>) -> Response {
         "listeners": listeners,
         "bans": admin.hub.bans().len(),
         "account_bans": admin.hub.account_bans().len(),
+        "maintenance": admin.hub.maintenance(),
         "packs": admin.packs.len(),
         "answers": {
             "theme": policy.edge_theme.is_some(),
@@ -542,6 +547,258 @@ async fn unban_account(
     } else {
         error(StatusCode::NOT_FOUND, "no ban on that account")
     }
+}
+
+async fn accounts(State(admin): State<Arc<Admin>>) -> Response {
+    Json(json!({ "accounts": admin.hub.accounts() })).into_response()
+}
+
+async fn kick_account(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    Path(name): Path<String>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    match admin.hub.kick_account(&name, &identity.name) {
+        0 => error(StatusCode::NOT_FOUND, "that account is not logged in"),
+        kicked => Json(json!({ "kicked": kicked })).into_response(),
+    }
+}
+
+async fn maintenance(State(admin): State<Arc<Admin>>) -> Response {
+    Json(json!({ "maintenance": admin.hub.maintenance() })).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MaintenanceRequest {
+    /// Turn it on, or off.
+    on: bool,
+    /// A note for the other operators.
+    #[serde(default)]
+    note: String,
+    /// When turning it on, also end the connections of everyone who is not
+    /// staff.
+    #[serde(default)]
+    kick: bool,
+}
+
+async fn set_maintenance(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    body: Result<Json<MaintenanceRequest>, JsonRejection>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    let Json(request) = match body {
+        Ok(body) => body,
+        Err(e) => return error(e.status(), &e.body_text()),
+    };
+    if request.kick && !request.on {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "kick goes with turning maintenance on",
+        );
+    }
+    let note: String = request
+        .note
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_REASON)
+        .collect();
+    let kicked = admin
+        .hub
+        .set_maintenance(request.on, note.trim(), &identity.name, request.kick);
+    Json(json!({ "maintenance": admin.hub.maintenance(), "kicked": kicked })).into_response()
+}
+
+/// One metric in Prometheus' text format.
+fn metric(out: &mut String, name: &str, kind: &str, help: &str, samples: &[(String, u64)]) {
+    out.push_str(&format!("# HELP openfilter_{name} {help}\n"));
+    out.push_str(&format!("# TYPE openfilter_{name} {kind}\n"));
+    for (labels, value) in samples {
+        out.push_str(&format!("openfilter_{name}{labels} {value}\n"));
+    }
+}
+
+/// The counters in Prometheus' text exposition format. Label values are the
+/// filter's own reason names: nothing a player sent is ever a label.
+fn metrics_text(admin: &Admin) -> String {
+    let s = admin.hub.stats();
+    let one = |v: u64| vec![(String::new(), v)];
+    let by_reason = |map: &std::collections::BTreeMap<&'static str, u64>| -> Vec<(String, u64)> {
+        map.iter()
+            .map(|(reason, n)| (format!("{{reason=\"{reason}\"}}"), *n))
+            .collect()
+    };
+    let mut out = String::new();
+    let m = &mut out;
+    metric(
+        m,
+        "uptime_seconds",
+        "gauge",
+        "Seconds since the filter started.",
+        &one(s.uptime_secs),
+    );
+    metric(
+        m,
+        "connections",
+        "gauge",
+        "Connections open now.",
+        &one(u64::from(s.connections)),
+    );
+    metric(
+        m,
+        "addresses",
+        "gauge",
+        "Addresses with a connection open now.",
+        &one(s.addresses as u64),
+    );
+    metric(
+        m,
+        "accounts",
+        "gauge",
+        "Accounts logged in now.",
+        &one(s.accounts as u64),
+    );
+    metric(
+        m,
+        "bans",
+        "gauge",
+        "Address bans in force.",
+        &one(admin.hub.bans().len() as u64),
+    );
+    metric(
+        m,
+        "account_bans",
+        "gauge",
+        "Account bans in force.",
+        &one(admin.hub.account_bans().len() as u64),
+    );
+    metric(
+        m,
+        "maintenance",
+        "gauge",
+        "1 while maintenance is on.",
+        &one(u64::from(admin.hub.maintenance().is_some())),
+    );
+    metric(
+        m,
+        "accepted_total",
+        "counter",
+        "Connections let in.",
+        &one(s.accepted),
+    );
+    metric(
+        m,
+        "closed_total",
+        "counter",
+        "Connections that have ended.",
+        &one(s.closed),
+    );
+    metric(
+        m,
+        "rejected_total",
+        "counter",
+        "Connections not let in, by reason.",
+        &by_reason(&s.rejected),
+    );
+    metric(
+        m,
+        "violations_total",
+        "counter",
+        "Refused frames and timeouts, by reason.",
+        &by_reason(&s.violations),
+    );
+    metric(
+        m,
+        "client_frames_total",
+        "counter",
+        "Frames read from clients.",
+        &one(s.client_frames),
+    );
+    metric(
+        m,
+        "client_bytes_total",
+        "counter",
+        "Bytes of frames read from clients.",
+        &one(s.client_bytes),
+    );
+    metric(
+        m,
+        "server_frames_total",
+        "counter",
+        "Frames read from the server.",
+        &one(s.server_frames),
+    );
+    metric(
+        m,
+        "server_bytes_total",
+        "counter",
+        "Bytes of frames read from the server.",
+        &one(s.server_bytes),
+    );
+    metric(
+        m,
+        "forwarded_frames_total",
+        "counter",
+        "Client frames sent on to the server.",
+        &one(s.forwarded_frames),
+    );
+    metric(
+        m,
+        "refused_frames_total",
+        "counter",
+        "Client frames refused.",
+        &one(s.refused_frames),
+    );
+    metric(
+        m,
+        "answered_total",
+        "counter",
+        "Questions the filter answered itself.",
+        &one(s.answered),
+    );
+    metric(
+        m,
+        "logins_total",
+        "counter",
+        "Logins the server accepted.",
+        &one(s.logins),
+    );
+    metric(
+        m,
+        "login_failures_total",
+        "counter",
+        "Logins the server refused for a wrong name or password.",
+        &one(s.login_failures),
+    );
+    metric(
+        m,
+        "login_refusals_total",
+        "counter",
+        "Logins the filter refused and did not send on.",
+        &one(s.login_refusals),
+    );
+    metric(
+        m,
+        "upstream_failures_total",
+        "counter",
+        "Connections that could not reach the server.",
+        &one(s.upstream_failures),
+    );
+    out
+}
+
+async fn metrics(State(admin): State<Arc<Admin>>) -> Response {
+    (
+        [(CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")],
+        metrics_text(&admin),
+    )
+        .into_response()
 }
 
 async fn opcodes(State(admin): State<Arc<Admin>>) -> Response {
@@ -1045,6 +1302,109 @@ role = "read"
         let (status, _, _) = call(&rig, lift("/api/v1/account-bans?account=pain", ADMIN)).await;
         assert_eq!(status, StatusCode::OK);
         assert!(rig.hub.account_bans().is_empty());
+    }
+
+    #[tokio::test]
+    async fn maintenance_is_turned_on_and_off_by_an_admin() {
+        let rig = rig("maintenance");
+        let put = |token, body| Call {
+            method: Method::PUT,
+            path: "/api/v1/maintenance",
+            from: "127.0.0.1",
+            token: Some(token),
+            body: Some(body),
+        };
+        let (_, _, body) = call(&rig, get_as("/api/v1/maintenance", READER)).await;
+        assert_eq!(body["maintenance"], serde_json::Value::Null);
+
+        let (status, _, _) = call(&rig, put(READER, r#"{"on":true}"#)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(rig.hub.maintenance().is_none());
+
+        let (status, _, body) = call(
+            &rig,
+            put(ADMIN, r#"{"on":true,"note":"patch day\u0007","kick":true}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["maintenance"]["by"], "owner");
+        assert_eq!(body["maintenance"]["note"], "patch day");
+        assert_eq!(body["kicked"], 0);
+        let (_, _, body) = call(&rig, get_as("/api/v1/status", READER)).await;
+        assert_eq!(body["maintenance"]["by"], "owner");
+
+        for bad in [
+            r#"{"on":false,"kick":true}"#,
+            r#"{"note":"no on"}"#,
+            r#"{"on":"yes"}"#,
+            r#"{"on":true,"until":5}"#,
+        ] {
+            let (status, _, _) = call(&rig, put(ADMIN, bad)).await;
+            assert!(status.is_client_error(), "{bad}: {status}");
+        }
+        assert!(rig.hub.maintenance().is_some());
+
+        let (status, _, body) = call(&rig, put(ADMIN, r#"{"on":false}"#)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["maintenance"], serde_json::Value::Null);
+        assert!(rig.hub.maintenance().is_none());
+    }
+
+    #[tokio::test]
+    async fn lists_accounts_and_refuses_to_kick_one_that_is_not_there() {
+        let rig = rig("accounts");
+        let (status, _, body) = call(&rig, get_as("/api/v1/accounts", READER)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["accounts"], json!([]));
+        let kick = |token| Call {
+            method: Method::DELETE,
+            path: "/api/v1/accounts/Pain/sessions",
+            from: "127.0.0.1",
+            token: Some(token),
+            body: None,
+        };
+        let (status, _, _) = call(&rig, kick(READER)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _, _) = call(&rig, kick(ADMIN)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn metrics_are_served_as_text_to_a_token_only() {
+        let rig = rig("metrics");
+        rig.hub
+            .ban("203.0.113.9".parse().unwrap(), "x", "owner", None);
+        rig.hub.set_maintenance(true, "", "owner", false);
+        let text = metrics_text(&rig.admin);
+        assert!(text.contains("# TYPE openfilter_connections gauge\nopenfilter_connections 0\n"));
+        assert!(text.contains("openfilter_bans 1\n"));
+        assert!(text.contains("openfilter_maintenance 1\n"));
+        assert!(text.contains("openfilter_rejected_total{reason=\"banned\"} 0\n"));
+        assert!(text.contains("# TYPE openfilter_logins_total counter\n"));
+        // Every line is a comment or `name[{labels}] value`.
+        for line in text.lines() {
+            let ok = line.starts_with("# ")
+                || line.rsplit_once(' ').is_some_and(|(name, value)| {
+                    name.starts_with("openfilter_") && value.parse::<u64>().is_ok()
+                });
+            assert!(ok, "{line}");
+        }
+
+        let (status, headers, _) = call(&rig, get_as("/api/v1/metrics", READER)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(headers[CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/plain"));
+        let (status, _, _) = call(
+            &rig,
+            Call {
+                token: None,
+                ..get_as("/api/v1/metrics", READER)
+            },
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]

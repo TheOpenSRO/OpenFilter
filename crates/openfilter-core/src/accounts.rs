@@ -77,6 +77,22 @@ pub struct AccountsConfig {
     pub restricted: Vec<Restriction>,
     /// The rule for wrong passwords (`None`: they are not counted).
     pub login_failures: Option<FailurePolicy>,
+    /// The accounts that may still log in while the filter is in
+    /// maintenance: the staff.
+    pub maintenance_accounts: Vec<String>,
+}
+
+/// Maintenance: while it is on, the filter refuses every login but the
+/// staff's, with the answer OpenSRO's server gives when it is under
+/// inspection.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Maintenance {
+    /// Who turned it on: an operator's token name.
+    pub by: String,
+    /// When, in Unix seconds.
+    pub since_unix: u64,
+    /// A note for the other operators. Players are not shown it.
+    pub note: String,
 }
 
 impl AccountsConfig {
@@ -104,6 +120,11 @@ impl AccountsConfig {
                     ));
                 }
                 seen.push(key);
+            }
+        }
+        for name in &self.maintenance_accounts {
+            if let Some(why) = account_name_problem(name) {
+                return Err(format!("maintenance_accounts: {why}"));
             }
         }
         if let Some(f) = &self.login_failures {
@@ -156,6 +177,8 @@ pub enum LoginRefusal {
     TooManySessions,
     /// As many accounts as allowed are already logged in from this address.
     TooManyAccounts,
+    /// The filter is in maintenance and this account is not staff.
+    Maintenance,
 }
 
 impl LoginRefusal {
@@ -166,6 +189,7 @@ impl LoginRefusal {
             LoginRefusal::AddressNotAllowed => "account_address",
             LoginRefusal::TooManySessions => "account_sessions",
             LoginRefusal::TooManyAccounts => "address_accounts",
+            LoginRefusal::Maintenance => "maintenance",
         }
     }
 }
@@ -182,6 +206,7 @@ pub struct Accounts {
     per_ip: HashMap<IpAddr, HashMap<String, u32>>,
     /// When each wrong password still inside the window was seen.
     failures: HashMap<IpAddr, VecDeque<u64>>,
+    maintenance: Option<Maintenance>,
 }
 
 impl Accounts {
@@ -193,7 +218,31 @@ impl Accounts {
             online: HashMap::new(),
             per_ip: HashMap::new(),
             failures: HashMap::new(),
+            maintenance: None,
         }
+    }
+
+    /// Turns maintenance on (`Some`) or off (`None`). Returns what it was.
+    pub fn set_maintenance(&mut self, maintenance: Option<Maintenance>) -> Option<Maintenance> {
+        std::mem::replace(&mut self.maintenance, maintenance)
+    }
+
+    /// The maintenance in force, if it is on.
+    pub fn maintenance(&self) -> Option<&Maintenance> {
+        self.maintenance.as_ref()
+    }
+
+    /// Whether `name` from an address that is or is not `trusted` may log in
+    /// during maintenance: the staff accounts, and anyone at an address the
+    /// operator has exempted.
+    pub fn staff(&self, name: &str, trusted: bool) -> bool {
+        let key = account_key(name);
+        trusted
+            || self
+                .cfg
+                .maintenance_accounts
+                .iter()
+                .any(|a| account_key(a) == key)
     }
 
     /// Replaces the rules (a reload). Who is logged in is kept; a login the
@@ -212,8 +261,9 @@ impl Accounts {
 
     /// Whether `name` may log in from `ip` now. `trusted` is an address the
     /// operator has exempted from per-address limits (the gate's allow
-    /// list): the per-address account limit does not apply to it. Bans and
-    /// address restrictions apply to everyone.
+    /// list): the per-address account limit does not apply to it, and it may
+    /// log in during maintenance. Bans and address restrictions apply to
+    /// everyone.
     pub fn check_login(
         &self,
         name: &str,
@@ -235,6 +285,9 @@ impl Accounts {
             if r.accounts.iter().any(|a| account_key(a) == key) && !any_contains(&r.allow, ip) {
                 return Err(LoginRefusal::AddressNotAllowed);
             }
+        }
+        if self.maintenance.is_some() && !self.staff(name, trusted) {
+            return Err(LoginRefusal::Maintenance);
         }
         if self.cfg.max_sessions > 0
             && self.online.get(&key).copied().unwrap_or(0) >= self.cfg.max_sessions
@@ -507,6 +560,39 @@ mod tests {
         assert_eq!(a.check_login("three", home, true, 0), Ok(()));
         a.logged_out("two", home);
         assert_eq!(a.check_login("three", home, false, 0), Ok(()));
+    }
+
+    #[test]
+    fn maintenance_refuses_every_login_but_the_staffs() {
+        let mut a = accounts(AccountsConfig {
+            maintenance_accounts: vec!["GM_One".into()],
+            ..AccountsConfig::default()
+        });
+        let home = ip("203.0.113.1");
+        assert_eq!(a.check_login("Pain", home, false, 0), Ok(()));
+        assert_eq!(a.maintenance(), None);
+        let on = Maintenance {
+            by: "owner".into(),
+            since_unix: 100,
+            note: "patch day".into(),
+        };
+        assert_eq!(a.set_maintenance(Some(on.clone())), None);
+        assert_eq!(a.maintenance(), Some(&on));
+        assert_eq!(
+            a.check_login("Pain", home, false, 0),
+            Err(LoginRefusal::Maintenance)
+        );
+        assert_eq!(a.check_login("gm_one", home, false, 0), Ok(()));
+        // An address the operator trusts may log in as anyone.
+        assert_eq!(a.check_login("Pain", home, true, 0), Ok(()));
+        // A ban still comes first, for staff too.
+        a.ban(ban("gm_one", None));
+        assert!(matches!(
+            a.check_login("gm_one", home, false, 0),
+            Err(LoginRefusal::Banned { .. })
+        ));
+        assert_eq!(a.set_maintenance(None), Some(on));
+        assert_eq!(a.check_login("Pain", home, false, 0), Ok(()));
     }
 
     #[test]

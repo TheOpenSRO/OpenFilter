@@ -7,6 +7,7 @@
 
 mod api;
 mod config;
+mod eventlog;
 mod packs;
 mod serverenv;
 
@@ -280,6 +281,24 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
     let (stop, stopped) = watch::channel(false);
     let mut tasks: JoinSet<()> = JoinSet::new();
 
+    // The events file is opened, and listening, before anything can happen:
+    // it outlives the other tasks so that their last events are written.
+    let (stop_events, events_stopped) = watch::channel(false);
+    let events_task = match &config.log.events_file {
+        Some(file) => {
+            let max_bytes = config.log.events_max_mb.saturating_mul(1 << 20);
+            let log = eventlog::EventFile::open(file, max_bytes)
+                .map_err(|e| format!("[log] events_file {}: {e}", file.display()))?;
+            tracing::info!(file = %file.display(), "writing events");
+            Some(tokio::spawn(eventlog::run(
+                hub.subscribe(),
+                log,
+                events_stopped,
+            )))
+        }
+        None => None,
+    };
+
     // Every socket is bound before anything is served: a port that is taken
     // stops the filter instead of leaving it half up.
     let mut game = Vec::new();
@@ -395,6 +414,10 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
     }
     // The bans as they stand now.
     hub.housekeeping();
+    let _ = stop_events.send(true);
+    if let Some(task) = events_task {
+        let _ = task.await;
+    }
     Ok(())
 }
 

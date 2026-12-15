@@ -49,21 +49,56 @@ pub(crate) fn load_bans<B: DeserializeOwned>(path: &Path) -> io::Result<Vec<B>> 
 /// Writes the bans: to a file beside `path`, then renamed onto it, so the
 /// file is whole or the old one.
 pub(crate) fn save_bans<B: Serialize + Clone>(path: &Path, bans: &[B]) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        if !dir.as_os_str().is_empty() {
-            fs::create_dir_all(dir)?;
-        }
-    }
     let file = BanFile {
         version: VERSION,
         bans: bans.to_vec(),
     };
     let text = serde_json::to_string_pretty(&file).map_err(io::Error::other)?;
+    write_whole(path, &text)
+}
+
+/// Writes `text` to a file beside `path`, then renames it onto `path`.
+fn write_whole(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        if !dir.as_os_str().is_empty() {
+            fs::create_dir_all(dir)?;
+        }
+    }
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = Path::new(&tmp);
     fs::write(tmp, text)?;
     fs::rename(tmp, path)
+}
+
+/// Reads one value kept as JSON. A file that does not exist is `None`; a
+/// file that cannot be read is an error.
+pub(crate) fn load_value<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    serde_json::from_str(&text).map(Some).map_err(|e| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{}: {e}", path.display()),
+        )
+    })
+}
+
+/// Keeps one value as JSON (`Some`), or removes its file (`None`).
+pub(crate) fn save_value<T: Serialize>(path: &Path, value: Option<&T>) -> io::Result<()> {
+    match value {
+        Some(value) => {
+            let text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
+            write_whole(path, &text)
+        }
+        None => match fs::remove_file(path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        },
+    }
 }
 
 #[cfg(test)]
@@ -99,6 +134,23 @@ mod tests {
             load_bans::<Ban>(&dir.join("bans.json")).unwrap(),
             Vec::new()
         );
+    }
+
+    #[test]
+    fn keeps_and_removes_one_value() {
+        let dir = temp_dir("value");
+        let path = dir.join("state").join("maintenance.json");
+        assert_eq!(load_value::<Vec<u32>>(&path).unwrap(), None);
+        // Removing what is not there is not an error.
+        save_value::<Vec<u32>>(&path, None).unwrap();
+        save_value(&path, Some(&vec![1u32, 2])).unwrap();
+        assert_eq!(load_value::<Vec<u32>>(&path).unwrap(), Some(vec![1, 2]));
+        save_value::<Vec<u32>>(&path, None).unwrap();
+        assert_eq!(load_value::<Vec<u32>>(&path).unwrap(), None);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "{ not json").unwrap();
+        assert!(load_value::<Vec<u32>>(&path).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

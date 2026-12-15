@@ -161,6 +161,13 @@ const LOGIN_ERR_IP_LIMIT: u8 = 8;
 /// The block kind that carries a reason and an end time
 /// (`LoginBlockPunished`).
 const LOGIN_BLOCK_PUNISHED: u8 = 1;
+/// The block kind for a server under inspection (`LoginBlockInspection`).
+const LOGIN_BLOCK_INSPECTION: u8 = 2;
+/// What OpenSRO's server writes in an [`OP_LOGIN_RESULT`] when it is under
+/// inspection (`LoginRefusedInspection`,
+/// `server/internal/session/serverstatus.go`).
+const LEGACY_INSPECTION: &str =
+    "Cannot connect to the server because the server is now in inspection.";
 /// What OpenSRO's server writes in an [`OP_LOGIN_RESULT`] for a wrong name
 /// or password (`LegacyReason`, `server/internal/session/loginservice.go`).
 const LEGACY_WRONG_PASSWORD: &[u8] = b"invalid username or password";
@@ -261,6 +268,7 @@ fn refusal_reason(reason: &str) -> Vec<u8> {
 /// | refusal | payload |
 /// |---|---|
 /// | banned | `[2, 2, 1, reason, end time]`: blocked, with the reason and when it ends |
+/// | maintenance | `[2, 2, 2]`: blocked, the server is under inspection |
 /// | not from this address | `[2, 6]`: the generic failure |
 /// | too many logins of the account | `[2, 3]`: already connected |
 /// | too many accounts from the address | `[2, 8]`: the per-address limit |
@@ -289,6 +297,9 @@ pub fn login_refusal_answer(request_opcode: u16, refusal: &LoginRefusal) -> (u16
                 }
                 out.extend_from_slice(&0u32.to_le_bytes());
             }
+            LoginRefusal::Maintenance => {
+                out.extend_from_slice(&[LOGIN_ERR_BLOCKED, LOGIN_BLOCK_INSPECTION]);
+            }
             LoginRefusal::AddressNotAllowed => out.push(LOGIN_ERR_FAILED),
             LoginRefusal::TooManySessions => out.push(LOGIN_ERR_ALREADY_CONNECTED),
             LoginRefusal::TooManyAccounts => out.push(LOGIN_ERR_IP_LIMIT),
@@ -315,6 +326,7 @@ pub fn login_refusal_answer(request_opcode: u16, refusal: &LoginRefusal) -> (u16
             }
             words
         }
+        LoginRefusal::Maintenance => LEGACY_INSPECTION.to_string(),
         LoginRefusal::AddressNotAllowed => "login failed".to_string(),
         LoginRefusal::TooManySessions => "this account is already connected".to_string(),
         LoginRefusal::TooManyAccounts => {
@@ -955,13 +967,14 @@ mod tests {
         assert_eq!(payload, want);
 
         for (refusal, want) in [
-            (LoginRefusal::AddressNotAllowed, [2u8, 6]),
-            (LoginRefusal::TooManySessions, [2, 3]),
-            (LoginRefusal::TooManyAccounts, [2, 8]),
+            (LoginRefusal::AddressNotAllowed, vec![2u8, 6]),
+            (LoginRefusal::TooManySessions, vec![2, 3]),
+            (LoginRefusal::TooManyAccounts, vec![2, 8]),
+            (LoginRefusal::Maintenance, vec![2, 2, 2]),
         ] {
             assert_eq!(
                 login_refusal_answer(OP_GATEWAY_LOGIN, &refusal),
-                (OP_GATEWAY_LOGIN_ACK, want.to_vec())
+                (OP_GATEWAY_LOGIN_ACK, want)
             );
         }
     }
@@ -992,6 +1005,10 @@ mod tests {
             "account blocked"
         );
         assert_eq!(words(&LoginRefusal::AddressNotAllowed), "login failed");
+        assert_eq!(
+            words(&LoginRefusal::Maintenance),
+            "Cannot connect to the server because the server is now in inspection."
+        );
         assert_eq!(
             words(&LoginRefusal::TooManySessions),
             "this account is already connected"

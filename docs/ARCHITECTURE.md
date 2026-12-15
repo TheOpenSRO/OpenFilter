@@ -42,15 +42,16 @@ alone, and keeps a fault in a rule from taking the game down with it.
 - **`openfilter-proxy`** (BUILT). Tokio. A `Hub` holds the gate, the policy,
   the sessions, the counters and the events; `serve` runs a listener.
 - **`openfilter`** (BUILT). The program: TOML configuration, the REST API and
-  the panel (axum), the pack host.
+  the panel (axum), the pack host, the events file.
 
 Time is an argument to every rule (DECIDED), so a rate limit or a timeout is
 tested with exact numbers instead of sleeps.
 
 ## One connection
 
-1. **Accept.** The gate decides from the address alone: deny list, ban,
-   capacity, per-address cap, connect rate. A refused connection is closed
+1. **Accept.** The gate decides from the address alone: deny list and block
+   list files (held as sorted ranges, so a long list costs a binary search),
+   ban, capacity, per-address cap, connect rate. A refused connection is closed
    without a byte being read. Allow-listed addresses skip the per-address
    limits, the deny list and bans; they still count toward capacity.
 2. **Read.** Bytes are assembled into frames. A header that announces a payload
@@ -60,8 +61,8 @@ tested with exact numbers instead of sleeps.
    questions the filter answers itself, login tracking, then any added
    inspectors.
 4. **A login** that passed those is put to the account rules before it is
-   sent on: is the account banned, may it log in from this address, is it
-   already logged in on as many connections as allowed, has the address as
+   sent on: is the account banned, may it log in from this address, is the
+   filter in maintenance and the account not staff, is it already logged in on as many connections as allowed, has the address as
    many accounts as allowed. A refused login is not forwarded: the filter
    answers it as OpenSRO's server answers the same outcome, so the client
    shows its own message, and ends the connection (BUILT).

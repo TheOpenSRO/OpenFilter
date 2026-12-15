@@ -14,7 +14,7 @@ use std::time::Duration;
 use openfilter_core::accounts::{AccountsConfig, FailurePolicy, Restriction};
 use openfilter_core::bucket::Rate;
 use openfilter_core::gate::GateConfig;
-use openfilter_core::net::Cidr;
+use openfilter_core::net::{parse_cidr_list, Cidr, CidrSet};
 use openfilter_core::opensro::Theme;
 use openfilter_core::policy::{Action, OpcodeRule, Penalty, Policy, StrikePolicy};
 use openfilter_proxy::{ListenerConfig, Mode};
@@ -158,6 +158,13 @@ pub struct GateSection {
     /// Addresses never let in.
     #[serde(default)]
     pub deny: Vec<Cidr>,
+    /// Files of more addresses never let in, one address or range a line:
+    /// block lists. Read when the file is loaded, and again at a reload.
+    #[serde(default)]
+    pub deny_files: Vec<PathBuf>,
+    /// What `deny_files` held when the configuration was loaded.
+    #[serde(skip)]
+    pub deny_loaded: Vec<Cidr>,
 }
 
 fn default_max_connections() -> u32 {
@@ -172,6 +179,8 @@ impl Default for GateSection {
             connect_rate: None,
             allow: Vec::new(),
             deny: Vec::new(),
+            deny_files: Vec::new(),
+            deny_loaded: Vec::new(),
         }
     }
 }
@@ -234,6 +243,9 @@ pub struct AccountsSection {
     pub restricted: Vec<RestrictedSection>,
     /// What is done about an address that keeps sending wrong passwords.
     pub login_failures: Option<LoginFailuresSection>,
+    /// The accounts that may still log in while maintenance is on.
+    #[serde(default)]
+    pub maintenance_accounts: Vec<String>,
 }
 
 /// One `[[accounts.restricted]]`.
@@ -470,6 +482,17 @@ pub struct LogSection {
     /// `error`, `warn`, `info` (default), `debug` or `trace`.
     #[serde(default = "default_log_level")]
     pub level: String,
+    /// A file every event is appended to, one JSON object a line (omit:
+    /// events are kept in memory only).
+    pub events_file: Option<PathBuf>,
+    /// The size the events file may reach, in megabytes, before it is
+    /// renamed to `<name>.1` (replacing the one before) and started again.
+    #[serde(default = "default_events_max_mb")]
+    pub events_max_mb: u64,
+}
+
+fn default_events_max_mb() -> u64 {
+    64
 }
 
 fn default_log_level() -> String {
@@ -480,6 +503,8 @@ impl Default for LogSection {
     fn default() -> Self {
         LogSection {
             level: default_log_level(),
+            events_file: None,
+            events_max_mb: default_events_max_mb(),
         }
     }
 }
@@ -522,6 +547,30 @@ impl Config {
                 packs.dir = base.join(&packs.dir);
             }
         }
+        if let Some(log) = &mut config.log.events_file {
+            if log.is_relative() {
+                *log = base.join(&*log);
+            }
+        }
+        let mut denied = Vec::new();
+        for file in &mut config.gate.deny_files {
+            if file.is_relative() {
+                *file = base.join(&*file);
+            }
+            let text = std::fs::read_to_string(&*file)
+                .map_err(|e| ConfigError(format!("[gate] deny_files: {}: {e}", file.display())))?;
+            let list = parse_cidr_list(&text)
+                .map_err(|e| ConfigError(format!("[gate] deny_files: {}: {e}", file.display())))?;
+            // Everybody is a typing error, not a block list.
+            if list.iter().any(|c| c.prefix() == 0) {
+                return err(format!(
+                    "[gate] deny_files: {}: a /0 range is every address",
+                    file.display()
+                ));
+            }
+            denied.extend(list);
+        }
+        config.gate.deny_loaded = denied;
         Ok(config)
     }
 
@@ -533,6 +582,7 @@ impl Config {
             connect_rate: self.gate.connect_rate,
             allow: self.gate.allow.clone(),
             deny: self.gate.deny.clone(),
+            deny_lists: CidrSet::new(&self.gate.deny_loaded),
         };
         gate.validate()
             .map_err(|e| ConfigError(format!("[gate]: {e}")))?;
@@ -558,6 +608,7 @@ impl Config {
                 window_secs: f.window_secs,
                 ban_secs: f.ban_secs,
             }),
+            maintenance_accounts: a.maintenance_accounts.clone(),
         };
         accounts
             .validate()
@@ -744,8 +795,8 @@ impl Config {
             if t.name.is_empty() || t.name.len() > 64 || t.name.chars().any(|c| c.is_control()) {
                 return err("[[admin.token]]: name must be 1-64 printable characters");
             }
-            // "auto" and "ban" are who the filter's own actions are recorded as.
-            if t.name == "auto" || t.name == "ban" {
+            // These are who the filter's own actions are recorded as.
+            if t.name == "auto" || t.name == "ban" || t.name == "maintenance" {
                 return err(format!(
                     "[[admin.token]]: the name {:?} is the filter's own",
                     t.name
@@ -821,6 +872,9 @@ impl Config {
                     "[log]: level {other:?} is not error, warn, info, debug or trace"
                 ))
             }
+        }
+        if self.log.events_max_mb == 0 {
+            return err("[log]: events_max_mb must be above 0");
         }
 
         for l in &self.listeners {
@@ -923,6 +977,52 @@ ban_secs = 900
             with("").unwrap().accounts().unwrap(),
             AccountsConfig::default()
         );
+    }
+
+    #[test]
+    fn reads_block_list_files_beside_the_configuration() {
+        let dir =
+            std::env::temp_dir().join(format!("openfilter-config-deny-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("lists")).unwrap();
+        let path = dir.join("openfilter.toml");
+        std::fs::write(
+            &path,
+            format!("{MINIMAL}\n[gate]\ndeny = [\"198.51.100.7\"]\ndeny_files = [\"lists/a.txt\", \"lists/b.txt\"]\n[log]\nevents_file = \"state/events.jsonl\"\n"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("lists/a.txt"), "# one\n203.0.113.0/24\n").unwrap();
+        std::fs::write(
+            dir.join("lists/b.txt"),
+            "2001:db8::/32 # two\n\n203.0.114.9\n",
+        )
+        .unwrap();
+
+        let c = Config::load(&path).unwrap();
+        assert!(c.validate().unwrap().is_empty());
+        assert_eq!(c.gate.deny_loaded.len(), 3);
+        let gate = c.gate().unwrap();
+        assert_eq!(gate.deny.len(), 1);
+        assert_eq!(gate.deny_lists.len(), 3);
+        assert!(gate.deny_lists.contains("203.0.113.200".parse().unwrap()));
+        assert!(gate.deny_lists.contains("2001:db8::1".parse().unwrap()));
+        assert!(!gate.deny_lists.contains("198.51.100.7".parse().unwrap()));
+        // A path in the file is relative to the file.
+        assert_eq!(c.log.events_file, Some(dir.join("state/events.jsonl")));
+        // What the lists held is not part of the configuration that is shown.
+        let shown = serde_json::to_string(&c).unwrap();
+        assert!(!shown.contains("203.0.113.0"), "{shown}");
+
+        // A line that is not a range stops the filter, and says where.
+        std::fs::write(dir.join("lists/b.txt"), "203.0.114.9\nnonsense\n").unwrap();
+        let why = Config::load(&path).unwrap_err().0;
+        assert!(why.contains("b.txt") && why.contains("line 2"), "{why}");
+        // So does a list that would refuse everybody, and a missing one.
+        std::fs::write(dir.join("lists/b.txt"), "0.0.0.0/0\n").unwrap();
+        assert!(Config::load(&path).unwrap_err().0.contains("every address"));
+        std::fs::remove_file(dir.join("lists/b.txt")).unwrap();
+        assert!(Config::load(&path).unwrap_err().0.contains("b.txt"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -932,6 +932,125 @@ async fn a_trusted_address_is_not_banned_for_wrong_passwords() {
 }
 
 #[tokio::test]
+async fn maintenance_keeps_players_out_and_staff_in() {
+    let rig = rig(Policy::default()).await;
+    rig.hub.set_accounts(AccountsConfig {
+        maintenance_accounts: vec!["GM".into()],
+        ..AccountsConfig::default()
+    });
+    let mut player = Client::connect(rig.addr).await;
+    player
+        .send(OP_GATEWAY_LOGIN, &gateway_login_payload("Pain", "hunter2"))
+        .await;
+    assert_eq!(player.recv().await.unwrap().payload()[0], 1);
+    let mut staff = Client::connect(rig.addr).await;
+    staff
+        .send(OP_GATEWAY_LOGIN, &gateway_login_payload("gm", "hunter2"))
+        .await;
+    assert_eq!(staff.recv().await.unwrap().payload()[0], 1);
+    assert_eq!(
+        rig.hub
+            .accounts()
+            .iter()
+            .map(|a| a.account.as_str())
+            .collect::<Vec<_>>(),
+        ["gm", "Pain"]
+    );
+
+    // Turned on with kick: the player is ended, the staff member is not.
+    assert_eq!(rig.hub.set_maintenance(true, "patch", "owner", true), 1);
+    player.expect_closed().await;
+    staff.send(ECHO, &[1]).await;
+    assert_eq!(staff.recv().await.unwrap().opcode(), ECHO_REPLY);
+    let hub = Arc::clone(&rig.hub);
+    eventually("the player's session to close for maintenance", move || {
+        last_close_reason(&hub).as_deref() == Some("maintenance")
+    })
+    .await;
+
+    // A player's login is answered as a server under inspection answers.
+    let mut player = Client::connect(rig.addr).await;
+    player
+        .send(OP_GATEWAY_LOGIN, &gateway_login_payload("Pain", "hunter2"))
+        .await;
+    assert_eq!(player.recv().await.unwrap().payload(), [2, 2, 2]);
+    player.expect_closed().await;
+    let mut player = Client::connect(rig.addr).await;
+    player
+        .send(OP_LOGIN, &login_payload("Pain", "hunter2"))
+        .await;
+    let answer = player.recv().await.unwrap();
+    assert_eq!(answer.payload()[0], 0);
+    assert!(answer.payload()[3..].starts_with(b"Cannot connect to the server"));
+    // Staff still log in.
+    let mut staff2 = Client::connect(rig.addr).await;
+    staff2
+        .send(OP_GATEWAY_LOGIN, &gateway_login_payload("GM", "hunter2"))
+        .await;
+    assert_eq!(staff2.recv().await.unwrap().payload()[0], 1);
+
+    // Off again, players come back.
+    assert_eq!(rig.hub.set_maintenance(false, "", "owner", false), 0);
+    assert!(rig.hub.maintenance().is_none());
+    let mut player = Client::connect(rig.addr).await;
+    player
+        .send(OP_GATEWAY_LOGIN, &gateway_login_payload("Pain", "hunter2"))
+        .await;
+    assert_eq!(player.recv().await.unwrap().payload()[0], 1);
+}
+
+#[tokio::test]
+async fn an_account_is_kicked_from_every_connection_it_holds() {
+    let rig = rig(Policy::default()).await;
+    let mut one = Client::connect(rig.addr).await;
+    one.send(OP_LOGIN, &login_payload("Pain", "hunter2")).await;
+    one.recv().await.unwrap();
+    let mut two = Client::connect(rig.addr).await;
+    two.send(OP_LOGIN, &login_payload("pain", "hunter2")).await;
+    two.recv().await.unwrap();
+    let mut other = Client::connect(rig.addr).await;
+    other
+        .send(OP_LOGIN, &login_payload("Konan", "hunter2"))
+        .await;
+    other.recv().await.unwrap();
+
+    let listed = rig.hub.accounts();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[1].sessions.len(), 2);
+    assert_eq!(listed[1].addresses.len(), 1);
+
+    assert_eq!(rig.hub.kick_account("PAIN", "owner"), 2);
+    one.expect_closed().await;
+    two.expect_closed().await;
+    other.send(ECHO, &[1]).await;
+    assert_eq!(other.recv().await.unwrap().opcode(), ECHO_REPLY);
+    assert_eq!(rig.hub.kick_account("PAIN", "owner"), 0);
+}
+
+#[tokio::test]
+async fn maintenance_is_kept_across_a_restart() {
+    let dir =
+        std::env::temp_dir().join(format!("openfilter-e2e-maintenance-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("bans.json");
+    {
+        let hub = Hub::new(Policy::default(), GateConfig::default(), Some(path.clone())).unwrap();
+        hub.set_maintenance(true, "patch day", "owner", false);
+    }
+    {
+        let hub = Hub::new(Policy::default(), GateConfig::default(), Some(path.clone())).unwrap();
+        let kept = hub.maintenance().unwrap();
+        assert_eq!(kept.by, "owner");
+        assert_eq!(kept.note, "patch day");
+        hub.set_maintenance(false, "", "owner", false);
+    }
+    assert!(!dir.join("maintenance.json").exists());
+    let hub = Hub::new(Policy::default(), GateConfig::default(), Some(path)).unwrap();
+    assert!(hub.maintenance().is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn account_bans_are_written_and_read_back() {
     let dir = std::env::temp_dir().join(format!(
         "openfilter-e2e-account-bans-{}",

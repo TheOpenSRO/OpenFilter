@@ -124,6 +124,13 @@ const views = {
       card.appendChild(el('div', k.replace(/_/g, ' '), 'muted'));
       cards.appendChild(card);
     });
+    const m = s.maintenance;
+    $('maintenance-state').textContent = m
+      ? 'On since ' + when(m.since_unix) + ', turned on by ' + m.by + (m.note ? ': ' + m.note : '') + '.'
+      : 'Off.';
+    $('maintenance-on').disabled = !!m;
+    $('maintenance-kick').disabled = !!m;
+    $('maintenance-off').disabled = !m;
     fill('listeners', table(s.listeners));
     fill('rejected', counts(s.stats.rejected));
     fill('violations', counts(s.stats.violations));
@@ -150,6 +157,12 @@ const views = {
           }));
         }));
       }
+    } : null));
+    const a = await api('/accounts');
+    fill('accounts', table(a.accounts, role === 'admin' ? (row, td) => {
+      td.appendChild(button('Kick', async () => {
+        await act(() => api('/accounts/' + encodeURIComponent(row.account) + '/sessions', { method: 'DELETE' }));
+      }));
     } : null));
   },
   async bans() {
@@ -266,6 +279,20 @@ $('ban-form').addEventListener('submit', (e) => {
     $('ban-form').reset();
   });
 });
+
+function maintenance(on, kick) {
+  act(async () => {
+    await api('/maintenance', {
+      method: 'PUT',
+      body: { on: on, kick: kick, note: on ? $('maintenance-note').value.trim() : '' },
+    });
+    $('maintenance-note').value = '';
+  });
+}
+
+$('maintenance-on').addEventListener('click', () => maintenance(true, false));
+$('maintenance-kick').addEventListener('click', () => maintenance(true, true));
+$('maintenance-off').addEventListener('click', () => maintenance(false, false));
 
 $('account-ban-form').addEventListener('submit', (e) => {
   e.preventDefault();

@@ -34,6 +34,11 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | GET | `/account-bans` | read | account bans in force |
 | POST | `/account-bans` | admin | ban an account |
 | DELETE | `/account-bans?account=...` | admin | lift an account's ban |
+| GET | `/accounts` | read | accounts logged in, with their connections |
+| DELETE | `/accounts/{name}/sessions` | admin | end every connection of an account |
+| GET | `/maintenance` | read | whether maintenance is on |
+| PUT | `/maintenance` | admin | turn maintenance on or off |
+| GET | `/metrics` | read | the counters in Prometheus' text format |
 | GET | `/opcodes` | read | per-opcode counts since start |
 | GET | `/events` | read | event history (`?after=<seq>&limit=<n>`, at most 1000) |
 | GET | `/events/stream` | read | events as they happen (Server-Sent Events) |
@@ -61,6 +66,7 @@ No route sets CORS headers, so a page from another origin cannot read answers.
   "listeners": [{"name": "game", "bind": "0.0.0.0:15779", "upstream": "127.0.0.1:15778", "mode": "opensro", "proxy_header": false}],
   "bans": 1,
   "account_bans": 0,
+  "maintenance": null,
   "packs": 1,
   "answers": {"theme": true, "packs": true}
 }
@@ -106,6 +112,46 @@ that the account exists. This ban is the filter's own, kept in
 account store, and it does not hold for a client that reaches the server
 without passing the filter.
 
+### `GET /accounts`
+
+```json
+{"accounts": [{"account": "Pain", "sessions": [17, 21], "addresses": ["198.51.100.4"]}]}
+```
+
+One entry per account, names matched without regard to case, in name order.
+`DELETE /accounts/Pain/sessions` ends those connections and answers
+`{"kicked": 2}`, or `404` when the account is not logged in.
+
+### `PUT /maintenance`
+
+```json
+{"on": true, "note": "patch day", "kick": true}
+```
+
+While maintenance is on, a login is refused before it reaches the server and
+the client is given the answer OpenSRO's server gives when it is under
+inspection. The accounts in `[accounts] maintenance_accounts` and anyone at an
+address in `[gate] allow` still log in; an account ban still applies to them.
+`note` is optional and is for the other operators: players are not shown it.
+`kick` is optional and goes only with `"on": true`: it also ends the
+connections logged in as anyone who is not staff (their sessions close with
+the reason `maintenance`). Connections that have not logged in are left alone.
+
+Answers `{"maintenance": {"by": "owner", "since_unix": ..., "note": "patch
+day"}, "kicked": 4}`; `maintenance` is `null` when it is off, here, in
+`GET /maintenance` and in `/status`. The switch is kept in `maintenance.json`
+in the state folder, so a restart of the filter does not open the doors.
+
+### `GET /metrics`
+
+The counters of `/status` as Prometheus text (`text/plain; version=0.0.4`),
+each named `openfilter_...`: gauges for `connections`, `addresses`,
+`accounts`, `bans`, `account_bans`, `maintenance` and `uptime_seconds`, and
+counters ending in `_total`. `rejected_total` and `violations_total` carry a
+`reason` label whose values are the filter's own reason names; nothing a
+player sent is ever a label. It needs a token like every other route: give
+the scraper a `read` token as its bearer token.
+
 ### `GET /events`
 
 ```json
@@ -120,11 +166,17 @@ without passing the filter.
 Types: `session_opened`, `session_closed`, `rejected`, `violation`, `login`,
 `login_failed` (the server refused a wrong name or password), `login_refused`
 (the filter refused the login: `reason` is `account_banned`,
-`account_address`, `account_sessions` or `address_accounts`), `banned`,
-`unbanned`, `ban_expired`, `account_banned`, `account_unbanned`,
-`account_ban_expired`, `kicked`, `reloaded`. `seq` rises by one
+`account_address`, `account_sessions`, `address_accounts` or `maintenance`),
+`banned`, `unbanned`, `ban_expired`, `account_banned`, `account_unbanned`,
+`account_ban_expired`, `kicked`, `maintenance` (turned on or off: `on`, `by`,
+`kicked`), `reloaded`. `seq` rises by one
 per event; pass the last one seen as `after` to continue. The history keeps the
 most recent 2,000. An event never carries a payload, a password or a token.
+
+With `[log] events_file` set, the same objects are also appended to that file,
+one a line, from the moment the filter starts. When the file would pass
+`events_max_mb` it is renamed to `<name>.1`, replacing the one before. `seq`
+starts again at 1 when the filter restarts; `unix` does not.
 
 ### `GET /events/stream`
 

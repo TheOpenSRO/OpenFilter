@@ -72,6 +72,12 @@ own in three cases, each in place of the server's answer:
   | The account may not log in from this address | `[2, 6]`: the generic failure | `[0, "login failed"]` |
   | The account is logged in on as many connections as allowed | `[2, 3]`: already connected | `[0, "this account is already connected"]` |
   | The address has as many accounts logged in as allowed | `[2, 8]`: the per-address limit | `[0, "too many accounts are connected from your address"]` |
+  | The filter is in maintenance and the account is not staff | `[2, 2, 2]`: blocked, the server is under inspection | `[0, "Cannot connect to the server because the server is now in inspection."]` (`LoginRefusedInspection`, `server/internal/session/serverstatus.go`) |
+
+  The filter's maintenance is its own switch (DECIDED): it does not set the
+  server's `inspection` setting, which needs a server restart, and the status
+  the server reports (`0x0008`) still says it is operating. Answering that
+  question from the filter during maintenance is PROPOSED.
 
   The end time is written in UTC; OpenSRO's server writes its own local time
   there. A ban until lifted is written as ending 9999-12-31. How the client

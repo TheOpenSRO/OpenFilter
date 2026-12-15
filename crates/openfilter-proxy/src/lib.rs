@@ -19,7 +19,7 @@ mod session;
 mod stats;
 mod store;
 
-pub use hub::{Hub, SessionInfo, Stamped};
+pub use hub::{AccountInfo, Hub, SessionInfo, Stamped};
 pub use listener::{serve, ListenerConfig, Mode};
 pub use stats::{OpcodeCount, StatsSnapshot};
 

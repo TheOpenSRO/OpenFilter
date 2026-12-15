@@ -44,6 +44,12 @@ connect_rate = { burst = 20, per_second = 1.0 }
 allow = []
 # Addresses and ranges never let in.
 deny = []
+# Block lists kept in files of their own: one address or range a line, `#`
+# starts a comment. A path is relative to this file. They are read at start
+# and at every reload; a line that is not an address stops the reload and
+# the lists in force stay. Use them for lists too long for this file, such as
+# a hosting provider's published ranges.
+# deny_files = ["lists/blocked.txt"]
 
 # ------------------------------------------------------------------ session
 # The limits every connection is held to.
@@ -87,6 +93,11 @@ ban_secs = 600
 # Different accounts logged in from one address at once (0: no limit). The
 # addresses in [gate] allow are exempt.
 # max_per_ip = 3
+# The accounts that still log in while maintenance is on (a switch in the
+# panel, or PUT /api/v1/maintenance): your staff. Everyone else is shown the
+# game's "server under inspection" message. Addresses in [gate] allow log in
+# too.
+# maintenance_accounts = ["YourGmAccount"]
 
 # An address that sends `limit` wrong passwords within `window_secs` is
 # banned for `ban_secs`. This counts per address, across every account it
@@ -209,3 +220,10 @@ login_failure_block_min = 10
 # ---------------------------------------------------------------------- log
 [log]
 level = "info"
+# Every event (connections, refusals, violations, logins by account name,
+# bans, kicks) appended to a file as one line of JSON: the record of what the
+# filter did, for after it has left the panel's history. A path is relative
+# to this file. At `events_max_mb` the file becomes `<name>.1`, replacing the
+# one before, so at most twice that is kept. Changing these needs a restart.
+# events_file = "state/events.jsonl"
+# events_max_mb = 64

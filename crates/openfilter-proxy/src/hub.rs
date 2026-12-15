@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use openfilter_core::accounts::{account_key, AccountBan, Accounts, AccountsConfig, LoginRefusal};
+use openfilter_core::accounts::{
+    account_key, AccountBan, Accounts, AccountsConfig, LoginRefusal, Maintenance,
+};
 use openfilter_core::bucket::{Rate, TokenBucket};
 use openfilter_core::event::Event;
 use openfilter_core::gate::{Ban, GateConfig, Gatekeeper, Reject};
@@ -143,10 +145,26 @@ pub struct Hub {
     accounts: Mutex<Accounts>,
     account_bans_path: Option<PathBuf>,
     account_bans_dirty: AtomicBool,
+    maintenance_path: Option<PathBuf>,
 }
 
 /// The account bans' file: beside the address bans'.
 const ACCOUNT_BANS_FILE: &str = "account-bans.json";
+/// The file that is there while maintenance is on, so a restart keeps it.
+const MAINTENANCE_FILE: &str = "maintenance.json";
+/// Who a connection ended by maintenance is recorded as kicked by.
+pub(crate) const BY_MAINTENANCE: &str = "maintenance";
+
+/// One logged-in account, as the API lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AccountInfo {
+    /// The account's name, as it logged in.
+    pub account: String,
+    /// The connections it is logged in on.
+    pub sessions: Vec<u64>,
+    /// The addresses those come from.
+    pub addresses: Vec<IpAddr>,
+}
 
 fn unix_now() -> u64 {
     SystemTime::now()
@@ -192,6 +210,12 @@ impl Hub {
                 }
             }
         }
+        let maintenance_path = bans_path
+            .as_ref()
+            .map(|p| p.with_file_name(MAINTENANCE_FILE));
+        if let Some(path) = &maintenance_path {
+            accounts.set_maintenance(store::load_value::<Maintenance>(path)?);
+        }
         let (event_tx, _) = broadcast::channel(EVENT_CHANNEL);
         Ok(Arc::new(Hub {
             started: Instant::now(),
@@ -213,6 +237,7 @@ impl Hub {
             accounts: Mutex::new(accounts),
             account_bans_path,
             account_bans_dirty: AtomicBool::new(false),
+            maintenance_path,
         }))
     }
 
@@ -442,6 +467,108 @@ impl Hub {
         lock(&self.accounts).online()
     }
 
+    /// The logged-in accounts with their connections, by name.
+    pub fn accounts(&self) -> Vec<AccountInfo> {
+        let mut by_key: HashMap<String, AccountInfo> = HashMap::new();
+        let mut sessions: Vec<Arc<SessionShared>> =
+            lock(&self.sessions).values().cloned().collect();
+        sessions.sort_by_key(|s| s.id);
+        for s in sessions {
+            if !s.authenticated.load(Ordering::Relaxed) {
+                continue;
+            }
+            let Some(name) = lock(&s.username).clone() else {
+                continue;
+            };
+            let entry = by_key
+                .entry(account_key(&name))
+                .or_insert_with(|| AccountInfo {
+                    account: name,
+                    sessions: Vec::new(),
+                    addresses: Vec::new(),
+                });
+            entry.sessions.push(s.id);
+            if !entry.addresses.contains(&s.peer.ip()) {
+                entry.addresses.push(s.peer.ip());
+            }
+        }
+        let mut out: Vec<AccountInfo> = by_key.into_values().collect();
+        out.sort_by_key(|a| account_key(&a.account));
+        out
+    }
+
+    /// Ends every connection logged in as `account`. Returns how many.
+    pub fn kick_account(&self, account: &str, by: &str) -> usize {
+        let key = account_key(account);
+        let covered = self.sessions_where(|name, _| account_key(name) == key);
+        for shared in &covered {
+            self.kick_shared(shared, by);
+            self.emit(Event::Kicked {
+                session: shared.id,
+                by: by.to_string(),
+            });
+        }
+        covered.len()
+    }
+
+    /// The logged-in connections whose account name and address `pick`
+    /// chooses.
+    fn sessions_where(&self, pick: impl Fn(&str, IpAddr) -> bool) -> Vec<Arc<SessionShared>> {
+        lock(&self.sessions)
+            .values()
+            .filter(|s| {
+                lock(&s.username)
+                    .as_deref()
+                    .is_some_and(|name| pick(name, s.peer.ip()))
+            })
+            .cloned()
+            .collect()
+    }
+
+    // --- maintenance ---
+
+    /// Turns maintenance on or off. While it is on, every login but the
+    /// staff's (`maintenance_accounts`, and the gate's allow list) is
+    /// refused with the server's own "under inspection" answer. With `kick`,
+    /// turning it on also ends the connections logged in as anyone else.
+    /// Returns how many were ended. It is kept across a restart.
+    pub fn set_maintenance(&self, on: bool, note: &str, by: &str, kick: bool) -> usize {
+        let maintenance = on.then(|| Maintenance {
+            by: by.to_string(),
+            since_unix: unix_now(),
+            note: note.to_string(),
+        });
+        lock(&self.accounts).set_maintenance(maintenance.clone());
+        if let Some(path) = &self.maintenance_path {
+            if let Err(e) = store::save_value(path, maintenance.as_ref()) {
+                tracing::error!(error = %e, "maintenance could not be written to disk; a restart will not keep it");
+            }
+        }
+        let mut kicked = 0;
+        if on && kick {
+            let allow = lock(&self.gate).config().allow.clone();
+            let players = {
+                let accounts = lock(&self.accounts);
+                self.sessions_where(|name, ip| !accounts.staff(name, any_contains(&allow, ip)))
+            };
+            kicked = players.len();
+            for shared in players {
+                self.kick_shared(&shared, BY_MAINTENANCE);
+            }
+        }
+        self.emit(Event::Maintenance {
+            on,
+            by: by.to_string(),
+            kicked,
+        });
+        kicked
+    }
+
+    /// The maintenance in force, if it is on.
+    pub fn maintenance(&self) -> Option<Maintenance> {
+        lock(&self.accounts).maintenance().cloned()
+    }
+
     // --- account bans ---
 
     /// Bans an account and ends the connections logged in as it.
@@ -466,16 +593,7 @@ impl Hub {
         self.account_bans_dirty.store(true, Ordering::Release);
         self.emit(Event::AccountBanned { ban: ban.clone() });
         let key = account_key(account);
-        let covered: Vec<Arc<SessionShared>> = lock(&self.sessions)
-            .values()
-            .filter(|s| {
-                lock(&s.username)
-                    .as_deref()
-                    .is_some_and(|name| account_key(name) == key)
-            })
-            .cloned()
-            .collect();
-        for shared in covered {
+        for shared in self.sessions_where(|name, _| account_key(name) == key) {
             self.kick_shared(&shared, "ban");
         }
         ban
@@ -657,6 +775,7 @@ impl Hub {
             | Event::AccountUnbanned { .. }
             | Event::AccountBanExpired { .. }
             | Event::LoginRefused { .. }
+            | Event::Maintenance { .. }
             | Event::Kicked { .. }
             | Event::Reloaded { .. } => tracing::info!(event = ?stamped.event, "event"),
             _ => tracing::debug!(event = ?stamped.event, "event"),

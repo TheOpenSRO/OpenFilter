@@ -186,9 +186,192 @@ pub fn any_contains(set: &[Cidr], ip: IpAddr) -> bool {
     set.iter().any(|c| c.contains(ip))
 }
 
+/// A large set of ranges, looked up by binary search: a block list of tens
+/// of thousands of ranges costs a connection no more than a short one.
+///
+/// Ranges that overlap or touch are merged when the set is built.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CidrSet {
+    /// First and last address of each IPv4 range, sorted, not overlapping.
+    v4: Vec<(u32, u32)>,
+    /// The same for IPv6.
+    v6: Vec<(u128, u128)>,
+    /// How many ranges the set was built from.
+    entries: usize,
+}
+
+fn merged<T: Copy + Ord>(mut ranges: Vec<(T, T)>, next: impl Fn(T) -> Option<T>) -> Vec<(T, T)> {
+    ranges.sort_unstable();
+    let mut out: Vec<(T, T)> = Vec::with_capacity(ranges.len());
+    for (first, last) in ranges {
+        match out.last_mut() {
+            // Overlapping the one before, or starting right after its end.
+            Some(prev) if next(prev.1).is_none_or(|after| first <= after) => {
+                prev.1 = prev.1.max(last);
+            }
+            _ => out.push((first, last)),
+        }
+    }
+    out
+}
+
+fn within<T: Copy + Ord>(ranges: &[(T, T)], x: T) -> bool {
+    // The last range that starts at or before x is the only one that can
+    // hold it.
+    let after = ranges.partition_point(|&(first, _)| first <= x);
+    after > 0 && x <= ranges[after - 1].1
+}
+
+impl CidrSet {
+    /// The set of every address in `ranges`.
+    pub fn new(ranges: &[Cidr]) -> Self {
+        let mut v4 = Vec::new();
+        let mut v6 = Vec::new();
+        for r in ranges {
+            match r.addr {
+                IpAddr::V4(a) => {
+                    let first = u32::from(a);
+                    v4.push((first, first | !mask4(r.prefix)));
+                }
+                IpAddr::V6(a) => {
+                    let first = u128::from(a);
+                    v6.push((first, first | !mask6(r.prefix)));
+                }
+            }
+        }
+        CidrSet {
+            v4: merged(v4, |x: u32| x.checked_add(1)),
+            v6: merged(v6, |x: u128| x.checked_add(1)),
+            entries: ranges.len(),
+        }
+    }
+
+    /// Whether `ip` is in the set.
+    pub fn contains(&self, ip: IpAddr) -> bool {
+        match canonical(ip) {
+            IpAddr::V4(a) => within(&self.v4, u32::from(a)),
+            IpAddr::V6(a) => within(&self.v6, u128::from(a)),
+        }
+    }
+
+    /// How many ranges the set was built from.
+    pub fn len(&self) -> usize {
+        self.entries
+    }
+
+    /// Whether the set holds no address.
+    pub fn is_empty(&self) -> bool {
+        self.entries == 0
+    }
+}
+
+/// Reads a list of ranges from text: one address or range a line; blank
+/// lines and what follows a `#` are skipped. The error names the line.
+pub fn parse_cidr_list(text: &str) -> Result<Vec<Cidr>, String> {
+    let mut out = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let entry = line.split('#').next().unwrap_or("").trim();
+        if entry.is_empty() {
+            continue;
+        }
+        let cidr: Cidr = entry
+            .parse()
+            .map_err(|why| format!("line {}: {why}", i + 1))?;
+        out.push(cidr);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_set_holds_what_its_ranges_hold() {
+        let ranges: Vec<Cidr> = [
+            "203.0.113.0/24",
+            "203.0.114.0/24",
+            "203.0.113.128/25",
+            "198.51.100.7",
+            "10.0.0.0/8",
+            "2001:db8::/32",
+            "::1",
+            "255.255.255.255",
+            "0.0.0.0/32",
+        ]
+        .iter()
+        .map(|s| s.parse().unwrap())
+        .collect();
+        let set = CidrSet::new(&ranges);
+        assert_eq!(set.len(), 9);
+        // Touching and overlapping ranges became one.
+        assert_eq!(set.v4.len(), 5);
+        let inside = [
+            "203.0.113.0",
+            "203.0.113.200",
+            "203.0.114.255",
+            "198.51.100.7",
+            "10.255.255.255",
+            "2001:db8:ffff::1",
+            "::1",
+            "::ffff:10.1.2.3",
+            "255.255.255.255",
+            "0.0.0.0",
+        ];
+        let outside = [
+            "203.0.112.255",
+            "203.0.115.0",
+            "198.51.100.6",
+            "198.51.100.8",
+            "11.0.0.0",
+            "9.255.255.255",
+            "2001:db9::",
+            "::2",
+            "0.0.0.1",
+            "255.255.255.254",
+        ];
+        for ip in inside {
+            assert!(set.contains(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in outside {
+            assert!(!set.contains(ip.parse().unwrap()), "{ip}");
+        }
+        // The set agrees with asking every range in turn.
+        for a in 0..=255u8 {
+            for ip in [
+                IpAddr::V4(Ipv4Addr::new(203, 0, a, 77)),
+                IpAddr::V4(Ipv4Addr::new(a, 0, 0, 1)),
+                IpAddr::V4(Ipv4Addr::new(198, 51, 100, a)),
+            ] {
+                assert_eq!(set.contains(ip), any_contains(&ranges, ip), "{ip}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_empty_set_holds_nothing_and_everything_holds_everything() {
+        let none = CidrSet::default();
+        assert!(none.is_empty());
+        assert!(!none.contains("203.0.113.1".parse().unwrap()));
+        assert!(!none.contains("::1".parse().unwrap()));
+        let all = CidrSet::new(&["0.0.0.0/0".parse().unwrap(), "::/0".parse().unwrap()]);
+        assert!(all.contains("203.0.113.1".parse().unwrap()));
+        assert!(all.contains("255.255.255.255".parse().unwrap()));
+        assert!(all.contains("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff".parse().unwrap()));
+    }
+
+    #[test]
+    fn reads_a_list_of_ranges() {
+        let text =
+            "# a block list\n203.0.113.0/24   # a comment\n\n  198.51.100.7\n2001:db8::/32\n";
+        let list = parse_cidr_list(text).unwrap();
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[0].to_string(), "203.0.113.0/24");
+        assert_eq!(list[1].to_string(), "198.51.100.7");
+        assert_eq!(parse_cidr_list("").unwrap(), Vec::new());
+        let why = parse_cidr_list("203.0.113.0/24\nnot an address\n").unwrap_err();
+        assert!(why.contains("line 2"), "{why}");
+    }
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()

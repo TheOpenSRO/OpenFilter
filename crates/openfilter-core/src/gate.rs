@@ -6,7 +6,7 @@ use std::net::IpAddr;
 use serde::{Deserialize, Serialize};
 
 use crate::bucket::{Rate, TokenBucket};
-use crate::net::{any_contains, canonical, Cidr};
+use crate::net::{any_contains, canonical, Cidr, CidrSet};
 
 /// The gate's settings.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,6 +23,9 @@ pub struct GateConfig {
     pub allow: Vec<Cidr>,
     /// Addresses that are never let in.
     pub deny: Vec<Cidr>,
+    /// More addresses that are never let in: the operator's block lists,
+    /// which may be long.
+    pub deny_lists: CidrSet,
 }
 
 impl Default for GateConfig {
@@ -33,6 +36,7 @@ impl Default for GateConfig {
             connect_rate: None,
             allow: Vec::new(),
             deny: Vec::new(),
+            deny_lists: CidrSet::default(),
         }
     }
 }
@@ -156,7 +160,7 @@ impl Gatekeeper {
         let ip = canonical(ip);
         let trusted = any_contains(&self.cfg.allow, ip);
         if !trusted {
-            if any_contains(&self.cfg.deny, ip) {
+            if any_contains(&self.cfg.deny, ip) || self.cfg.deny_lists.contains(ip) {
                 return Err(Reject::Denied);
             }
             if self.ban_for(ip, now_unix).is_some() {
@@ -310,6 +314,19 @@ mod tests {
             created_unix: 100,
             expires_unix,
         }
+    }
+
+    #[test]
+    fn a_block_list_keeps_its_addresses_out_but_not_the_trusted() {
+        let mut g = Gatekeeper::new(GateConfig {
+            allow: vec!["203.0.113.9".parse().unwrap()],
+            deny_lists: CidrSet::new(&["203.0.113.0/24".parse().unwrap()]),
+            ..GateConfig::default()
+        });
+        assert_eq!(g.admit(ip("203.0.113.1"), 0, 0), Err(Reject::Denied));
+        assert_eq!(g.admit(ip("::ffff:203.0.113.1"), 0, 0), Err(Reject::Denied));
+        assert_eq!(g.admit(ip("203.0.113.9"), 0, 0), Ok(()));
+        assert_eq!(g.admit(ip("203.0.114.1"), 0, 0), Ok(()));
     }
 
     #[test]

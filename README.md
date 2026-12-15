@@ -31,7 +31,9 @@ else is claimed. Each document marks its statements **BUILT**, **DECIDED**,
 | Strikes: repeated violations end the connection and ban the address | BUILT |
 | Login tracking: account name per connection (never the password) | BUILT |
 | Account rules: account bans (timed or until lifted, shown to the player), accounts tied to addresses (GM whitelist), logins per account, accounts per address, bans for repeated wrong passwords | BUILT |
-| Stats: counters, per-opcode counts, live session list, event history | BUILT |
+| Maintenance mode: players kept out with the game's own message, staff let in, no server restart | BUILT |
+| Block lists from files (`deny_files`) | BUILT |
+| Stats: counters, per-opcode counts, live session and account lists, event history, an events file, Prometheus metrics | BUILT |
 | REST API with tokens, roles, address allowlist, lockout; event stream (SSE) | BUILT |
 | Web panel (embedded, no external resources) | BUILT |
 | Branding: the front-end theme answered by the filter | BUILT |

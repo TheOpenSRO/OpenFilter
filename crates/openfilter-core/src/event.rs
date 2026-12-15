@@ -83,8 +83,8 @@ pub enum Event {
         ip: IpAddr,
         /// The account that was tried.
         username: String,
-        /// Why: `account_banned`, `account_address`, `account_sessions` or
-        /// `address_accounts`.
+        /// Why: `account_banned`, `account_address`, `account_sessions`,
+        /// `address_accounts` or `maintenance`.
         reason: &'static str,
     },
     /// The server refused a login for a wrong name or password.
@@ -136,6 +136,15 @@ pub enum Event {
         session: u64,
         /// Who ended it.
         by: String,
+    },
+    /// Maintenance was turned on or off.
+    Maintenance {
+        /// Whether it is on now.
+        on: bool,
+        /// Who changed it.
+        by: String,
+        /// Connections ended because of it.
+        kicked: usize,
     },
     /// The configuration was read again and is in force.
     Reloaded {
