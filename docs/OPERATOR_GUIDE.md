@@ -1,0 +1,291 @@
+# Running OpenFilter
+
+For the person who runs a server. It goes through setting the filter up once,
+then each page of the panel, then the things you will actually be asked to do
+at two in the morning. Where another document has the detail, this one points
+at it instead of repeating it.
+
+Everything described here is in the code and tested unless it says otherwise.
+
+## What it is
+
+The filter is a program that sits between your players and the game server.
+Players connect to the filter; the filter connects to the server. Every
+message a player sends passes through it, and it can refuse a connection, drop
+a message, or end a connection before the server ever sees them. Messages it
+lets through reach the server exactly as they were sent.
+
+The server does not need it. Stop the filter, point players back at the
+server's own port, and everything works as before.
+
+Two things follow from where it sits:
+
+- It knows what is on the wire: addresses, logins, chat, which kind of message
+  is being sent and how often.
+- It does not know what the server knows: a character's level, what is in a
+  bag, who is wearing a job suit. Rules that need those belong to the server,
+  and the panel's **Game server** page changes them there.
+
+## Setting up
+
+1. **Build it and make a configuration.**
+
+   ```sh
+   cargo build --release
+   cp openfilter.example.toml openfilter.toml
+   ```
+
+   The example file explains every setting beside it. You can leave almost all
+   of it alone to begin with.
+
+2. **Make yourself a token.** The panel and the API take a token, not a
+   password.
+
+   ```sh
+   ./target/release/openfilter token owner
+   ```
+
+   It prints the token once and a few lines to paste under `[admin]` in the
+   file. Keep the token like a password; the file only holds its hash. Make a
+   second one with `role = "read"` for anyone who should look but not touch.
+
+3. **Put the server behind it.** Give the game server an address only the
+   filter can reach (`127.0.0.1:15778`, say), and let the filter listen where
+   players connect:
+
+   ```toml
+   [[listener]]
+   name = "game"
+   bind = "0.0.0.0:15779"
+   upstream = "127.0.0.1:15778"
+   ```
+
+   If the server's port stays open to the world, players can walk around the
+   filter. Close it in the firewall.
+
+4. **Check, then run.**
+
+   ```sh
+   ./target/release/openfilter check     # says what the file means, in words
+   ./target/release/openfilter run
+   ```
+
+   `check` refuses a file with a mistake in it and says where. It is worth
+   running after every edit by hand.
+
+5. **Let the server see players' real addresses.** Behind the filter the
+   server sees the filter's address for everyone, so its own per-address limit
+   and its logs stop meaning anything. `proxy_header = true` on the listener
+   fixes that, together with `-proxy-trusted` on the server. The two must be
+   switched on in one step or nobody can log in; the steps are in
+   [OPENSRO_INTEGRATION.md](OPENSRO_INTEGRATION.md), "Read PROXY protocol v2".
+
+6. **Connect the Game server page** (optional). With `[control]` set, the
+   panel can change the server's rates and rules while it runs, send notices,
+   and ban by character or PC. The example file says how, above `[control]`.
+
+Run it as a service so it comes back after a reboot. It stops cleanly on the
+usual signal: bans and history are written out first.
+
+## Opening the panel
+
+The panel is at the address in `[admin] listen`: `http://127.0.0.1:15790/` by
+default, on the machine the filter runs on. Paste your token to sign in. The
+token is kept for that browser tab only; closing the tab signs you out.
+
+From another machine, do not open the port to the internet. Tunnel to it
+(`ssh -L 15790:127.0.0.1:15790 your-server`) or put it behind a VPN or a
+reverse proxy that does its own sign-in. The panel speaks plain HTTP.
+[SECURITY.md](SECURITY.md) has the whole picture.
+
+## The pages
+
+### Overview
+
+How things stand: who is online, how many were turned away, and two charts.
+The upper chart is connections and logged-in accounts; the lower is trouble
+(connections refused at the door, messages refused, failed logins). The
+buttons above them choose 1 hour to 30 days. Up to a day the charts are a
+point a minute; beyond that, a point an hour. The time the filter was not
+running is simply missing.
+
+**Refused at the door** and **Violations** say why. **Most trouble from**
+lists the addresses behind it over the last day, with a button to ban each.
+That table starts again when the filter restarts.
+
+**Maintenance** closes the door to logins while the server keeps running.
+Players see the game's own "server under inspection" message. Accounts you
+name in `maintenance_accounts` still get in, so you can test before reopening.
+"Turn on and disconnect players" also ends the connections that are open.
+
+### Players
+
+Everyone connected, by connection or by account. Search by account, character
+or address. From here you can kick a connection or an account, or ban.
+
+The **Bot** column shows a connection the server accepted as a declared bot.
+It only shows bots that say they are bots; it does not detect one that hides.
+
+Click an account's name for its own page: where it is connected from, its
+characters, the PCs it has used (a short tag, never the full identifier), its
+bans and mutes, and its recent activity and chat. You can look up an account
+that is offline with the box at the top.
+
+### Bans
+
+Two lists: addresses and accounts. A ban can be for a time or until lifted,
+and carries a reason and who placed it. An address ban may be a range
+(`203.0.113.0/24`). A banned account is told so at login, in the game's own
+words. Bans placed by the filter itself (strike-outs, too many wrong
+passwords) are marked `auto` and expire on their own.
+
+Bans by PC are the server's, on the Game server page.
+
+### Chat
+
+The chat log, if `[chat] log` is on (and `log_private` for whispers, party and
+guild chat; think about whether your players expect that). A line the rules
+dropped is shown with the reason. Mute an account or a character from a line
+or from the Mutes tab: a muted player's chat is dropped silently, and they
+stay connected.
+
+### Activity
+
+Everything that happened, newest first, with filters for connections, logins,
+violations, bans and operators. It holds the last 2,000 events; set
+`events_file` under `[log]` to keep all of them on disk.
+
+### Audit trail
+
+Only what operators did: bans, mutes and kicks by hand, maintenance, reloads,
+settings changed, requests to the game server, each with whose token did it.
+It is kept apart from Activity so a busy day cannot push it out, and it
+survives a restart.
+
+### Game server
+
+The server's own rules, through its control API: experience, skill point and
+gold rates; level needed for global chat, trading, stalls and parties;
+delays; the level and plus caps; the player limit; the welcome message; the
+bot policy. A change applies at once, without restarting the server. The
+server keeps it across its own restart only if it was started with
+`-control-state-file` (OpenSRO's `docs/CONTROL_API.md`); otherwise its start-up
+settings come back.
+
+Also here: send a notice now or on a schedule, and ban, mute or kick by
+character, account or PC. These are the server's own punishments, so the
+player is told properly and they hold even if the filter is taken away.
+
+The page is empty unless `[control]` is set.
+
+### Traffic
+
+Every kind of message seen since the filter started, by name, busiest first,
+with how many were refused. A kind of message your server has no use for is a
+candidate for an `[[opcode]]` rule.
+
+### Client packs
+
+The asset packs the filter tells every client about, if you use `[packs]`.
+
+### Settings
+
+The filter's own limits and rules, grouped as you would think of them. Press
+**Change** beside one, and it is written into the configuration file and in
+force straight away. Three things make that safe:
+
+- The change is checked exactly as `openfilter check` would check it before
+  the file is touched. A value the filter would not accept changes nothing.
+- The file as it was is kept beside it as `openfilter.toml.bak`.
+- Your comments and the order of the file are left alone.
+
+What decides who can reach the filter or the panel (listeners, tokens,
+allowed addresses, files, the link to the game server, alerts) is not offered
+here on purpose. Edit those in the file, run `check`, then press **Reload the
+configuration file**, or restart for the ones that need it. The page says
+which those are.
+
+## Things you will be asked to do
+
+**"Someone is flooding the login."** Overview, *Most trouble from*: ban the
+address. If it is many addresses, lower *How fast one address may connect* and
+*Connections from one address* in Settings, and turn on *Wrong passwords* so
+an address that keeps guessing bans itself.
+
+**"He is back on another account."** Open the account's page from Players and
+look at the addresses and PCs it used. Ban the PC on the Game server page.
+That stops an ordinary client; a modified one can claim to be any PC.
+
+**"Advertisers in chat."** Settings, *Chat*: add their phrases to *Words a
+line may not contain*, turn on *Drop lines with a web address* (and list your
+own site under the sites that may be named), and set *The same line, over and
+over*. All three read the text plainly: someone who writes `site dot com` or
+changes a letter each time gets through, and then it is a mute or a ban.
+
+**"We are patching."** Overview, *Maintenance*, turn on. Patch. Log in with a
+maintenance account to check. Turn off.
+
+**"Double experience this weekend."** Game server, change the rate. It applies
+to the next kill. Change it back on Monday.
+
+**"That skill is bugged, turn it off."** Settings, *Game rules*, add the
+skill's id. Be aware of what this is: the filter throws the request away and
+cannot answer for the server, so the player is told nothing and the skill
+simply does not go off. It is there for an emergency; players can still learn
+the skill. Jobs can be closed to new joiners the same way.
+
+**"Tell me when something happens."** Make a webhook in a Discord channel's
+settings, put its address alone in a file only the filter's user can read, and
+name the file in an `[[alert]]` section. Restart, then press **Send a test
+alert** in Settings. By default you are told about bans, mutes, kicks,
+maintenance, GM commands and what the game server reports.
+
+**"Who did that?"** Audit trail.
+
+## What is kept, and where
+
+In the folder named by `[state] dir`:
+
+| File | Holds |
+| --- | --- |
+| `bans.json`, `account-bans.json` | the bans |
+| `mutes.json` | the mutes |
+| `maintenance.json` | maintenance, while it is on |
+| `audit.json` | the audit trail, newest 1,000 |
+| `history.json` | the charts: a day of minutes, thirty days of hours |
+
+Back the folder up with the configuration file. The session list, the
+Activity list, the chat log and the trouble table live in memory and start
+again with the filter, unless you set the files under `[log]`.
+
+The filter will not start if it cannot read its bans: it would rather stay
+down than come up having forgotten them. A damaged history file is the
+opposite: it is started again and the filter comes up.
+
+## Updating
+
+Replace the program, run `check` against your file, restart. Keep the old
+program beside the new one until you have seen players log in. Connected
+players are disconnected by a restart, so use Maintenance and a notice first
+if it matters.
+
+## What it does not do
+
+It is better to know these than to find them out.
+
+- **It does not detect cheats or hidden bots.** It limits how fast and how
+  much, refuses what is malformed, and shows you who is doing what.
+- **It does not encrypt anything.** The game's own connection is as the game
+  makes it, and the panel is plain HTTP.
+- **It is not a DDoS shield.** It turns away connections cheaply, but a flood
+  big enough to fill the machine's network link is stopped upstream of the
+  machine or not at all.
+- **Limits by address are rough.** Players behind one router share an address;
+  someone with many addresses has many allowances. `[gate] allow` is for the
+  first case.
+- **It cannot block an item or limit jobs per household.** Those need the
+  server's knowledge; they have been asked of OpenSRO
+  ([OPENSRO_INTEGRATION.md](OPENSRO_INTEGRATION.md), 5).
+
+[FEATURES.md](FEATURES.md) lists every feature and says honestly where each
+stands.

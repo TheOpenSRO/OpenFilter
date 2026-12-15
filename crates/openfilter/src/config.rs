@@ -312,7 +312,7 @@ pub struct RepeatSection {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GameSection {
-    /// Skills nobody may use or learn, by id.
+    /// Skills nobody may use, by id.
     #[serde(default)]
     pub blocked_skills: Vec<i64>,
     /// Jobs nobody may join: `trader`, `thief`, `hunter`.

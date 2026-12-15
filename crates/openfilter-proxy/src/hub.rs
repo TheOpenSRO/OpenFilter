@@ -451,7 +451,7 @@ impl Hub {
         Arc::clone(&self.game.read().unwrap_or_else(|e| e.into_inner()))
     }
 
-    /// A request to use or learn a skill or to join a job: put to the game
+    /// A request to use a skill or to join a job: put to the game
     /// rules. Returns whether it goes on to the server. A refusal is an
     /// event, but the same request refused again within
     /// [`GAME_REFUSED_QUIET_SECS`] is not another.

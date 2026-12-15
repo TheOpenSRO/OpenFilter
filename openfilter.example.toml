@@ -146,7 +146,8 @@ ban_secs = 900
 # face. A request they refuse is dropped before the server sees it, and the
 # player is told nothing (the filter does not answer in the server's place).
 # [game]
-# Skills nobody may use or learn, by id.
+# Skills nobody may use, by id. (Learning one is not stopped: see
+# docs/FEATURES.md.)
 # blocked_skills = [1201]
 # Jobs nobody may join: "trader", "thief", "hunter".
 # blocked_jobs = ["thief"]

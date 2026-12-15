@@ -72,6 +72,7 @@ To reach the panel from another machine, tunnel to it
 
 ## Documents
 
+- [docs/OPERATOR_GUIDE.md](docs/OPERATOR_GUIDE.md): for the person running a server: setting up, each page of the panel, and the usual jobs.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it is put together and why.
 - [docs/FEATURES.md](docs/FEATURES.md): what filters commonly offer, and where each stands here.
 - [docs/API.md](docs/API.md): the REST API.

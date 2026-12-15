@@ -323,7 +323,7 @@ Types: `session_opened`, `session_closed`, `rejected`, `violation`, `login`,
 said it runs a bot or no longer does: `username`, `kind`, `on`, `verdict`
 which is `accepted`, `refused`, `builtin_only` or `address_limit`), `chat_refused` (the chat rules dropped a line:
 `channel`, `reason`; the text is only in the chat log), `muted`, `unmuted`,
-`mute_expired`, `game_refused` (a skill or job request the `[game]` rules dropped: `username`, `character`, `action` `use_skill`, `learn_skill` or `join_job`, `subject` the skill's id or the job's name, `reason` `skill_blocked` or `job_blocked`; a run of the same request from one connection within ten seconds is one event), `gm_command` (a GM console line: `username`, `character`,
+`mute_expired`, `game_refused` (a skill or job request the `[game]` rules dropped: `username`, `character`, `action` `use_skill` or `join_job`, `subject` the skill's id or the job's name, `reason` `skill_blocked` or `job_blocked`; a run of the same request from one connection within ten seconds is one event), `gm_command` (a GM console line: `username`, `character`,
 `line`, and `refused`, which is `gm_account` or `gm_command` when the GM rules
 dropped it and `null` when it went on to the server; sent with `[gm] log`, and
 always for a dropped line), `server_control` (see `/server/<path>`),

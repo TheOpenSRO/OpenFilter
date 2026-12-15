@@ -334,16 +334,24 @@ Operators of private servers expect to block particular skills and items and
 to limit how many characters one household has in a job at once. The filter
 can only do the part a request answers on its own face, and does it badly:
 
-- **Skills.** `OpUseSkill` (`0x0072`) and `OpLearnSkill` (`0x0070`) carry the
-  skill's id after the character's name (`UseSkillRequest`,
-  `LearnSkillRequest`, `server/internal/session/skill.go`), so the filter can
-  drop a request for a listed skill (BUILT, `[game] blocked_skills`). But the
-  server answers every `OpUseSkill` with an `OpAttackResult`, and the filter
-  does not write the server's messages, so the client gets no answer at all.
-  What the client then shows is OPEN.
+- **Skills.** `OpUseSkill` (`0x0072`) carries the skill's id after the
+  character's name (`UseSkillRequest`, `server/internal/session/skill.go`),
+  so the filter can drop a request for a listed skill (BUILT, `[game]
+  blocked_skills`). But the server answers every `OpUseSkill` with an
+  `OpAttackResult`, and the filter does not write the server's messages, so
+  the client gets no answer at all. OpenSRO's maintainers read what their
+  client then does from its code: the cast does not happen and nothing locks,
+  but the entry the client keeps for a request in flight stays behind, so
+  later results can be matched one request behind until a reconnect. The
+  original client was not checked (OPEN).
+- **Learning a skill.** `OpLearnSkill` (`0x0070`) names the skill the same
+  way, and the filter leaves it alone (DECIDED): the client matches learn
+  answers to requests in order, so after a dropped request the next learn's
+  answer updates the wrong skill until a relog (same source).
 - **Jobs.** `OpJoin` (`0x70E1`) carries the kind byte
   (`server/internal/jobs/wire.go`), so joining a listed job can be dropped
-  (BUILT, `[game] blocked_jobs`), again without the `0xB0E1` answer.
+  (BUILT, `[game] blocked_jobs`), without the `0xB0E1` answer: the client's
+  confirm box closes and nothing else happens (same source).
 - **Items.** `OpUseItem` (`0x008A`) carries the bag slot, not the item
   (`UseItemRequest`, `server/internal/session/useitem.go`). The filter cannot
   know what is in the slot without following the whole inventory. Not built.

@@ -176,7 +176,7 @@ pub enum Event {
         username: Option<String>,
         /// The character in the world, when the connection has entered.
         character: Option<String>,
-        /// What was asked: `use_skill`, `learn_skill` or `join_job`.
+        /// What was asked: `use_skill` or `join_job`.
         action: &'static str,
         /// The skill's id, or the job's name.
         subject: String,

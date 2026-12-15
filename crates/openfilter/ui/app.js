@@ -1374,7 +1374,7 @@ const SETTINGS = [
     { name: 'chat.allowed_links', label: 'Sites that may be named all the same', kind: 'list', hint: 'One site a line, like example.org. It covers what is under it too. No http://, no path.' },
   ] },
   { title: 'Game rules', text: 'Rules the filter applies by itself, by number. A blocked request is dropped before the game server sees it, and the player is told nothing: the skill simply does not go off.', items: [
-    { name: 'game.blocked_skills', label: 'Skills nobody may use or learn', kind: 'numbers', hint: 'One skill id a line.' },
+    { name: 'game.blocked_skills', label: 'Skills nobody may use', kind: 'numbers', hint: 'One skill id a line.' },
     { name: 'game.blocked_jobs', label: 'Jobs nobody may join', kind: 'list', hint: 'One a line: trader, thief or hunter.' },
   ] },
   { title: 'GM console', items: [
@@ -1626,7 +1626,7 @@ function describe(e) {
     case 'game_refused':
       kind = 'trouble'; tag = ['rule', 'warn'];
       parts = [who(e.character || e.username), (e.character && e.username ? ' (account ' + e.username + ')' : '') + ' tried to ',
-        e.action === 'join_job' ? 'join the ' + e.subject + ' job' : (e.action === 'learn_skill' ? 'learn' : 'use') + ' skill ' + e.subject,
+        e.action === 'join_job' ? 'join the ' + e.subject + ' job' : 'use skill ' + e.subject,
         ' – dropped: ' + reason(e.reason)];
       break;
     case 'gm_command':

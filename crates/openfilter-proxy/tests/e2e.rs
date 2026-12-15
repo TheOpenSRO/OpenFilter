@@ -1062,7 +1062,9 @@ fn chat_payload(kind: u8, target: &str, text: &str) -> Vec<u8> {
 #[tokio::test]
 async fn blocked_skills_and_jobs_never_reach_the_server() {
     use openfilter_core::game::{GameConfig, JobKind};
-    use openfilter_core::opensro::{OP_JOB_JOIN, OP_LEARN_SKILL, OP_USE_SKILL};
+    use openfilter_core::opensro::{OP_JOB_JOIN, OP_USE_SKILL};
+    // Learning is not judged (see the game rules): it goes on, blocked or not.
+    const OP_LEARN_SKILL: u16 = 0x0070;
     const BLOCKED: i64 = 0x0011_2233_4455_6677;
     const ALLOWED: i64 = 0x0077_6655_4433_2211;
     let rig = rig(Policy::default()).await;
@@ -1100,7 +1102,7 @@ async fn blocked_skills_and_jobs_never_reach_the_server() {
 
     let sent = rig.upstream.received.lock().unwrap().clone();
     let count = |bytes: &[u8]| sent.windows(bytes.len()).filter(|w| *w == bytes).count();
-    assert_eq!(count(&BLOCKED.to_le_bytes()), 0);
+    assert_eq!(count(&BLOCKED.to_le_bytes()), 1, "only the learn request");
     assert_eq!(count(&ALLOWED.to_le_bytes()), 2);
     assert_eq!(count(&join(2)), 0);
     assert_eq!(count(&join(3)), 1);
@@ -1126,7 +1128,6 @@ async fn blocked_skills_and_jobs_never_reach_the_server() {
         refused,
         [
             format!("use_skill {BLOCKED} skill_blocked"),
-            format!("learn_skill {BLOCKED} skill_blocked"),
             "join_job thief job_blocked".to_string(),
         ]
     );

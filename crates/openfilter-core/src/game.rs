@@ -1,5 +1,5 @@
 //! Game rules the filter can apply by itself: the ones a request answers on
-//! its own face. A request to use or learn a skill names the skill, and a
+//! its own face. A request to use a skill names the skill, and a
 //! request to join a job names the job, so the filter can refuse either by
 //! number without knowing anything about the character.
 //!
@@ -10,6 +10,12 @@
 //! A refused request is dropped: it does not reach the server, and the
 //! filter does not answer in the server's place, so the client is told
 //! nothing.
+//!
+//! Learning a skill is deliberately not judged, though the request names the
+//! skill as plainly: OpenSRO's client matches each answer to a learn request
+//! in the order it asked, so a request that vanished would make the next
+//! answer name the wrong skill (reported by OpenSRO's maintainers from the
+//! client's code). A blocked skill can be learned and not used.
 
 use std::collections::HashSet;
 
@@ -56,8 +62,6 @@ impl JobKind {
 pub enum GameRequest {
     /// Use the skill of this id.
     UseSkill(i64),
-    /// Learn the skill of this id.
-    LearnSkill(i64),
     /// Join this job; `None` for a kind byte that names no job.
     JoinJob(Option<JobKind>),
 }
@@ -67,7 +71,6 @@ impl GameRequest {
     pub fn action(&self) -> &'static str {
         match self {
             GameRequest::UseSkill(_) => "use_skill",
-            GameRequest::LearnSkill(_) => "learn_skill",
             GameRequest::JoinJob(_) => "join_job",
         }
     }
@@ -76,7 +79,7 @@ impl GameRequest {
     /// name.
     pub fn subject(&self) -> String {
         match self {
-            GameRequest::UseSkill(id) | GameRequest::LearnSkill(id) => id.to_string(),
+            GameRequest::UseSkill(id) => id.to_string(),
             GameRequest::JoinJob(Some(job)) => job.as_str().to_string(),
             GameRequest::JoinJob(None) => "unknown".to_string(),
         }
@@ -89,7 +92,7 @@ pub const BLOCKED_SKILLS_MAX: usize = 2000;
 /// The game rules an operator sets.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GameConfig {
-    /// Skills nobody may use or learn, by id.
+    /// Skills nobody may use, by id.
     pub blocked_skills: Vec<i64>,
     /// Jobs nobody may join.
     pub blocked_jobs: Vec<JobKind>,
@@ -135,9 +138,7 @@ impl GameRules {
     /// `job_blocked`); `None` when it does.
     pub fn refuses(&self, request: &GameRequest) -> Option<&'static str> {
         match request {
-            GameRequest::UseSkill(id) | GameRequest::LearnSkill(id) => {
-                self.skills.contains(id).then_some("skill_blocked")
-            }
+            GameRequest::UseSkill(id) => self.skills.contains(id).then_some("skill_blocked"),
             GameRequest::JoinJob(Some(job)) => {
                 self.cfg.blocked_jobs.contains(job).then_some("job_blocked")
             }
@@ -162,7 +163,7 @@ mod tests {
             Some("skill_blocked")
         );
         assert_eq!(
-            rules.refuses(&GameRequest::LearnSkill(77)),
+            rules.refuses(&GameRequest::UseSkill(77)),
             Some("skill_blocked")
         );
         assert_eq!(rules.refuses(&GameRequest::UseSkill(1202)), None);
@@ -187,7 +188,7 @@ mod tests {
     #[test]
     fn names_requests_for_events() {
         assert_eq!(GameRequest::UseSkill(5).action(), "use_skill");
-        assert_eq!(GameRequest::LearnSkill(5).subject(), "5");
+        assert_eq!(GameRequest::UseSkill(5).subject(), "5");
         assert_eq!(
             GameRequest::JoinJob(Some(JobKind::Hunter)).subject(),
             "hunter"

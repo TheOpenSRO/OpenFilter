@@ -32,8 +32,13 @@ the filter most worth attacking. This is what protects them, and what does not.
 - **A listener beyond loopback must name who may reach it.** The filter refuses
   to start with an empty allowlist or a `/0` range when `[admin] listen` is not
   loopback, and warns that the connection is plain HTTP.
-- **Actions are attributed.** Bans, kicks and reloads are recorded with the
-  token's name.
+- **Actions are attributed.** Bans, kicks, reloads and changed settings are
+  recorded with the token's name.
+- **An admin token cannot widen its own reach.** `PATCH /config` changes
+  limits and rules only. Listeners, the API's addresses and tokens, file
+  paths, the game server's link and alerts can be changed only in the file,
+  by someone who can already write it. The edited file keeps the
+  permissions the file had.
 
 ## What is not built
 
@@ -44,8 +49,10 @@ the filter most worth attacking. This is what protects them, and what does not.
   the proxy, so restrict access at the proxy as well.
 - **Users and passwords.** There are tokens, not accounts. Rotate one by
   replacing its hash and restarting.
-- **Audit log on disk.** Actions are in the event history (memory, last 2,000)
-  and the log output, not in a file of their own.
+- **A tamper-proof audit log.** What operators do is kept in `audit.json` in
+  the state directory (the newest 1,000 actions) and shown on the panel's
+  Audit trail page, but it is an ordinary file: whoever can write to the
+  state directory can change it.
 
 ## The game side
 
