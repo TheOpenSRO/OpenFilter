@@ -12,6 +12,8 @@ do, not how; nothing here was taken from their code.
 - **WITHDRAWN**: was built, and taken out when the server came to do it better.
 - **PROPOSED**: not built. Most need the meaning of game messages, which the
   filter learns only from OpenSRO's protocol documents.
+- **CLIENT**: belongs in the game client, not in a filter or the server.
+- **DECLINED**: will not be offered, with the reason.
 
 ## Protection
 
@@ -124,8 +126,116 @@ do, not how; nothing here was taken from their code.
 | Editing items, icons, NPCs, art from the panel | PROPOSED | packs are built with OpenSRO's `pk3pack` today |
 | Client-side protection modules | not planned | the filter does not ship code into players' machines |
 
-## What is deliberately different
+## The full checklist
 
+Every line of a feature list operators pointed to as the bar (gathered
+2026-12-15), with where each stands. "Hook" means the generic thing OpenSRO's
+server would offer so that this filter, or another, can do it; the hooks are
+proposed to OpenSRO, which decides their shape. The server's runtime settings
+named here are in OpenSRO's `docs/CONTROL_API.md` ("The settings fields", as
+of v0.1.689).
+
+### Logging in
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Server name in the server list | NEEDS OPENSRO | a setting of the server's; the filter does not rewrite the list it forwards |
+| Most players online | SERVER / BUILT | `max_players`; `[gate] max_connections` |
+| Fake players | DECLINED | an inflated count misleads players (see below) |
+| Captcha on or off | NEEDS OPENSRO | the server and client would carry it; a proxy cannot add one |
+| Clientless clients | SERVER / BUILT | `bot_policy` for bots that declare themselves; one that hides is not detected |
+| Accounts left out of the limits | BUILT / PROPOSED | staff are spared maintenance and automations; leaving named accounts or addresses out of the per-address limits (a net cafe) is PROPOSED here |
+
+### Delays and cooldowns
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Global chat, stall, exchange | SERVER | `global_chat_delay_seconds`, `stall_delay_seconds`, `exchange_delay_seconds` |
+| Restart and logout | SERVER | `logout_seconds`, `logout_trade_seconds` |
+| Reverse return scroll, resurrection scroll, berserk | NEEDS OPENSRO | hook: a cooldown on an action or item, in the scoped rules below |
+
+### Limits in the game
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Most plus | SERVER | `max_plus` |
+| Most plus on devil spirits, guild members, union guilds | NEEDS OPENSRO | hook: caps as settings |
+| Level for global chat, a stall | SERVER | `global_chat_min_level`, `stall_min_level` |
+| Level for battle arena, capture the flag, reverse scroll, resurrection scroll | NEEDS OPENSRO | hook: a level minimum in the scoped rules |
+
+### Rules by place and by situation
+
+One hook covers this whole section: a rule that says, **where** (everywhere, in
+town, outside town, named regions, fortress war, battle arena, capture the
+flag, the forgotten world, in a job suit, riding a pet), **what** (a skill or
+skill group, an item such as a scroll, or an action: berserk, trace, party,
+exchange, stall, restart, exit, drop, alchemy, pet riding) and **how** (refuse,
+a cooldown, a level minimum, only some jobs). OpenSRO already refuses blocked
+skills, items and jobs everywhere with its own answer to the player (round
+913); this extends that to places and situations.
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Skills blocked everywhere | SERVER | `blocked_skills` |
+| Skills blocked in a job, fortress war, the forgotten world, the arena, capture the flag, a region | NEEDS OPENSRO | the scoped rules |
+| In a job: reverse scroll, resurrection scroll, berserk, trace, premium scrolls, pet riding | NEEDS OPENSRO | the scoped rules (items and jobs are blocked everywhere today: `blocked_items`, `blocked_jobs`) |
+| In fortress war: resurrection scroll, berserk, trace, pet riding, scrolls by item | NEEDS OPENSRO | the scoped rules |
+| By region: berserk, reverse scroll, party, skills, scrolls, exchange, stall, restart, exit | NEEDS OPENSRO | the scoped rules |
+| Stall and scrolls outside town, drops in town, berserk while riding, alchemy | NEEDS OPENSRO | the scoped rules |
+| Academy: create, invite, join, ban, leave | NEEDS OPENSRO | hook: academy actions in the same rules |
+| Teleports open at set hours, or only for thieves, hunters or traders | NEEDS OPENSRO | hook: rules per teleport link |
+| PvP cape put on by region; names, titles and guilds hidden in a region | NEEDS OPENSRO | hook: region settings |
+
+### PC and address limits
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Connections per address | BUILT | `[gate] max_per_ip`, `[accounts] max_per_ip` |
+| Accounts per PC | SERVER | `max_accounts_per_device` |
+| Job suits per address or PC | SERVER | `max_jobs_per_ip`, `max_jobs_per_device` |
+| Battle arena, capture the flag, fortress war, a region: per PC | NEEDS OPENSRO | hook: the same count for any scope above |
+| Block by PC or address | BUILT / SERVER | address bans here; device bans in the server (`/devban`, `POST /v1/ban`), from the panel |
+
+### Rewards
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Silk per hour: on or off, level minimum, how often, how much | PROPOSED | the filter's to decide, through OpenSRO's `POST /v1/silk` (round 921, in progress) with a request id so a retry never pays twice; online time and level from `GET /v1/players` |
+| Rewards for capture the flag kills and wins, battle arena results by mode | NEEDS OPENSRO | hook: events for those results; then an automation gives the reward |
+
+### Chat
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Word filter | BUILT | `[chat] blocked_words`, links, repeats |
+| Global chat colors | NEEDS OPENSRO / CLIENT | the server would carry a color and the client show it |
+
+### GM
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| GM login by address only | BUILT | `[[accounts.restricted]]` |
+| GM commands on or off, one by one; commands such as `makeitem` limited | BUILT | `[gm]` |
+
+### The client's interface
+
+Title manager, unique status, event times, name changer, custom titles,
+global item links, kill counters, name, title and notice colors, character
+icons, AFK bubbles, item comparison, Discord presence, unique target, website,
+Facebook and Discord buttons: **CLIENT**. What they show can come from the
+server or this filter (the events and the API); drawing it is the client's.
+
+### The game server
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Highest character level | SERVER | `level_cap` |
+| Highest pet level, Chinese and European mastery level, grab pet inventory size, astral stone item levels, PK level minimum, job NPCs on or off, quest event messages | NEEDS OPENSRO | hook: settings |
+| A crash fix for null object instances | not needed | a fix for another server's bug, not OpenSRO's |
+| Instant changes to a character: items, gold, skill points, experience, stat points, hwan level, teleport, reload, PvP state, buffs, berserk gauge, damage | NEEDS OPENSRO | hook: the character routes proposed with round 921 and after (items, silk in progress) |
+| Monsters spawned near players or at a position | NEEDS OPENSRO | hook: a spawn route |
+
+## What is deliberately different
 - **Open.** No licence server, no connection cap by subscription, no packed
   binary. The code that sits in front of your server can be read.
 - **Not required.** Remove it and the server still runs.
