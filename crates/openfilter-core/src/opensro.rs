@@ -55,7 +55,7 @@ pub const OP_GATEWAY_LOGIN_ACK: u16 = 0xA102;
 /// The opcodes OpenSRO's session code names as sent by a client that has not
 /// logged in: both logins, register and the three pre-login questions.
 /// Whether a client build sends anything else before login was not measured.
-pub const PRE_LOGIN_OPCODES: [u16; 7] = [
+pub const PRE_LOGIN_OPCODES: [u16; 8] = [
     OP_LOGIN,
     OP_GATEWAY_LOGIN,
     OP_REGISTER,
@@ -63,7 +63,15 @@ pub const PRE_LOGIN_OPCODES: [u16; 7] = [
     OP_SERVER_STATUS_REQUEST,
     OP_CLIENT_PACKS_REQUEST,
     OP_DEVICE_HELLO,
+    OP_BOT_HELLO,
 ];
+
+/// A client saying it runs a bot, before its login or after it:
+/// `u8 version, u8 kind, u8 state` (`OpBotHello`,
+/// `docs/protocol/bot_hello.md`). The server answers each with `0x000D`, and
+/// one it refuses before login it closes itself. The filter lets it through
+/// and reads nothing from it: the policy on bots is the server's.
+pub const OP_BOT_HELLO: u16 = 0x000C;
 
 /// The client's device id, sent right before its login and never answered:
 /// `u8 version, 32-byte id` (`OpDeviceHello`,

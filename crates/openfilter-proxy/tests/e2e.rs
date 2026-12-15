@@ -13,9 +13,9 @@ use openfilter_core::chat::{Channel, ChatConfig, MuteKind};
 use openfilter_core::gate::GateConfig;
 use openfilter_core::gm::{GmConfig, GmLimit};
 use openfilter_core::opensro::{
-    PackManifest, OP_CHAT_GLOBAL, OP_CHAT_SEND, OP_CLIENT_PACKS, OP_CLIENT_PACKS_REQUEST,
-    OP_DEVICE_HELLO, OP_GATEWAY_LOGIN, OP_GATEWAY_LOGIN_ACK, OP_GM_COMMAND, OP_LOGIN,
-    OP_LOGIN_RESULT, OP_START, OP_START_RESULT,
+    PackManifest, OP_BOT_HELLO, OP_CHAT_GLOBAL, OP_CHAT_SEND, OP_CLIENT_PACKS,
+    OP_CLIENT_PACKS_REQUEST, OP_DEVICE_HELLO, OP_GATEWAY_LOGIN, OP_GATEWAY_LOGIN_ACK,
+    OP_GM_COMMAND, OP_LOGIN, OP_LOGIN_RESULT, OP_START, OP_START_RESULT,
 };
 use openfilter_core::policy::{Action, OpcodeRule, Policy, StrikePolicy};
 use openfilter_proxy::{serve, Hub, ListenerConfig, Mode};
@@ -1176,6 +1176,21 @@ async fn the_device_hello_goes_through_before_login() {
         .sessions()
         .iter()
         .any(|s| s.username.as_deref() == Some("Konan") && s.device.is_none()));
+}
+
+#[tokio::test]
+async fn the_bot_hello_goes_through_before_login() {
+    let rig = rig(Policy::default()).await;
+    let mut c = Client::connect(rig.addr).await;
+    let mut hello = vec![1u8];
+    hello.extend_from_slice(&[0xD7; 32]);
+    c.send(OP_DEVICE_HELLO, &hello).await;
+    // An external bot turning on, as OpenSRO's document writes it.
+    c.send(OP_BOT_HELLO, &[1, 1, 1]).await;
+    c.send(OP_LOGIN, &login_payload("Pain", "hunter2")).await;
+    assert_eq!(c.recv().await.unwrap().opcode(), OP_LOGIN_RESULT);
+    assert_eq!(rig.hub.stats().refused_frames, 0);
+    assert!(rig.hub.sessions()[0].username.is_some());
 }
 
 /// A GM console line as a client sends it.

@@ -60,7 +60,14 @@ BUILT, from `docs/protocol`:
   (`DecodeHello`: version 1, 33 bytes, not the zero id; the last one before
   the login counts). The whole id is never kept or logged (DECIDED: it is what
   a device ban goes by). Limits and bans by device are the server's.
-- The pre-login set `0x0001, 0x6102, 0x0003, 0x0005, 0x0007, 0x0009, 0x000B`.
+- `0x000C` a client saying it runs a bot, before its login or after it, which
+  the server answers with `0x000D` (`OpBotHello`, `OpBotAnswer`,
+  `docs/protocol/bot_hello.md`, OpenSRO round 907). The filter lets it through
+  before login and reads nothing from it (BUILT): whether bots are allowed is
+  the server's policy. A bot the server refuses before login is closed by the
+  server; the filter passes that on as an ordinary close.
+- The pre-login set `0x0001, 0x6102, 0x0003, 0x0005, 0x0007, 0x0009, 0x000B,
+  0x000C`.
 
 Everything else is forwarded by opcode and size alone.
 
