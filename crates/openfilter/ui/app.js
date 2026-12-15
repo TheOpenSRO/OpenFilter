@@ -1845,7 +1845,8 @@ const SETTINGS = [
   { title: 'Who gets in', items: [
     { name: 'gate.max_connections', label: 'Connections open at once', kind: 'n' },
     { name: 'gate.max_per_ip', label: 'Connections from one address', kind: 'n0' },
-    { name: 'gate.connect_rate', label: 'How fast one address may connect', kind: 'rate', unit: 'connections' },
+    { name: 'gate.shared', label: 'Shared addresses (net cafes, schools)', kind: 'list', hint: 'One address or range a line. Each is held to the shared limits below instead of the usual ones; a range is still counted address by address.' },
+    { name: 'gate.shared_max_per_ip', label: 'Connections from one shared address', kind: 'n0' },    { name: 'gate.connect_rate', label: 'How fast one address may connect', kind: 'rate', unit: 'connections' },
     { name: 'gate.allow', label: 'Addresses the limits and bans never apply to', kind: 'list', hint: 'One address or range a line, like 203.0.113.10 or 198.51.100.0/24.' },
     { name: 'gate.deny', label: 'Addresses never let in', kind: 'list', hint: 'One address or range a line.' },
   ] },
@@ -1866,6 +1867,7 @@ const SETTINGS = [
   { title: 'Accounts', items: [
     { name: 'accounts.max_sessions', label: 'Logins of one account at once', kind: 'n0' },
     { name: 'accounts.max_per_ip', label: 'Accounts logged in from one address', kind: 'n0' },
+    { name: 'accounts.shared_max_per_ip', label: 'Accounts logged in from one shared address', kind: 'n0' },
     { name: 'accounts.login_failures', label: 'Wrong passwords', kind: 'trio', words: ['wrong passwords', 'ban the address'] },
     { name: 'accounts.maintenance_accounts', label: 'Accounts that log in during maintenance', kind: 'list', hint: 'One account a line.' },
   ] },

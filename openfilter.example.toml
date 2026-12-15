@@ -36,6 +36,10 @@ upstream = "127.0.0.1:15778"
 max_connections = 10000
 # The most connections one address may have open at once (0: no limit).
 max_per_ip = 8
+# Addresses many players share (a net cafe, a school): each is held to
+# shared_max_per_ip instead (0: no limit), here and in [accounts].
+# shared = ["203.0.113.40"]
+# shared_max_per_ip = 40
 # How often one address may open a connection: `burst` at once, then
 # `per_second`.
 connect_rate = { burst = 20, per_second = 1.0 }
@@ -97,6 +101,7 @@ ban_secs = 600
 # Different accounts logged in from one address at once (0: no limit). The
 # addresses in [gate] allow are exempt.
 # max_per_ip = 3
+# shared_max_per_ip = 20
 # The accounts that still log in while maintenance is on (a switch in the
 # panel, or PUT /api/v1/maintenance): your staff. Everyone else is shown the
 # game's "server under inspection" message. Addresses in [gate] allow log in

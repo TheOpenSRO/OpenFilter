@@ -37,7 +37,7 @@ do, not how; nothing here was taken from their code.
 
 | Feature | State | Notes |
 | --- | --- | --- |
-| Connections per address | BUILT | `[gate] max_per_ip` |
+| Connections per address | BUILT | `[gate] max_per_ip`; shared addresses (a net cafe) their own: `shared`, `shared_max_per_ip` |
 | Accounts per address | BUILT / SERVER | `[accounts] max_per_ip` in the filter; `max_users_per_ip` in the server (needs `proxy_header` and the server's `-proxy-trusted`, or it sees only the filter's address) |
 | Logins per account | BUILT | `[accounts] max_sessions`; the player is shown "already connected" |
 | Server capacity | SERVER / BUILT | `max_players` in the server, `max_connections` in the filter |
@@ -144,7 +144,7 @@ of v0.1.689).
 | Fake players | DECLINED | an inflated count misleads players (see below) |
 | Captcha on or off | NEEDS OPENSRO | the server and client would carry it; a proxy cannot add one |
 | Clientless clients | SERVER / BUILT | `bot_policy` for bots that declare themselves; one that hides is not detected |
-| Accounts left out of the limits | BUILT / PROPOSED | staff are spared maintenance and automations; leaving named accounts or addresses out of the per-address limits (a net cafe) is PROPOSED here |
+| Accounts left out of the limits | BUILT | staff are spared maintenance and automations; shared addresses (a net cafe, a school) have their own per-address limits: `[gate] shared`, `shared_max_per_ip`, `[accounts] shared_max_per_ip`, also on the Settings page. The server's own limits (`max_users_per_ip`, per PC) are not changed by it, and wrong passwords from a shared address still count toward its ban |
 
 ### Delays and cooldowns
 

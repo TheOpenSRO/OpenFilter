@@ -168,6 +168,14 @@ pub struct GateSection {
     /// The most connections open at once from one address (0: no limit).
     #[serde(default)]
     pub max_per_ip: u32,
+    /// Addresses many players share (a net cafe, a school): held to the
+    /// `shared_max_per_ip` limits here and in `[accounts]` instead.
+    #[serde(default)]
+    pub shared: Vec<Cidr>,
+    /// The most connections open at once from one shared address (0: no
+    /// limit).
+    #[serde(default)]
+    pub shared_max_per_ip: u32,
     /// How often one address may open a connection.
     pub connect_rate: Option<Rate>,
     /// Addresses the per-address limits, the deny list and bans do not
@@ -195,6 +203,8 @@ impl Default for GateSection {
         GateSection {
             max_connections: default_max_connections(),
             max_per_ip: 0,
+            shared: Vec::new(),
+            shared_max_per_ip: 0,
             connect_rate: None,
             allow: Vec::new(),
             deny: Vec::new(),
@@ -257,6 +267,10 @@ pub struct AccountsSection {
     /// Different accounts logged in from one address at once (0: no limit).
     #[serde(default)]
     pub max_per_ip: u32,
+    /// Different accounts logged in at once from one of `[gate] shared`
+    /// (0: no limit).
+    #[serde(default)]
+    pub shared_max_per_ip: u32,
     /// Accounts that may log in only from the addresses named.
     #[serde(default)]
     pub restricted: Vec<RestrictedSection>,
@@ -799,6 +813,7 @@ impl Config {
             denied.extend(list);
         }
         config.gate.deny_loaded = denied;
+
         Ok(config)
     }
 
@@ -807,6 +822,8 @@ impl Config {
         let gate = GateConfig {
             max_connections: self.gate.max_connections,
             max_per_ip: self.gate.max_per_ip,
+            shared: self.gate.shared.clone(),
+            shared_max_per_ip: self.gate.shared_max_per_ip,
             connect_rate: self.gate.connect_rate,
             allow: self.gate.allow.clone(),
             deny: self.gate.deny.clone(),
@@ -911,6 +928,8 @@ impl Config {
         let accounts = AccountsConfig {
             max_sessions: a.max_sessions,
             max_per_ip: a.max_per_ip,
+            shared: self.gate.shared.clone(),
+            shared_max_per_ip: a.shared_max_per_ip,
             restricted: a
                 .restricted
                 .iter()
@@ -1117,7 +1136,11 @@ impl Config {
             );
         }
         let accounts = self.accounts()?;
-        let has_account_rules = accounts != AccountsConfig::default();
+        // The shared addresses are the gate's: listing them is no account rule.
+        let has_account_rules = AccountsConfig {
+            shared: Vec::new(),
+            ..accounts.clone()
+        } != AccountsConfig::default();
         if has_account_rules && self.listeners.iter().all(|l| l.mode == Mode::Opaque) {
             warnings.push(
                 "[accounts]: every listener is opaque, so no login is read and no account rule applies"
@@ -1596,6 +1619,20 @@ strikes = 0
         assert_eq!(gate.max_connections, 500);
         assert_eq!(gate.max_per_ip, 4);
         assert_eq!(gate.allow.len(), 1);
+        assert!(gate.shared.is_empty());
+
+        let cafe = with(
+            "[gate]\nmax_per_ip = 2\nshared = [\"198.51.100.7\"]\nshared_max_per_ip = 30\n[accounts]\nshared_max_per_ip = 10",
+        )
+        .unwrap();
+        assert_eq!(cafe.gate().unwrap().shared_max_per_ip, 30);
+        let accounts = cafe.accounts().unwrap();
+        assert_eq!(accounts.shared.len(), 1);
+        assert_eq!(accounts.shared_max_per_ip, 10);
+        assert!(with("[gate]\nshared = [\"0.0.0.0/0\"]")
+            .unwrap()
+            .gate()
+            .is_err());
 
         let p = c.policy(None).unwrap();
         assert_eq!(p.max_payload, 8192);

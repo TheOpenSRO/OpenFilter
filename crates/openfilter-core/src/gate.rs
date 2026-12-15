@@ -15,6 +15,12 @@ pub struct GateConfig {
     pub max_connections: u32,
     /// The most connections open at once from one address (0: no limit).
     pub max_per_ip: u32,
+    /// Addresses many players share (a net cafe, a school, a carrier's
+    /// gateway): held to `shared_max_per_ip` instead of `max_per_ip`.
+    pub shared: Vec<Cidr>,
+    /// The most connections open at once from one shared address (0: no
+    /// limit).
+    pub shared_max_per_ip: u32,
     /// How often one address may open a connection.
     pub connect_rate: Option<Rate>,
     /// Addresses the per-address limits, the connect rate, the deny list and
@@ -33,6 +39,8 @@ impl Default for GateConfig {
         GateConfig {
             max_connections: 10_000,
             max_per_ip: 0,
+            shared: Vec::new(),
+            shared_max_per_ip: 0,
             connect_rate: None,
             allow: Vec::new(),
             deny: Vec::new(),
@@ -46,6 +54,10 @@ impl GateConfig {
     pub fn validate(&self) -> Result<(), String> {
         if self.max_connections == 0 {
             return Err("max_connections must be at least 1".to_string());
+        }
+        // Everybody shared is a typing error: it would lift the limits.
+        if self.shared.iter().any(|c| c.prefix() == 0) {
+            return Err("shared: a /0 range is every address".to_string());
         }
         if let Some(rate) = &self.connect_rate {
             rate.validate().map_err(|e| format!("connect rate: {e}"))?;
@@ -172,7 +184,12 @@ impl Gatekeeper {
         }
         if !trusted {
             let open = self.per_ip.get(&ip).copied().unwrap_or(0);
-            if self.cfg.max_per_ip > 0 && open >= self.cfg.max_per_ip {
+            let limit = if any_contains(&self.cfg.shared, ip) {
+                self.cfg.shared_max_per_ip
+            } else {
+                self.cfg.max_per_ip
+            };
+            if limit > 0 && open >= limit {
                 return Err(Reject::TooManyFromAddress);
             }
             // Last, so that an attempt refused for another reason spends
@@ -327,6 +344,37 @@ mod tests {
         assert_eq!(g.admit(ip("::ffff:203.0.113.1"), 0, 0), Err(Reject::Denied));
         assert_eq!(g.admit(ip("203.0.113.9"), 0, 0), Ok(()));
         assert_eq!(g.admit(ip("203.0.114.1"), 0, 0), Ok(()));
+    }
+
+    #[test]
+    fn a_shared_address_has_its_own_limit() {
+        let mut g = Gatekeeper::new(GateConfig {
+            max_per_ip: 1,
+            shared: vec!["198.51.100.0/28".parse().unwrap()],
+            shared_max_per_ip: 3,
+            ..GateConfig::default()
+        });
+        for _ in 0..3 {
+            assert_eq!(g.admit(ip("198.51.100.7"), 0, 0), Ok(()));
+        }
+        assert_eq!(
+            g.admit(ip("198.51.100.7"), 0, 0),
+            Err(Reject::TooManyFromAddress)
+        );
+        // Counted per address, not for the whole range.
+        assert_eq!(g.admit(ip("198.51.100.8"), 0, 0), Ok(()));
+        assert_eq!(g.admit(ip("203.0.113.1"), 0, 0), Ok(()));
+        assert_eq!(
+            g.admit(ip("203.0.113.1"), 0, 0),
+            Err(Reject::TooManyFromAddress)
+        );
+        // 0 is no limit for the shared, whatever the others' is.
+        g.set_config(GateConfig {
+            max_per_ip: 1,
+            shared: vec!["198.51.100.0/28".parse().unwrap()],
+            ..GateConfig::default()
+        });
+        assert_eq!(g.admit(ip("198.51.100.7"), 0, 0), Ok(()));
     }
 
     #[test]

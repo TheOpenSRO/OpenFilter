@@ -73,6 +73,12 @@ pub struct AccountsConfig {
     /// Different accounts that may be logged in from one address at once
     /// (0: no limit).
     pub max_per_ip: u32,
+    /// Addresses many players share, as the gate has them: held to
+    /// `shared_max_per_ip` instead of `max_per_ip`.
+    pub shared: Vec<Cidr>,
+    /// Different accounts that may be logged in from one shared address at
+    /// once (0: no limit).
+    pub shared_max_per_ip: u32,
     /// Accounts tied to addresses.
     pub restricted: Vec<Restriction>,
     /// The rule for wrong passwords (`None`: they are not counted).
@@ -294,11 +300,16 @@ impl Accounts {
         {
             return Err(LoginRefusal::TooManySessions);
         }
-        if self.cfg.max_per_ip > 0 && !trusted {
+        let limit = if any_contains(&self.cfg.shared, ip) {
+            self.cfg.shared_max_per_ip
+        } else {
+            self.cfg.max_per_ip
+        };
+        if limit > 0 && !trusted {
             let here = self.per_ip.get(&ip);
             let already = here.is_some_and(|m| m.contains_key(&key));
             let accounts = here.map_or(0, |m| m.len());
-            if !already && accounts >= self.cfg.max_per_ip as usize {
+            if !already && accounts >= limit as usize {
                 return Err(LoginRefusal::TooManyAccounts);
             }
         }
@@ -477,6 +488,31 @@ mod tests {
         assert_eq!(a.bans(200), Vec::new());
         assert_eq!(a.sweep(200), vec![ban("Pain", Some(200))]);
         assert_eq!(a.sweep(200), Vec::new());
+    }
+
+    #[test]
+    fn a_shared_address_has_its_own_account_limit() {
+        let mut a = accounts(AccountsConfig {
+            max_per_ip: 1,
+            shared: vec!["198.51.100.7".parse().unwrap()],
+            shared_max_per_ip: 2,
+            ..AccountsConfig::default()
+        });
+        let cafe = ip("198.51.100.7");
+        for name in ["one", "two"] {
+            assert_eq!(a.check_login(name, cafe, false, 0), Ok(()));
+            a.logged_in(name, cafe);
+        }
+        assert_eq!(
+            a.check_login("three", cafe, false, 0),
+            Err(LoginRefusal::TooManyAccounts)
+        );
+        let home = ip("203.0.113.1");
+        a.logged_in("four", home);
+        assert_eq!(
+            a.check_login("five", home, false, 0),
+            Err(LoginRefusal::TooManyAccounts)
+        );
     }
 
     #[test]

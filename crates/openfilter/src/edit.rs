@@ -17,9 +17,11 @@ use serde_json::Value;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value as Toml};
 
 /// The settings the API may change, as `section.key`.
-pub const EDITABLE: [&str; 31] = [
+pub const EDITABLE: [&str; 34] = [
     "gate.max_connections",
     "gate.max_per_ip",
+    "gate.shared",
+    "gate.shared_max_per_ip",
     "gate.connect_rate",
     "gate.allow",
     "gate.deny",
@@ -37,6 +39,7 @@ pub const EDITABLE: [&str; 31] = [
     "strikes.ban_secs",
     "accounts.max_sessions",
     "accounts.max_per_ip",
+    "accounts.shared_max_per_ip",
     "accounts.maintenance_accounts",
     "accounts.login_failures",
     "chat.log",
