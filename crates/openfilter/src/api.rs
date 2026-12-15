@@ -1476,6 +1476,28 @@ enum EditRefusal {
     File(String),
 }
 
+/// Writes `text` to `new`, readable by nobody the file `like` is not
+/// readable by: the new file takes that file's permissions, and where the
+/// system has owner-only files it is one from the moment it is made.
+fn write_as(new: &std::path::Path, text: &str, like: &std::path::Path) -> std::io::Result<()> {
+    use std::io::Write;
+    let permissions = std::fs::metadata(like)?.permissions();
+    // One left by an edit that was cut short would keep its own permissions.
+    let _ = std::fs::remove_file(new);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(new)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::set_permissions(new, permissions)
+}
+
 /// Changes settings in the configuration file and puts the result in force.
 ///
 /// The new text is written beside the file and loaded and checked exactly as
@@ -1515,7 +1537,7 @@ async fn edit_config(
             .unwrap_or_else(|| "openfilter.toml".to_string());
         // Beside the file, so that paths in it mean what they will mean.
         let candidate = path.with_file_name(format!(".{name}.new"));
-        std::fs::write(&candidate, &new_text)
+        write_as(&candidate, &new_text, &path)
             .map_err(|e| io("the new file could not be written", e))?;
         match Config::load(&candidate) {
             Ok(config) => Ok((config, candidate, name)),
@@ -2545,6 +2567,30 @@ role = "read"
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(rig.hub.accounts_config().max_sessions, 0);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_edit_leaves_the_file_as_private_as_it_was() {
+        use std::os::unix::fs::PermissionsExt;
+        let rig = rig("editmode");
+        let path = rig.dir.join("openfilter.toml");
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let (status, _, body) = call(
+            &rig,
+            Call {
+                method: Method::PATCH,
+                path: "/api/v1/config",
+                from: "127.0.0.1",
+                token: Some(ADMIN),
+                body: Some(r#"{"set": {"accounts.max_per_ip": 3}}"#),
+            },
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(mode(&rig.dir.join("openfilter.toml.bak")), 0o600);
     }
 
     #[tokio::test]
