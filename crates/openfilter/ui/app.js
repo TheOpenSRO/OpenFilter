@@ -522,7 +522,7 @@ const BOT_VERDICTS = {
 
 const SERVER_EVENTS = {
   login_refused: ['login', 'refused', 'warn', 'was refused at login by the game server'],
-  kicked: ['staff', 'kick', 'warn', 'was kicked from the game'],
+  kicked: ['staff', 'kick', 'warn', 'was kicked in the game'],
   chat_dropped: ['trouble', 'chat', 'warn', 'had a message dropped by the game server'],
   trade_refused: ['trouble', 'trade', 'warn', 'was refused by the game server'],
   rule_refused: ['trouble', 'rule', 'dim', 'was held back by a server rule'],
@@ -534,7 +534,25 @@ const SERVER_EVENTS = {
   unbanned: ['ban', 'unban', 'good', 'was unbanned in the game'],
 };
 // Codes that say no more than the verb already did.
-const SERVER_PLAIN = ['kick', 'ban', 'mute', 'unmute', 'unban', 'chat_ban', 'trade_ban', 'trade_unban'];
+const SERVER_PLAIN = ['kick', 'mute', 'unmute', 'unban', 'chat_ban', 'trade_ban', 'trade_unban', 'account', 'device'];
+// The game server's codes in words (OpenSRO's docs/CONTROL_API.md, "The kinds").
+const SERVER_CODES = {
+  blocked: 'the account is blocked',
+  device_banned: 'that PC is banned',
+  device_required: 'the client sent no device id',
+  device_limit: 'too many accounts on that PC',
+  ip_limit: 'too many accounts from the address',
+  full: 'the server is full',
+  inspection: 'the server is under inspection',
+  already_connected: 'the account is already logged in',
+  wrong_password_limit: 'too many wrong passwords',
+  ban: 'the account was banned',
+  device_ban: 'its PC was banned',
+  protocol: 'a request out of place',
+  level_min: 'level too low',
+  target_level_min: 'the other player is too low a level',
+  delay: 'too soon after the last one',
+};
 
 const PUNISHMENTS ={ login: 'ban', login_inspection: 'inspection block', chat: 'mute', trade: 'trade ban' };
 
@@ -1387,16 +1405,27 @@ function describe(e) {
       const subject = e.character || e.account || (e.device ? 'PC ' + e.device : '') || e.ip;
       const by = (e.by || '').replace(/^(gm|control):/, '');
       const end = isoUnix(e.until);
-      parts = [who(subject),
-        (e.character && e.account ? ' (account ' + e.account + ')' : '') + ' ' + s[3]
+      const punished = /^(muted|banned|trade_banned)$/.test(e.kind);
+      const details = [];
+      if (e.code && SERVER_PLAIN.indexOf(e.code) < 0) details.push(SERVER_CODES[e.code] || e.code.replace(/_/g, ' '));
+      if (e.reason) details.push(e.reason);
+      const held = e.kind === 'chat_dropped' ? 'the mute' : 'the trade ban';
+      if (!punished && e.forever) details.push(held + ' has no end');
+      if (!punished && end) details.push(held + ' ends ' + until(end));
+      parts = [who(subject)];
+      const aside = e.character && e.account ? 'account ' + e.account : '';
+      const ip = e.ip && subject !== e.ip ? e.ip : '';
+      if (aside || ip) {
+        parts.push(' (' + aside + (aside && ip ? ', ' : ''));
+        if (ip) parts.push(from(ip));
+        parts.push(')');
+      }
+      parts.push(' ' + s[3]
         + (e.action ? ' (' + e.action.replace(/_/g, ' ') + ')' : '')
-        + (e.code && SERVER_PLAIN.indexOf(e.code) < 0 ? ': ' + reason(e.code) : '')
         + (by && by !== 'server' ? ' by ' + by : '')
-        + (e.forever ? ', for good' : end ? ', ' + until(end) : '')
-        + (e.reason ? ' – ' + e.reason : '')
-        + (e.suppressed ? ' (and ' + num(e.suppressed) + ' more)' : '')
-        + (e.ip && subject !== e.ip ? ' from ' : ''),
-        e.ip && subject !== e.ip ? from(e.ip) : ''];
+        + (punished && e.forever ? ' for good' : punished && end ? ' ' + until(end).replace(/^in /, 'for ') : '')
+        + (details.length ? ': ' + details.join('; ') : '')
+        + (e.suppressed ? ' (and ' + num(e.suppressed) + ' more like it)' : ''));
       break;
     }
     case 'server_control':
