@@ -1,5 +1,5 @@
 # OpenSRO's opcodes by name. Written by tools/opcode_names.py: do not edit.
-# From the Op constants of OpenSRO's server/internal at ac85ab7b17a9.
+# From the Op constants of OpenSRO's server/internal at ce409508f17c.
 # opcode	name	constant	where
 0x0001	login	OpLogin	server/internal/session/login.go
 0x0002	login answer	OpLoginResult	server/internal/session/login.go
@@ -14,6 +14,8 @@
 0x000B	device hello	OpDeviceHello	server/internal/session/device.go
 0x000C	bot hello	OpBotHello	server/internal/session/bot.go
 0x000D	bot answer	OpBotAnswer	server/internal/session/bot.go
+0x000E	view again	OpViewAgain	server/internal/session/viewagain.go
+0x000F	view again answer	OpViewAgainAnswer	server/internal/session/viewagain.go
 0x0010	character list (older clients)	legacyOpCharacterList	server/internal/session/character.go
 0x0011	character list answer (older clients)	legacyOpCharacterListResult	server/internal/session/character.go
 0x0012	character create (older clients)	legacyOpCharacterCreate	server/internal/session/character.go
