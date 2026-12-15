@@ -69,6 +69,7 @@ do, not how; nothing here was taken from their code.
 | Feature | State | Notes |
 | --- | --- | --- |
 | Live session list with account names | BUILT | |
+| A page per account: its connections, characters, addresses, devices, ban and mutes, recent activity and chat, with kick, mute and ban on it | BUILT | `GET /api/v1/accounts/{name}`; from the event list and chat log in memory, so only as far back as they reach |
 | Kick | BUILT | one connection, or every connection of an account |
 | Accounts logged in, with their connections and addresses | BUILT | `/accounts` |
 | Maintenance mode | BUILT | a switch in the panel and the API, kept across restarts: players' logins are refused with the game's "server under inspection" answer, staff (`[accounts] maintenance_accounts`, the gate's allow list) still log in, and players online can be disconnected when it is turned on. The server is not restarted |

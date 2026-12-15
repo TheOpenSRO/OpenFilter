@@ -773,7 +773,7 @@ const pages = {
       const rows = a.accounts.filter((r) => matches(needle, [r.account].concat(r.addresses)));
       $('players-count').textContent = rows.length + ' of ' + a.accounts.length;
       fill('players', grid('accounts', [
-        { label: 'Account', get: (r) => r.account },
+        { label: 'Account', get: (r) => r.account, show: (r) => playerLink(r.account) },
         { label: 'Connections', get: (r) => r.sessions.length, cls: 'num' },
         { label: 'From', get: (r) => r.addresses.join(', '), cls: 'mono' },
       ], rows, {
@@ -795,7 +795,7 @@ const pages = {
       { label: '#', get: (r) => r.id, cls: 'num' },
       {
         label: 'Account', get: (r) => r.username || '',
-        show: (r) => (r.username ? r.username : el('span', r.authenticated ? 'logged in' : 'not logged in', 'dim')),
+        show: (r) => (r.username ? playerLink(r.username) : el('span', r.authenticated ? 'logged in' : 'not logged in', 'dim')),
       },
       { label: 'Character', get: (r) => r.character || '', show: (r) => r.character || el('span', '–', 'dim') },
       {
@@ -927,36 +927,139 @@ const pages = {
     let shown = 0;
     for (let i = state.chatLines.length - 1; i >= 0 && shown < 400; i -= 1) {
       const c = state.chatLines[i];
-      const who = c.character || c.account || c.ip;
       if (!matches(needle, [c.character, c.account, c.ip, c.target, c.text, c.channel])) continue;
-      const line = el('div', null, c.refused ? 'line bad' : 'line');
-      const t = el('span', clock(c.unix), 't');
-      t.title = stamp(c.unix);
-      line.appendChild(t);
-      const cell = el('span', null, 'tagcell');
-      cell.appendChild(el('span', c.channel, 'tag ' + (CHANNEL_TONE[c.channel] || 'dim')));
-      line.appendChild(cell);
-      const what = el('span', null, 'what');
-      const name = el('b', who);
-      name.title = (c.account ? 'account ' + c.account + ', ' : '') + c.ip;
-      what.appendChild(name);
-      if (c.target) what.appendChild(document.createTextNode(' → ' + c.target));
-      what.appendChild(document.createTextNode(': ' + c.text));
-      if (c.refused) what.appendChild(el('span', '  (dropped: ' + reason(c.refused) + ')', 'dim'));
-      if (role === 'admin' && (c.character || c.account)) {
-        what.appendChild(document.createTextNode(' '));
-        what.appendChild(button('mute', () => muteDialog(c.character ? 'character' : 'account', c.character || c.account), 'link dim'));
-      }
-      line.appendChild(what);
-      feed.appendChild(line);
+      feed.appendChild(chatLine(c));
+
       shown += 1;
     }
     if (!shown) feed.appendChild(el('p', 'No chat lines.', 'none'));
     clear($('chat')).appendChild(feed);
   },
 
-  async server() {
-    const connected = state.status && state.status.control;
+  async player() {
+    const p = await api('/accounts/' + encodeURIComponent(state.player));
+    const admin = role === 'admin';
+    const box = el('div');
+
+    const head = el('div', null, 'player-head');
+    head.appendChild(el('h1', p.account));
+    head.appendChild(el('span', p.online ? 'online' : 'offline', 'tag ' + (p.online ? 'good' : 'dim')));
+    if (p.ban) head.appendChild(el('span', 'banned', 'tag bad'));
+    if (p.mutes.length) head.appendChild(el('span', 'muted', 'tag warn'));
+    const bots = p.sessions.filter((s) => s.bot);
+    if (bots.length) head.appendChild(el('span', 'bot: ' + (BOT_KINDS[bots[0].bot] || bots[0].bot), 'tag warn'));
+    if (admin) {
+      const acts = el('span', null, 'acts');
+      if (p.online) {
+        acts.appendChild(button('Kick', () => confirmThen(
+          'Kick ' + p.account + '?', 'Every connection logged in as this account is ended. It can log in again.', 'Kick',
+          async () => { await api('/accounts/' + encodeURIComponent(p.account) + '/sessions', { method: 'DELETE' }); toast(p.account + ' was kicked.'); }
+        )));
+      }
+      acts.appendChild(button('Mute…', () => muteDialog('account', p.account)));
+      if (p.ban) {
+        acts.appendChild(button('Lift ban', () => confirmThen(
+          'Lift the ban on ' + p.account + '?', '', 'Lift',
+          async () => { await api('/account-bans?account=' + encodeURIComponent(p.ban.account), { method: 'DELETE' }); toast('The ban on ' + p.account + ' was lifted.'); }
+        )));
+      } else {
+        acts.appendChild(button('Ban…', () => banDialog('account', p.account), 'danger'));
+      }
+      head.appendChild(acts);
+    }
+    box.appendChild(head);
+
+    const known = p.online || p.events.length || p.chat.length || p.ban || p.mutes.length;
+    if (!known) {
+      box.appendChild(el('p', 'The filter holds nothing about an account of this name: it is not logged in, not banned or muted, and nothing in the activity or chat it still keeps names it.', 'none'));
+      fill('player', box);
+      return;
+    }
+
+    const list = (items, cls) => {
+      if (!items.length) return el('span', 'none seen', 'dim');
+      return el('span', items.join(', '), cls);
+    };
+    const facts = el('div', null, 'kv');
+    const fact = (k, v) => {
+      facts.appendChild(el('div', k, 'k'));
+      const cell = el('div', null, 'v');
+      cell.appendChild(typeof v === 'string' ? document.createTextNode(v) : v);
+      facts.appendChild(cell);
+    };
+    fact('Characters', list(p.characters));
+    fact('Addresses', list(p.addresses, 'mono'));
+    fact('Devices', list(p.devices, 'mono'));
+    if (p.ban) {
+      fact('Ban', 'By ' + p.ban.by + ' ' + ago(p.ban.created_unix) + ', ends ' + until(p.ban.expires_unix)
+        + (p.ban.reason ? ': ' + p.ban.reason : ''));
+    }
+    p.mutes.forEach((m) => {
+      const cell = el('span', (m.kind === 'account' ? 'The account' : 'Character ' + m.name) + ', by ' + m.by + ' '
+        + ago(m.created_unix) + ', ends ' + until(m.expires_unix) + (m.reason ? ': ' + m.reason : '') + ' ');
+      if (admin) {
+        cell.appendChild(button('lift', () => confirmThen(
+          'Lift the mute on ' + m.name + '?', '', 'Lift',
+          async () => { await api('/mutes?kind=' + m.kind + '&name=' + encodeURIComponent(m.name), { method: 'DELETE' }); toast(m.name + ' can chat again.'); }
+        ), 'link dim'));
+      }
+      fact('Muted', cell);
+    });
+    box.appendChild(facts);
+
+    if (p.online) {
+      const now = el('div', null, 'settings-group');
+      now.appendChild(el('h2', 'Connected now'));
+      now.appendChild(grid('player-sessions', [
+        { label: '#', get: (r) => r.id, cls: 'num' },
+        { label: 'Character', get: (r) => r.character || '', show: (r) => r.character || el('span', 'not in the world', 'dim') },
+        { label: 'Address', get: (r) => r.ip, cls: 'mono' },
+        { label: 'Device', get: (r) => r.device || '', show: (r) => r.device || el('span', '–', 'dim'), cls: 'mono' },
+        { label: 'Bot', get: (r) => r.bot || '', show: (r) => (r.bot ? el('span', BOT_KINDS[r.bot] || r.bot, 'tag warn') : el('span', '–', 'dim')) },
+        { label: 'Connected', get: (r) => -r.opened_unix, show: (r) => span(nowUnix() - r.opened_unix), title: (r) => stamp(r.opened_unix) },
+        { label: 'Sent', get: (r) => r.client_bytes, show: (r) => bytes(r.client_bytes), cls: 'num' },
+        { label: 'Received', get: (r) => r.server_bytes, show: (r) => bytes(r.server_bytes), cls: 'num' },
+        { label: 'Violations', get: (r) => r.violations, cls: 'num', show: (r) => (r.violations ? el('span', num(r.violations), 'bad') : '0') },
+      ], p.sessions, {
+        acts: admin ? (r, td) => {
+          td.appendChild(button('Kick', () => confirmThen(
+            'End connection #' + r.id + '?', p.account + ' is disconnected and can connect again.', 'Kick',
+            async () => { await api('/sessions/' + r.id, { method: 'DELETE' }); toast('Connection #' + r.id + ' was ended.'); }
+          ), 'small'));
+          if (r.character) td.appendChild(button('Mute…', () => muteDialog('character', r.character), 'small'));
+          td.appendChild(button('Ban address…', () => banDialog('address', r.ip), 'small danger'));
+        } : null,
+      }));
+      box.appendChild(now);
+    }
+
+    const activity = el('div', null, 'settings-group');
+    activity.appendChild(el('h2', 'Activity'));
+    if (p.events.length) {
+      const feed = el('div', null, 'feed');
+      for (let i = p.events.length - 1; i >= 0; i -= 1) feed.appendChild(describe(p.events[i]).node);
+      activity.appendChild(feed);
+    } else {
+      activity.appendChild(el('p', 'Nothing the filter still keeps names this account.', 'none'));
+    }
+    box.appendChild(activity);
+
+    const said = el('div', null, 'settings-group');
+    said.appendChild(el('h2', 'Chat'));
+    if (p.chat.length) {
+      const feed = el('div', null, 'feed');
+      for (let i = p.chat.length - 1; i >= 0; i -= 1) feed.appendChild(chatLine(p.chat[i]));
+      said.appendChild(feed);
+    } else {
+      said.appendChild(el('p', 'No chat lines from this account in the chat log.', 'none'));
+    }
+    box.appendChild(said);
+
+    box.appendChild(el('p', 'This is what the filter holds in memory: the last 2,000 events and 5,000 chat lines of everyone together. Older activity is in the events file, when one is kept.', 'dim'));
+    fill('player', box);
+  },
+
+  async server() {    const connected = state.status && state.status.control;
     $('server-tools').hidden = !connected;
     if (!connected) {
       const box = el('div', null, 'block');
@@ -1374,6 +1477,43 @@ function describe(e) {
   return { kind: kind, node: node, text: text };
 }
 
+// One chat line of the chat log, as the chat page and an account's page show it.
+function chatLine(c) {
+  const line = el('div', null, c.refused ? 'line bad' : 'line');
+  const t = el('span', clock(c.unix), 't');
+  t.title = stamp(c.unix);
+  line.appendChild(t);
+  const cell = el('span', null, 'tagcell');
+  cell.appendChild(el('span', c.channel, 'tag ' + (CHANNEL_TONE[c.channel] || 'dim')));
+  line.appendChild(cell);
+  const what = el('span', null, 'what');
+  const name = el('b', c.character || c.account || c.ip);
+  name.title = (c.account ? 'account ' + c.account + ', ' : '') + c.ip;
+  what.appendChild(name);
+  if (c.target) what.appendChild(document.createTextNode(' → ' + c.target));
+  what.appendChild(document.createTextNode(': ' + c.text));
+  if (c.refused) what.appendChild(el('span', '  (dropped: ' + reason(c.refused) + ')', 'dim'));
+  if (role === 'admin' && (c.character || c.account)) {
+    what.appendChild(document.createTextNode(' '));
+    what.appendChild(button('mute', () => muteDialog(c.character ? 'character' : 'account', c.character || c.account), 'link dim'));
+  }
+  line.appendChild(what);
+  return line;
+}
+
+// Opens the page of one account, so that the browser's back button returns.
+function openPlayer(name) {
+  history.pushState(null, '', '#/player/' + encodeURIComponent(name));
+  go('player', name);
+}
+
+// An account's name as a link to its page.
+function playerLink(name) {
+  const b = button(name, () => openPlayer(name), 'link');
+  b.title = 'Everything about this account';
+  return b;
+}
+
 // ---------------------------------------------------------------- frame
 
 function frame(s) {
@@ -1413,18 +1553,32 @@ async function refresh() {
   }
 }
 
-function go(name) {
+function go(name, arg) {
+  if (name === 'player' && !arg) name = 'players';
   page = name;
+  if (name === 'player') {
+    state.player = arg;
+    clear($('player'));
+  }
+  const tab = name === 'player' ? 'players' : name;
   document.querySelectorAll('.page').forEach((s) => { s.hidden = s.id !== 'page-' + name; });
-  document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.page === name));
-  if (wantedPage() !== name) history.replaceState(null, '', '#/' + name);
+  document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.page === tab));
+  const address = name === 'player' ? 'player/' + encodeURIComponent(arg) : name;
+  if (location.hash.replace(/^#\/?/, '') !== address) history.replaceState(null, '', '#/' + address);
   refresh();
 }
 
 // The page the address names. The slash keeps the browser from scrolling to
 // an element whose id happens to be a page's name.
 function wantedPage() {
-  return location.hash.replace(/^#\/?/, '');
+  return location.hash.replace(/^#\/?/, '').split('/')[0];
+}
+
+// What follows the page's name in the address: the account, on an account's
+// page.
+function wantedArg() {
+  const rest = location.hash.replace(/^#\/?/, '').split('/').slice(1).join('/');
+  try { return decodeURIComponent(rest); } catch (e) { return ''; }
 }
 
 function segment(id, attr, current, pick) {
@@ -1469,7 +1623,7 @@ async function signIn() {
   $('shell').hidden = false;
   document.querySelectorAll('.admin-only').forEach((n) => { n.hidden = role !== 'admin'; });
   const wanted = wantedPage();
-  go(pages[wanted] ? wanted : page);
+  go(pages[wanted] ? wanted : page, wantedArg());
   timer = setInterval(() => {
     if (document.hidden || $('ask').open || page === 'settings') return;
     refresh();
@@ -1484,11 +1638,20 @@ document.querySelectorAll('#nav button').forEach((b) => {
 
 window.addEventListener('hashchange', () => {
   const wanted = wantedPage();
-  if (token && pages[wanted] && wanted !== page) go(wanted);
+  if (token && pages[wanted] && (wanted !== page || (wanted === 'player' && wantedArg() !== state.player))) go(wanted, wantedArg());
 });
 
 segment('range', 'minutes', state.minutes, (v) => { state.minutes = parseInt(v, 10); });
 segment('players-view', 'view', state.playersView, (v) => { state.playersView = v; });
+
+$('player-back').addEventListener('click', () => go('players'));
+$('player-find').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const name = $('player-find-name').value.trim();
+  if (!name) return;
+  $('player-find-name').value = '';
+  openPlayer(name);
+});
 segment('bans-view', 'view', state.bansView, (v) => { state.bansView = v; });
 segment('chat-view', 'view', state.chatView, (v) => { state.chatView = v; });
 $('new-mute').addEventListener('click', () => muteDialog('character', ''));

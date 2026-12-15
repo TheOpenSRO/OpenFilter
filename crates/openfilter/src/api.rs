@@ -39,7 +39,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get, post};
 use axum::{Extension, Json, Router};
 use futures_util::Stream;
-use openfilter_core::accounts::account_name_problem;
+use openfilter_core::accounts::{account_key, account_name_problem};
 use openfilter_core::bucket::{Rate, TokenBucket};
 use openfilter_core::chat::MuteKind;
 use openfilter_core::net::{any_contains, canonical, Cidr};
@@ -248,6 +248,7 @@ impl Admin {
                 get(account_bans).post(ban_account).delete(unban_account),
             )
             .route("/accounts", get(accounts))
+            .route("/accounts/{name}", get(account))
             .route("/accounts/{name}/sessions", delete(kick_account))
             .route("/characters/{name}/sessions", delete(kick_character))
             .route("/chat", get(chat))
@@ -796,6 +797,135 @@ async fn server_control(
 
 async fn accounts(State(admin): State<Arc<Admin>>) -> Response {
     Json(json!({ "accounts": admin.hub.accounts() })).into_response()
+}
+
+/// The most events and the most chat lines one account's page lists.
+const MAX_ACCOUNT_LINES: usize = 300;
+
+/// Whether an event, as the API writes it, is about the account `key`.
+fn names_account(event: &serde_json::Value, key: &str) -> bool {
+    let is = |v: &serde_json::Value| v.as_str().is_some_and(|s| account_key(s) == key);
+    is(&event["username"])
+        || is(&event["account"])
+        || is(&event["ban"]["account"])
+        || (event["mute"]["kind"] == "account" && is(&event["mute"]["name"]))
+        || (event["kind"] == "account" && is(&event["name"]))
+}
+
+/// Adds `value` to `list` when it is a string the list does not hold yet.
+fn note(list: &mut Vec<String>, value: &serde_json::Value) {
+    if let Some(s) = value.as_str() {
+        if !s.is_empty() && !list.iter().any(|have| have == s) {
+            list.push(s.to_string());
+        }
+    }
+}
+
+/// Everything the filter knows about one account now: its connections, its
+/// ban and mutes, and what the event list and the chat log still hold about
+/// it. Nothing here is kept beyond those lists, so a restart or a busy day
+/// forgets the older part.
+async fn account(State(admin): State<Arc<Admin>>, Path(name): Path<String>) -> Response {
+    if let Some(why) = account_name_problem(&name) {
+        return error(StatusCode::BAD_REQUEST, &why);
+    }
+    let key = account_key(&name);
+    let sessions: Vec<_> = admin
+        .hub
+        .sessions()
+        .into_iter()
+        .filter(|s| s.username.as_deref().is_some_and(|u| account_key(u) == key))
+        .collect();
+
+    let (mut characters, mut addresses, mut devices) = (Vec::new(), Vec::new(), Vec::new());
+    let mut numbers: Vec<u64> = sessions.iter().map(|s| s.id).collect();
+    for s in &sessions {
+        let listed = serde_json::to_value(s).unwrap_or_default();
+        note(&mut characters, &listed["character"]);
+        note(&mut addresses, &listed["ip"]);
+        note(&mut devices, &listed["device"]);
+    }
+
+    // The events that name the account, then the ones that only name a
+    // connection it was on (a close, a kick).
+    let all: Vec<serde_json::Value> = admin
+        .hub
+        .recent_events(usize::MAX)
+        .iter()
+        .filter_map(|e| serde_json::to_value(e).ok())
+        .collect();
+    for e in all.iter().filter(|e| names_account(e, &key)) {
+        // An event the game server reported names whom it is about, not who
+        // is connected: its character and address are that event's own.
+        if e["type"] != "server" {
+            note(&mut characters, &e["character"]);
+            note(&mut addresses, &e["ip"]);
+            note(&mut devices, &e["device"]);
+        }
+        if let Some(n) = e["session"].as_u64() {
+            if !numbers.contains(&n) {
+                numbers.push(n);
+            }
+        }
+    }
+    let mut events: Vec<serde_json::Value> = all
+        .into_iter()
+        .filter(|e| {
+            names_account(e, &key)
+                || (matches!(e["type"].as_str(), Some("session_closed" | "kicked"))
+                    && e["session"].as_u64().is_some_and(|n| numbers.contains(&n)))
+        })
+        .collect();
+    let skip = events.len().saturating_sub(MAX_ACCOUNT_LINES);
+    events.drain(..skip);
+
+    let mut chat: Vec<_> = admin
+        .hub
+        .recent_chat(usize::MAX)
+        .into_iter()
+        .filter(|c| c.account.as_deref().is_some_and(|a| account_key(a) == key))
+        .collect();
+    for c in &chat {
+        if let Some(character) = &c.character {
+            note(&mut characters, &json!(character));
+        }
+    }
+    let skip = chat.len().saturating_sub(MAX_ACCOUNT_LINES);
+    chat.drain(..skip);
+
+    let ban = admin
+        .hub
+        .account_bans()
+        .into_iter()
+        .find(|b| account_key(&b.account) == key);
+    let mutes: Vec<_> = admin
+        .hub
+        .mutes()
+        .into_iter()
+        .filter(|m| match m.kind {
+            MuteKind::Account => account_key(&m.name) == key,
+            MuteKind::Character => characters
+                .iter()
+                .any(|c| account_key(c) == account_key(&m.name)),
+        })
+        .collect();
+    let account = sessions
+        .iter()
+        .find_map(|s| s.username.clone())
+        .unwrap_or(name);
+    Json(json!({
+        "account": account,
+        "online": !sessions.is_empty(),
+        "sessions": sessions,
+        "characters": characters,
+        "addresses": addresses,
+        "devices": devices,
+        "ban": ban,
+        "mutes": mutes,
+        "events": events,
+        "chat": chat,
+    }))
+    .into_response()
 }
 
 async fn kick_account(
@@ -1669,8 +1799,73 @@ role = "read"
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
-    /// A stand-in for the game server's control API: answers each request
-    /// by its first line, and keeps what it was sent.
+    #[tokio::test]
+    async fn an_account_is_listed_with_what_is_known_about_it() {
+        let rig = rig("account");
+        let ip: IpAddr = "198.51.100.4".parse().unwrap();
+        rig.hub.emit(Event::Login {
+            session: 7,
+            ip,
+            username: Some("Pain".into()),
+            device: Some("a0b1c2d3e4f5".into()),
+        });
+        rig.hub.emit(Event::CharacterEntered {
+            session: 7,
+            ip,
+            username: Some("pain".into()),
+            character: "Nagato".into(),
+        });
+        // Somebody else, and a connection that is not this account's.
+        rig.hub.emit(Event::Login {
+            session: 8,
+            ip: "198.51.100.9".parse().unwrap(),
+            username: Some("Konan".into()),
+            device: None,
+        });
+        rig.hub.emit(Event::Kicked {
+            session: 8,
+            by: "owner".into(),
+        });
+        rig.hub.emit(Event::Kicked {
+            session: 7,
+            by: "owner".into(),
+        });
+        rig.hub
+            .mute(MuteKind::Character, "nagato", "spam", "owner", None)
+            .unwrap();
+        rig.hub
+            .mute(MuteKind::Character, "Paper", "spam", "owner", None)
+            .unwrap();
+
+        let (status, _, body) = call(&rig, get_as("/api/v1/accounts/PAIN", READER)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["account"], "PAIN");
+        assert_eq!(body["online"], false);
+        assert_eq!(body["characters"], json!(["Nagato"]));
+        assert_eq!(body["addresses"], json!(["198.51.100.4"]));
+        assert_eq!(body["devices"], json!(["a0b1c2d3e4f5"]));
+        let kinds: Vec<&str> = body["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["login", "character_entered", "kicked"]);
+        assert_eq!(body["events"][2]["session"], 7);
+        // The mute on its character is its own; the other is not.
+        assert_eq!(body["mutes"].as_array().unwrap().len(), 1);
+        assert_eq!(body["mutes"][0]["name"], "nagato");
+        assert_eq!(body["ban"], json!(null));
+        assert_eq!(body["chat"], json!([]));
+
+        // An account nothing is known about is an empty page, not an error.
+        let (status, _, body) = call(&rig, get_as("/api/v1/accounts/nobody", READER)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["events"], json!([]));
+        assert_eq!(body["online"], false);
+    }
+
+    /// A stand-in for the game server's control API: answers each request    /// by its first line, and keeps what it was sent.
     async fn control_stand_in() -> (String, Arc<Mutex<Vec<String>>>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

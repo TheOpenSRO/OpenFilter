@@ -140,6 +140,26 @@ One entry per account, names matched without regard to case, in name order.
 `DELETE /accounts/Pain/sessions` ends those connections and answers
 `{"kicked": 2}`, or `404` when the account is not logged in.
 
+### `GET /accounts/{name}`
+
+Everything the filter holds about one account, the name matched without
+regard to case:
+
+``json
+{"account": "Pain", "online": true, "sessions": [],
+ "characters": ["Nagato"], "addresses": ["198.51.100.4"], "devices": ["a0b1c2d3e4f5"],
+ "ban": null, "mutes": [], "events": [], "chat": []}
+``
+
+`sessions` are its open connections as `GET /sessions` lists them; `ban`
+its account ban, if any; `mutes` the mutes on it and on the characters seen
+on it; `events` the last 300 events that name it or a connection of its, as
+`GET /events` writes them; `chat` its last 300 lines of the chat log.
+`characters`, `addresses` and `devices` are the ones those connections and
+events show. All of it comes from what the filter keeps in memory (the event
+list and the chat log), so it reaches back only as far as they do, and an
+account nothing is known about is answered with empty lists, not `404`.
+
 ### `GET /chat`
 
 ```json

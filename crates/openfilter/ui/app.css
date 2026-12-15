@@ -300,6 +300,14 @@ td.wrap { word-break: break-word; }
 /* --- settings --- */
 
 .settings-group { margin-bottom: 1.6rem; }
+
+.player-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin: 0.4rem 0 1.1rem; }
+.player-head h1 { margin: 0 0.4rem 0 0; font-size: 1.45rem; font-weight: 600; letter-spacing: -0.01em; }
+.player-head .acts { margin-left: auto; display: flex; gap: 0.4rem; }
+#player .kv { margin-bottom: 1.6rem; }
+#player .kv .v { font-family: var(--text); }
+.find { display: flex; gap: 0.4rem; margin-left: auto; }
+.find input { width: 16rem; }
 #server .kv { margin-bottom: 1.6rem; }
 .kv { display: grid; grid-template-columns: minmax(10rem, 16rem) 1fr; border-top: 1px solid var(--ink); }
 .kv > div { padding: 0.3rem 1rem 0.3rem 0; border-bottom: 1px solid var(--rule-soft); min-width: 0; }
