@@ -58,7 +58,7 @@ pub(crate) fn save_bans<B: Serialize + Clone>(path: &Path, bans: &[B]) -> io::Re
 }
 
 /// Writes `text` to a file beside `path`, then renames it onto `path`.
-fn write_whole(path: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn write_whole(path: &Path, text: &str) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         if !dir.as_os_str().is_empty() {
             fs::create_dir_all(dir)?;

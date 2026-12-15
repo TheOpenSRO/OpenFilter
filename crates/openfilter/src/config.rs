@@ -547,17 +547,46 @@ pub struct StateSection {
     /// The folder for the bans file.
     #[serde(default = "default_state_dir")]
     pub dir: PathBuf,
+    /// Remember each account's addresses, PCs and characters across
+    /// restarts, in `players.json`. Turned off, what was remembered is
+    /// deleted.
+    #[serde(default = "default_true")]
+    pub remember_players: bool,
+    /// How many days an address, PC, character or account is remembered
+    /// after it was last seen.
+    #[serde(default = "default_remember_days")]
+    pub remember_days: u64,
 }
+
+/// The longest `remember_days` may be: ten years.
+pub const REMEMBER_DAYS_MAX: u64 = 3650;
 
 fn default_state_dir() -> PathBuf {
     PathBuf::from("state")
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_remember_days() -> u64 {
+    180
 }
 
 impl Default for StateSection {
     fn default() -> Self {
         StateSection {
             dir: default_state_dir(),
+            remember_players: true,
+            remember_days: default_remember_days(),
         }
+    }
+}
+
+impl StateSection {
+    /// For how many days players are remembered; `None` when they are not.
+    pub fn remember(&self) -> Option<u64> {
+        self.remember_players.then_some(self.remember_days)
     }
 }
 
@@ -708,6 +737,11 @@ impl Config {
                  settings (blocked_skills, blocked_jobs, on the panel's Game server page), \
                  then take [game] out of this file",
             );
+        }
+        if !(1..=REMEMBER_DAYS_MAX).contains(&config.state.remember_days) {
+            return err(format!(
+                "[state] remember_days: 1 to {REMEMBER_DAYS_MAX}; to remember nobody, set remember_players = false"
+            ));
         }
         Ok(config)
     }
@@ -1624,6 +1658,8 @@ strikes = 0
         // The rules [game] held are the game server's now.
         assert!(invalid("[game]\nblocked_skills = [1201]").contains("Game server page"));
         assert!(invalid("[log]\nlevel = \"loud\"").contains("loud"));
+        assert!(invalid("[state]\nremember_days = 0").contains("remember_players = false"));
+        assert!(invalid("[state]\nremember_days = 99999").contains("3650"));
         assert!(invalid("[gate]\nallow = [\"not-an-address\"]").contains("not-an-address"));
         assert!(invalid("[theme]\nlogo = \"../evil.png\"").contains("logo"));
         assert!(
@@ -1759,6 +1795,11 @@ strikes = 0
         .unwrap();
         let c = Config::load(&path).unwrap();
         assert_eq!(c.state.dir, dir.join("state"));
+        assert_eq!(
+            c.state.remember(),
+            Some(180),
+            "players are remembered by default"
+        );
         assert_eq!(c.packs.unwrap().dir, dir.join("mypacks"));
         assert!(Config::load(&dir.join("missing.toml")).is_err());
         let _ = std::fs::remove_dir_all(&dir);

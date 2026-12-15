@@ -43,6 +43,7 @@ use openfilter_core::accounts::{account_key, account_name_problem};
 use openfilter_core::bucket::{Rate, TokenBucket};
 use openfilter_core::chat::MuteKind;
 use openfilter_core::net::{any_contains, canonical, Cidr};
+use openfilter_core::records;
 use openfilter_proxy::Hub;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -257,6 +258,7 @@ impl Admin {
             )
             .route("/accounts", get(accounts))
             .route("/accounts/{name}", get(account))
+            .route("/records", get(records))
             .route("/accounts/{name}/sessions", delete(kick_account))
             .route("/characters/{name}/sessions", delete(kick_character))
             .route("/chat", get(chat))
@@ -837,10 +839,10 @@ fn note(list: &mut Vec<String>, value: &serde_json::Value) {
     }
 }
 
-/// Everything the filter knows about one account now: its connections, its
-/// ban and mutes, and what the event list and the chat log still hold about
-/// it. Nothing here is kept beyond those lists, so a restart or a busy day
-/// forgets the older part.
+/// Everything the filter knows about one account: its connections, its ban
+/// and mutes, what the event list and the chat log still hold about it, and
+/// what the players' records remember (`record`), with the other accounts
+/// that share an address or a PC with it (`alts`).
 async fn account(State(admin): State<Arc<Admin>>, Path(name): Path<String>) -> Response {
     if let Some(why) = account_name_problem(&name) {
         return error(StatusCode::BAD_REQUEST, &why);
@@ -925,12 +927,28 @@ async fn account(State(admin): State<Arc<Admin>>, Path(name): Path<String>) -> R
                 .any(|c| account_key(c) == account_key(&m.name)),
         })
         .collect();
+    let record = admin.hub.record(&name);
+    let alts = admin.hub.alts(&name);
+    if let Some(record) = &record {
+        for seen in &record.characters {
+            note(&mut characters, &json!(seen.value));
+        }
+        for seen in &record.addresses {
+            note(&mut addresses, &json!(seen.value));
+        }
+        for seen in &record.devices {
+            note(&mut devices, &json!(seen.value));
+        }
+    }
     let account = sessions
         .iter()
         .find_map(|s| s.username.clone())
+        .or_else(|| record.as_ref().map(|r| r.account.clone()))
         .unwrap_or(name);
     Json(json!({
         "account": account,
+        "record": record,
+        "alts": alts,
         "online": !sessions.is_empty(),
         "sessions": sessions,
         "characters": characters,
@@ -940,6 +958,25 @@ async fn account(State(admin): State<Arc<Admin>>, Path(name): Path<String>) -> R
         "mutes": mutes,
         "events": events,
         "chat": chat,
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct RecordsQuery {
+    #[serde(default)]
+    q: String,
+    limit: Option<usize>,
+}
+
+/// Searches every account the filter remembers, online or not.
+async fn records(State(admin): State<Arc<Admin>>, Query(query): Query<RecordsQuery>) -> Response {
+    let limit = query.limit.unwrap_or(50).clamp(1, records::SEARCH_MAX);
+    let (found, total) = admin.hub.search_records(&query.q, limit);
+    Json(json!({
+        "remember_days": admin.hub.records_days(),
+        "total": total,
+        "records": found,
     }))
     .into_response()
 }
@@ -1747,6 +1784,16 @@ role = "read"
     }
 
     fn rig_with(name: &str, extra: &str) -> Rig {
+        rig_in(name, extra, None)
+    }
+
+    /// A rig whose hub keeps its state in the rig's folder, starting with
+    /// these players' records.
+    fn rig_remembering(name: &str, players: &openfilter_core::records::Records) -> Rig {
+        rig_in(name, "", Some(players))
+    }
+
+    fn rig_in(name: &str, extra: &str, players: Option<&openfilter_core::records::Records>) -> Rig {
         let dir =
             std::env::temp_dir().join(format!("openfilter-api-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1755,7 +1802,15 @@ role = "read"
         std::fs::write(&path, config_text(extra)).unwrap();
         let config = Config::load(&path).unwrap();
         config.validate().unwrap();
-        let hub = Hub::new(Policy::default(), GateConfig::default(), None).unwrap();
+        let bans = players.map(|players| {
+            std::fs::write(
+                dir.join("players.json"),
+                serde_json::to_string(players).unwrap(),
+            )
+            .unwrap();
+            dir.join("bans.json")
+        });
+        let hub = Hub::new(Policy::default(), GateConfig::default(), bans).unwrap();
         let (tx, rx) = watch::channel(false);
         let scheduler = crate::schedule::Scheduler::load(
             Some(dir.join("schedule.json")),
@@ -3084,5 +3139,56 @@ role = "read"
                 "{by} {kind}: {trail:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn players_are_remembered_found_and_linked_by_pc() {
+        let now = super::now_unix() as u64;
+        let mut players = openfilter_core::records::Records::default();
+        players.login("Pain", "198.51.100.4", Some("a0b1c2d3e4f5"), now - 600);
+        players.character("Pain", "Nagato", now - 590);
+        players.login("Mule_A", "203.0.113.9", Some("a0b1c2d3e4f5"), now - 60);
+        players.login("Konan", "192.0.2.8", None, now - 30);
+        let rig = rig_remembering("records", &players);
+        rig.hub.set_records(Some(180));
+
+        // Found offline, by a PC's tag, by a reader.
+        let (status, _, found) = call(&rig, get_as("/api/v1/records?q=A0B1", READER)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(found["total"], 3);
+        assert_eq!(found["remember_days"], 180);
+        let names: Vec<&str> = found["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["account"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["Mule_A", "Pain"], "the most recently seen first");
+        assert_eq!(found["records"][0]["matched"], "device");
+        let (_, _, all) = call(&rig, get_as("/api/v1/records?limit=2", READER)).await;
+        assert_eq!(all["records"].as_array().unwrap().len(), 2);
+        assert_eq!(all["records"][0]["account"], "Konan");
+
+        // The account's page: what is remembered, and who shares its PC.
+        let (_, _, page) = call(&rig, get_as("/api/v1/accounts/pain", READER)).await;
+        assert_eq!(page["account"], "Pain", "the name as it logged in");
+        assert_eq!(page["online"], false);
+        assert_eq!(page["record"]["logins"], 1);
+        assert_eq!(page["characters"], json!(["Nagato"]));
+        assert_eq!(page["alts"][0]["account"], "Mule_A");
+        assert_eq!(page["alts"][0]["devices"], json!(["a0b1c2d3e4f5"]));
+        assert_eq!(page["alts"].as_array().unwrap().len(), 1);
+
+        // Kept on disk; turned off, forgotten and the file removed.
+        let file = rig.dir.join("players.json");
+        std::fs::remove_file(&file).unwrap();
+        rig.hub.save_records(true);
+        assert!(file.exists());
+        rig.hub.set_records(None);
+        rig.hub.save_records(true);
+        assert!(!file.exists());
+        let (_, _, none) = call(&rig, get_as("/api/v1/records", READER)).await;
+        assert_eq!(none["total"], 0);
+        assert!(none["remember_days"].is_null());
     }
 }

@@ -277,6 +277,12 @@ allow = ["127.0.0.1", "::1"]
 # -------------------------------------------------------------------- state
 [state]
 dir = "state"          # the bans file lives here
+# Remember each account's addresses, PCs and characters across restarts
+# (players.json), for the account pages, finding players who are offline,
+# and seeing which accounts share a PC. Addresses are personal data: keep
+# them no longer than you need. Turned off, what was kept is deleted.
+remember_players = true
+remember_days = 180    # forgotten this long after last seen; 1 to 3650
 
 # ------------------------------------------------------------------- server
 # The game server's own settings, so that one file holds them. They are NOT

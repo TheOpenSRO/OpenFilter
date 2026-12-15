@@ -1284,6 +1284,58 @@ async fn the_device_hello_goes_through_before_login() {
 }
 
 #[tokio::test]
+async fn players_are_remembered_by_address_pc_and_character() {
+    let rig = rig(Policy::default()).await;
+    // Not asked for: nothing is remembered.
+    let mut first = Client::connect(rig.addr).await;
+    first
+        .send(OP_LOGIN, &login_payload("Early", "hunter2"))
+        .await;
+    first.recv().await.unwrap();
+    assert!(rig.hub.record("Early").is_none());
+
+    rig.hub.set_records(Some(30));
+    let hello = |byte: u8| {
+        let mut hello = vec![1u8];
+        hello.extend_from_slice(&[byte; 32]);
+        hello
+    };
+    let mut c = Client::connect(rig.addr).await;
+    c.send(OP_DEVICE_HELLO, &hello(0xD7)).await;
+    c.send(OP_LOGIN, &login_payload("Pain", "hunter2")).await;
+    c.recv().await.unwrap();
+    c.send(OP_START, &one_string("Nagato")).await;
+    assert_eq!(c.recv().await.unwrap().opcode(), OP_START_RESULT);
+    let mut mule = Client::connect(rig.addr).await;
+    mule.send(OP_DEVICE_HELLO, &hello(0xD7)).await;
+    mule.send(OP_LOGIN, &login_payload("Mule_A", "hunter2"))
+        .await;
+    mule.recv().await.unwrap();
+    let hub = Arc::clone(&rig.hub);
+    eventually("the character to be remembered", move || {
+        hub.record("pain").is_some_and(|r| !r.characters.is_empty())
+    })
+    .await;
+
+    let pain = rig.hub.record("PAIN").unwrap();
+    assert_eq!(pain.account, "Pain");
+    assert_eq!(pain.logins, 1);
+    assert_eq!(pain.addresses[0].value, "127.0.0.1");
+    assert_eq!(
+        pain.devices[0].value, "d7d7d7d7d7d7",
+        "the tag, never the whole id"
+    );
+    assert_eq!(pain.characters[0].value, "Nagato");
+    let alts = rig.hub.alts("Pain");
+    assert_eq!(alts.len(), 1);
+    assert_eq!(alts[0].account, "Mule_A");
+    assert_eq!(alts[0].devices, ["d7d7d7d7d7d7"]);
+    let (found, total) = rig.hub.search_records("nagato", 10);
+    assert_eq!((found.len(), total), (1, 2));
+    assert_eq!(found[0].characters, ["Nagato"]);
+}
+
+#[tokio::test]
 async fn the_bot_hello_goes_through_before_login() {
     let rig = rig(Policy::default()).await;
     let mut c = Client::connect(rig.addr).await;

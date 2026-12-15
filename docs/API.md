@@ -35,6 +35,7 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | POST | `/account-bans` | admin | ban an account |
 | DELETE | `/account-bans?account=...` | admin | lift an account's ban |
 | GET | `/accounts` | read | accounts logged in, with their connections |
+| GET | `/records?q=...&limit=<n>` | read | every account the filter remembers, online or not (see below) |
 | DELETE | `/accounts/{name}/sessions` | admin | end every connection of an account |
 | DELETE | `/characters/{name}/sessions` | admin | end the connection a character is in the world on |
 | GET | `/chat` | read | the chat log (`?after=<seq>&limit=<n>`, at most 1000) |
@@ -153,7 +154,7 @@ Everything the filter holds about one account, the name matched without
 regard to case:
 
 ``json
-{"account": "Pain", "online": true, "sessions": [],
+{"account": "Pain", "online": true, "record": {...}, "alts": [...], "sessions": [],
  "characters": ["Nagato"], "addresses": ["198.51.100.4"], "devices": ["a0b1c2d3e4f5"],
  "ban": null, "mutes": [], "events": [], "chat": []}
 ``
@@ -162,10 +163,43 @@ regard to case:
 its account ban, if any; `mutes` the mutes on it and on the characters seen
 on it; `events` the last 300 events that name it or a connection of its, as
 `GET /events` writes them; `chat` its last 300 lines of the chat log.
-`characters`, `addresses` and `devices` are the ones those connections and
-events show. All of it comes from what the filter keeps in memory (the event
-list and the chat log), so it reaches back only as far as they do, and an
-account nothing is known about is answered with empty lists, not `404`.
+`characters`, `addresses` and `devices` are the ones those connections,
+events and the record show. `record` is what the players' records remember
+(below), or `null`; `alts` the other accounts that logged in from an address
+or a PC it did, those sharing a PC first: `[{"account": "Mule_A",
+"last_unix": ..., "devices": ["a0b1c2d3e4f5"], "addresses": []}]`, at most
+100. The events and chat come from what the filter keeps in memory, so they
+reach back only as far as it does. An account nothing is known about is
+answered with empty lists, not `404`.
+
+### `GET /records`
+
+BUILT. The players' records: for each account, the addresses and PCs it
+logged in from and the characters it took into the world, each with when it
+was first and last seen and how often. They are kept across restarts in
+`players.json` in the state folder, written every five minutes when they have
+changed and as the filter stops.
+
+```json
+{"remember_days": 180, "total": 1843, "records": [
+  {"account": "Pain", "first_unix": 1797200000, "last_unix": 1797297565, "logins": 480,
+   "characters": ["Nagato", "Yahiko"], "matched": "address", "value": "198.51.100.4"}]}
+```
+
+`q` finds accounts whose name or a character's holds it (without regard to
+case), or that logged in from an address or a PC tag that starts with it
+(`198.51.100.` finds the range's addresses). Without `q`, every account. The
+most recently seen first; `limit` defaults to 50, at most 200. `total` is how
+many accounts are remembered; `remember_days` is `null` when
+`[state] remember_players = false`.
+
+What is remembered is forgotten `[state] remember_days` (default 180,
+DECIDED) after it was last seen. At most 50,000 accounts (DECIDED, not
+measured), 32 addresses, 16 PCs and 32 characters each: past that, what was
+seen longest ago makes room. A PC is its 12-character tag, never the whole
+identifier. Records begin when the filter is first run with them; nothing
+before is filled in. Two accounts that used one address may not have used it
+at the same time (OPEN: whether to compare times as well).
 
 ### `GET /chat`
 

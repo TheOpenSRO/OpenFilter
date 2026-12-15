@@ -122,6 +122,9 @@ name in `maintenance_accounts` still get in, so you can test before reopening.
 
 Everyone connected, by connection or by account. Search by account, character
 or address. From here you can kick a connection or an account, or ban.
+**Everyone** searches every account the filter remembers, online or not: by
+account or character name, by address (`198.51.100.` finds the range) or by
+PC tag.
 
 The **Bot** column shows a connection the server accepted as a declared bot.
 It only shows bots that say they are bots; it does not detect one that hides.
@@ -130,6 +133,14 @@ Click an account's name for its own page: where it is connected from, its
 characters, the PCs it has used (a short tag, never the full identifier), its
 bans and mutes, and its recent activity and chat. You can look up an account
 that is offline with the box at the top.
+
+Under **Where it played from** are every address, PC and character the
+account has used, with when each was first and last seen, kept across
+restarts for `remember_days` (180 by default, under `[state]`). **Other
+accounts from the same PC or address** lists who else used them. The same PC
+is a strong sign of one person; the same address is weaker (a household, a
+net cafe, or an address that has changed hands). The filter only shows this:
+it bans nobody for it.
 
 ### Bans
 
@@ -225,8 +236,9 @@ address. If it is many addresses, lower *How fast one address may connect* and
 *Connections from one address* in Settings, and turn on *Wrong passwords* so
 an address that keeps guessing bans itself.
 
-**"He is back on another account."** Open the account's page from Players and
-look at the addresses and PCs it used. Ban the PC on the Game server page.
+**"He is back on another account."** Open the banned account's page and
+look under *Other accounts from the same PC or address*, or search the PC tag
+or the address under Players, *Everyone*. Ban the PC on the Game server page.
 That stops an ordinary client; a modified one can claim to be any PC.
 
 **"Advertisers in chat."** Settings, *Chat*: add their phrases to *Words a
@@ -269,6 +281,7 @@ In the folder named by `[state] dir`:
 | `maintenance.json` | maintenance, while it is on |
 | `audit.json` | the audit trail, newest 1,000 |
 | `history.json` | the charts: a day of minutes, thirty days of hours |
+| `players.json` | each account's addresses, PCs and characters, for `remember_days` |
 | `schedule.json` | the Schedule's plans, and what a running one is to put back |
 
 Back the folder up with the configuration file. The session list, the

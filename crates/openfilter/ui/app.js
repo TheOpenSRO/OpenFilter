@@ -970,6 +970,37 @@ const pages = {
 
   async players() {
     const needle = $('players-filter').value.trim();
+    if (state.playersView === 'everyone') {
+      const got = await api('/records?limit=200&q=' + encodeURIComponent(needle));
+      if (!got.remember_days) {
+        $('players-count').textContent = '';
+        fill('players', el('p', 'Players are not remembered: remember_players is off under [state] in the configuration.', 'none'));
+        return;
+      }
+      $('players-count').textContent = got.records.length + (got.records.length === 200 ? '+' : '') + ' of ' + num(got.total) + ' remembered';
+      const MATCHED = { character: 'character', address: 'address', device: 'PC' };
+      const columns = [
+        { label: 'Account', get: (r) => r.account, show: (r) => playerLink(r.account) },
+        {
+          label: 'Characters', get: (r) => r.characters.join(', '), cls: 'wrap',
+          show: (r) => (r.characters.length ? r.characters.join(', ') : el('span', 'none yet', 'dim')),
+        },
+      ];
+      if (needle) {
+        columns.push({
+          label: 'Found by', get: (r) => r.matched || '',
+          show: (r) => (r.value ? el('span', MATCHED[r.matched] + ' ' + r.value, r.matched === 'character' ? '' : 'mono') : el('span', 'name', 'dim')),
+        });
+      }
+      fill('players', grid('everyone', columns.concat([
+        { label: 'Logins', get: (r) => r.logins, show: (r) => num(r.logins), cls: 'num' },
+        { label: 'Last seen', get: (r) => -r.last_unix, show: (r) => ago(r.last_unix), title: (r) => stamp(r.last_unix) },
+        { label: 'First seen', get: (r) => -r.first_unix, show: (r) => ago(r.first_unix), title: (r) => stamp(r.first_unix) },
+      ]), got.records, {
+        none: needle ? 'Nobody the filter remembers matches. It searches account and character names, addresses (from the start: 198.51.100.) and PC tags.' : 'Nobody has logged in since the filter began remembering players.',
+      }));
+      return;
+    }
     if (state.playersView === 'accounts') {
       const a = await api('/accounts');
       const rows = a.accounts.filter((r) => matches(needle, [r.account].concat(r.addresses)));
@@ -1171,9 +1202,9 @@ const pages = {
     }
     box.appendChild(head);
 
-    const known = p.online || p.events.length || p.chat.length || p.ban || p.mutes.length;
+    const known = p.online || p.record || p.events.length || p.chat.length || p.ban || p.mutes.length;
     if (!known) {
-      box.appendChild(el('p', 'The filter holds nothing about an account of this name: it is not logged in, not banned or muted, and nothing in the activity or chat it still keeps names it.', 'none'));
+      box.appendChild(el('p', 'The filter holds nothing about an account of this name: it is not logged in, not banned or muted, it does not remember it logging in, and nothing in the activity or chat it still keeps names it.', 'none'));
       fill('player', box);
       return;
     }
@@ -1189,6 +1220,10 @@ const pages = {
       cell.appendChild(typeof v === 'string' ? document.createTextNode(v) : v);
       facts.appendChild(cell);
     };
+    if (p.record) {
+      fact('Seen', 'first ' + stamp(p.record.first_unix) + ', last ' + (p.online ? 'now' : ago(p.record.last_unix))
+        + '; ' + num(p.record.logins) + (p.record.logins === 1 ? ' login' : ' logins'));
+    }
     fact('Characters', list(p.characters));
     fact('Addresses', list(p.addresses, 'mono'));
     fact('Devices', list(p.devices, 'mono'));
@@ -1235,6 +1270,47 @@ const pages = {
       box.appendChild(now);
     }
 
+    if (p.record) {
+      const seen = el('div', null, 'settings-group');
+      seen.appendChild(el('h2', 'Where it played from'));
+      const when = [
+        { label: 'Times', get: (r) => r.times, cls: 'num' },
+        { label: 'First seen', get: (r) => -r.first_unix, show: (r) => ago(r.first_unix), title: (r) => stamp(r.first_unix) },
+        { label: 'Last seen', get: (r) => -r.last_unix, show: (r) => ago(r.last_unix), title: (r) => stamp(r.last_unix) },
+      ];
+      seen.appendChild(grid('player-addresses', [{ label: 'Address', get: (r) => r.value, cls: 'mono' }].concat(when), p.record.addresses, {
+        sort: { i: 3, down: false },
+        acts: admin ? (r, td) => { td.appendChild(button('Ban…', () => banDialog('address', r.value), 'small danger')); } : null,
+      }));
+      if (p.record.devices.length) {
+        seen.appendChild(grid('player-devices', [{ label: 'PC', get: (r) => r.value, cls: 'mono', title: () => 'The start of the id the client sent.' }].concat(when), p.record.devices, { sort: { i: 3, down: false } }));
+      }
+      if (p.record.characters.length) {
+        seen.appendChild(grid('player-characters', [{ label: 'Character', get: (r) => r.value }].concat(when), p.record.characters, {
+          sort: { i: 3, down: false },
+          acts: admin ? (r, td) => { td.appendChild(button('Mute…', () => muteDialog('character', r.value), 'small')); } : null,
+        }));
+      }
+      box.appendChild(seen);
+
+      const others = el('div', null, 'settings-group');
+      others.appendChild(el('h2', 'Other accounts from the same PC or address'));
+      others.appendChild(el('p', 'The same PC is a strong sign of one person (or a shared computer). The same address is weaker: a household, a net cafe or a mobile network share one, and an address may have changed hands since.', 'dim'));
+      others.appendChild(grid('player-alts', [
+        { label: 'Account', get: (r) => r.account, show: (r) => playerLink(r.account) },
+        {
+          label: 'Same PC', get: (r) => r.devices.length,
+          show: (r) => (r.devices.length ? el('span', r.devices.join(', '), 'warn-text mono') : el('span', '–', 'dim')),
+        },
+        {
+          label: 'Same address', get: (r) => r.addresses.length, cls: 'mono wrap',
+          show: (r) => (r.addresses.length ? r.addresses.join(', ') : el('span', '–', 'dim')),
+        },
+        { label: 'Last seen', get: (r) => -r.last_unix, show: (r) => ago(r.last_unix), title: (r) => stamp(r.last_unix) },
+      ], p.alts, { none: 'No other account the filter remembers logged in from these.' }));
+      box.appendChild(others);
+    }
+
     const activity = el('div', null, 'settings-group');
     activity.appendChild(el('h2', 'Activity'));
     if (p.events.length) {
@@ -1257,7 +1333,8 @@ const pages = {
     }
     box.appendChild(said);
 
-    box.appendChild(el('p', 'This is what the filter holds in memory: the last 2,000 events and 5,000 chat lines of everyone together. Older activity is in the events file, when one is kept.', 'dim'));
+    box.appendChild(el('p', 'Activity and chat are what the filter holds in memory: the last 2,000 events and 5,000 chat lines of everyone together; older activity is in the events file, when one is kept. Where an account played from is remembered across restarts'
+      + (p.record ? '' : ', from when the filter began remembering players') + '.', 'dim'));
     fill('player', box);
   },
 

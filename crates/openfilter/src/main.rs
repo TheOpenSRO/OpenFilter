@@ -283,6 +283,7 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
     hub.set_accounts(config.accounts().map_err(|e| e.0)?);
     hub.set_chat(config.chat().map_err(|e| e.0)?);
     hub.set_gm(config.gm().map_err(|e| e.0)?);
+    hub.set_records(config.state.remember());
 
     let (stop, stopped) = watch::channel(false);
     let mut tasks: JoinSet<()> = JoinSet::new();
@@ -467,6 +468,7 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
     // The bans as they stand now, and the history up to this minute.
     hub.housekeeping();
     hub.save_history(true);
+    hub.save_records(true);
     let _ = stop_events.send(true);
     for task in [events_task, chat_task].into_iter().flatten() {
         let _ = task.await;

@@ -21,6 +21,7 @@ use openfilter_core::inspect::{Inspector, InspectorFactory};
 use openfilter_core::net::{any_contains, canonical, Cidr};
 use openfilter_core::opensro::{BotKind, ChatSent, GmCommand};
 use openfilter_core::policy::Policy;
+use openfilter_core::records::{Alt, Hit, Record, Records};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, Notify};
 
@@ -187,7 +188,20 @@ pub struct Hub {
     audit: Mutex<VecDeque<AuditEntry>>,
     audit_path: Option<PathBuf>,
     audit_dirty: AtomicBool,
+    records: Mutex<Records>,
+    records_path: Option<PathBuf>,
+    records_dirty: AtomicBool,
+    /// How many days the records keep what they saw; `None` when players
+    /// are not remembered.
+    records_days: Mutex<Option<u64>>,
+    /// When the records were last written (or looked at for writing).
+    records_saved: Mutex<Option<Instant>>,
 }
+
+/// The players' records' file: beside the bans'.
+const RECORDS_FILE: &str = "players.json";
+/// How often the records are written when they have changed.
+const RECORDS_EVERY: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// The audit trail's file: beside the bans'.
 const AUDIT_FILE: &str = "audit.json";
@@ -344,6 +358,11 @@ impl Hub {
             },
             None => History::default(),
         };
+        let records_path = bans_path.as_ref().map(|p| p.with_file_name(RECORDS_FILE));
+        let records = match &records_path {
+            Some(path) => store::load_value::<Records>(path)?.unwrap_or_default(),
+            None => Records::default(),
+        };
         let (event_tx, _) = broadcast::channel(EVENT_CHANNEL);
         let (chat_tx, _) = broadcast::channel(EVENT_CHANNEL);
         Ok(Arc::new(Hub {
@@ -382,6 +401,11 @@ impl Hub {
             audit: Mutex::new(audit),
             audit_path,
             audit_dirty: AtomicBool::new(false),
+            records: Mutex::new(records),
+            records_path,
+            records_dirty: AtomicBool::new(false),
+            records_days: Mutex::new(None),
+            records_saved: Mutex::new(None),
         }))
     }
 
@@ -571,6 +595,12 @@ impl Hub {
     /// A character entered the world on a connection.
     pub(crate) fn entered_world(&self, shared: &SessionShared, character: &str) {
         *lock(&shared.character) = Some(character.to_string());
+        if let Some(account) = lock(&shared.username).as_deref() {
+            if lock(&self.records_days).is_some() {
+                lock(&self.records).character(account, character, unix_now());
+                self.records_dirty.store(true, Ordering::Release);
+            }
+        }
         self.emit(Event::CharacterEntered {
             session: shared.id,
             ip: shared.peer.ip(),
@@ -817,6 +847,15 @@ impl Hub {
     ) {
         if let Some(name) = &username {
             lock(&self.accounts).logged_in(name, shared.peer.ip());
+            if lock(&self.records_days).is_some() {
+                lock(&self.records).login(
+                    name,
+                    &shared.peer.ip().to_string(),
+                    device.as_deref(),
+                    unix_now(),
+                );
+                self.records_dirty.store(true, Ordering::Release);
+            }
         }
         *lock(&shared.username) = username.clone();
         *lock(&shared.device) = device.clone();
@@ -1070,6 +1109,7 @@ impl Hub {
         lock(&self.history).record(unix_now(), &stats);
         lock(&self.troubles).sweep(unix_now());
         self.save_history(false);
+        self.save_records(false);
         let expired = lock(&self.gate).sweep(self.now_ms(), unix_now());
         if !expired.is_empty() {
             self.bans_dirty.store(true, Ordering::Release);
@@ -1196,6 +1236,80 @@ impl Hub {
         if let Err(e) = store::save_value(path, Some(&saved)) {
             tracing::warn!(error = %e, "the history could not be written to disk");
             lock(&self.history).not_saved();
+        }
+    }
+
+    // --- the players' records ---
+
+    /// Remembers players for `days` days (`None`: not at all). Called at
+    /// start, and again at a reload. Turned off, what was remembered is
+    /// forgotten and its file removed at the next write.
+    pub fn set_records(&self, days: Option<u64>) {
+        *lock(&self.records_days) = days;
+        if days.is_none() && !lock(&self.records).is_empty() {
+            lock(&self.records).clear();
+        }
+        // Forget, or write, at the next housekeeping.
+        self.records_dirty.store(true, Ordering::Release);
+        *lock(&self.records_saved) = None;
+    }
+
+    /// Whether players are remembered, and for how many days.
+    pub fn records_days(&self) -> Option<u64> {
+        *lock(&self.records_days)
+    }
+
+    /// What is remembered about `account`.
+    pub fn record(&self, account: &str) -> Option<Record> {
+        lock(&self.records).get(account).cloned()
+    }
+
+    /// The accounts that share an address or a PC with `account`.
+    pub fn alts(&self, account: &str) -> Vec<Alt> {
+        lock(&self.records).alts(account)
+    }
+
+    /// Accounts remembered whose name, character, address or PC matches
+    /// `needle` (see [`Records::search`]), and how many are remembered.
+    pub fn search_records(&self, needle: &str, limit: usize) -> (Vec<Hit>, usize) {
+        let records = lock(&self.records);
+        (records.search(needle, limit), records.len())
+    }
+
+    /// Writes the records to disk when they have changed and the last write
+    /// was a while ago, or `now` (the program does that as it stops), first
+    /// forgetting what is older than they keep. Without a state directory
+    /// they are only in memory.
+    pub fn save_records(&self, now: bool) {
+        {
+            let mut saved = lock(&self.records_saved);
+            if !now && saved.is_some_and(|at| at.elapsed() < RECORDS_EVERY) {
+                return;
+            }
+            *saved = Some(Instant::now());
+        }
+        let days = *lock(&self.records_days);
+        if let Some(days) = days {
+            let cutoff = unix_now().saturating_sub(days.saturating_mul(86_400));
+            if lock(&self.records).forget_before(cutoff) {
+                self.records_dirty.store(true, Ordering::Release);
+            }
+        }
+        let Some(path) = &self.records_path else {
+            return;
+        };
+        if !self.records_dirty.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        let result = if days.is_some() {
+            let text = serde_json::to_string(&*lock(&self.records)).map_err(io::Error::other);
+            text.and_then(|text| store::write_whole(path, &text))
+        } else {
+            store::save_value::<Records>(path, None)
+        };
+        if let Err(e) = result {
+            tracing::warn!(error = %e, "the players' records could not be written to disk");
+            self.records_dirty.store(true, Ordering::Release);
         }
     }
 
