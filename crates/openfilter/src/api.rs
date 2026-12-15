@@ -911,6 +911,20 @@ fn metrics_text(admin: &Admin) -> String {
     );
     metric(
         m,
+        "gm_commands_total",
+        "counter",
+        "GM console lines clients sent.",
+        &one(s.gm_commands),
+    );
+    metric(
+        m,
+        "gm_refused_total",
+        "counter",
+        "GM console lines the GM rules dropped.",
+        &one(s.gm_refused),
+    );
+    metric(
+        m,
         "upstream_failures_total",
         "counter",
         "Connections that could not reach the server.",
@@ -1046,9 +1060,10 @@ async fn reload(
         let gate = new.gate()?;
         let accounts = new.accounts()?;
         let chat = new.chat()?;
-        Ok((warnings, policy, gate, accounts, chat))
+        let gm = new.gm()?;
+        Ok((warnings, policy, gate, accounts, chat, gm))
     });
-    let (warnings, policy, gate, accounts, chat) = match checked {
+    let (warnings, policy, gate, accounts, chat, gm) = match checked {
         Ok(parts) => parts,
         // Nothing is changed: the running configuration stays in force.
         Err(e) => return error(StatusCode::UNPROCESSABLE_ENTITY, &e.0),
@@ -1080,12 +1095,14 @@ async fn reload(
         running.strikes = new.strikes.clone();
         running.accounts = new.accounts.clone();
         running.chat = new.chat.clone();
+        running.gm = new.gm.clone();
         running.opcodes = new.opcodes.clone();
         running.theme = new.theme.clone();
         running.server = new.server.clone();
     }
     admin.hub.set_accounts(accounts);
     admin.hub.set_chat(chat);
+    admin.hub.set_gm(gm);
     admin.hub.reload(policy, gate, &identity.name);
     Json(json!({
         "reloaded": true,

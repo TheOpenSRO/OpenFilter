@@ -15,6 +15,7 @@ use openfilter_core::accounts::{AccountsConfig, FailurePolicy, Restriction};
 use openfilter_core::bucket::Rate;
 use openfilter_core::chat::ChatConfig;
 use openfilter_core::gate::GateConfig;
+use openfilter_core::gm::{command_name, GmConfig, GmLimit};
 use openfilter_core::net::{parse_cidr_list, Cidr, CidrSet};
 use openfilter_core::opensro::Theme;
 use openfilter_core::policy::{Action, OpcodeRule, Penalty, Policy, StrikePolicy};
@@ -87,6 +88,9 @@ pub struct Config {
     /// Rules for chat.
     #[serde(default)]
     pub chat: ChatSection,
+    /// Rules for the GM console.
+    #[serde(default)]
+    pub gm: GmSection,
     /// Per-opcode rules.
     #[serde(default, rename = "opcode")]
     pub opcodes: Vec<OpcodeSection>,
@@ -270,6 +274,35 @@ pub struct ChatSection {
     /// The most characters a line may have (0: no limit of the filter's).
     #[serde(default)]
     pub max_chars: usize,
+}
+
+/// `[gm]`: a second lock on the GM console, in front of the server's own.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GmSection {
+    /// Note every GM command line in an event.
+    #[serde(default)]
+    pub log: bool,
+    /// When not empty: only these accounts may send a GM command. A command
+    /// from any other account is dropped.
+    #[serde(default)]
+    pub accounts: Vec<String>,
+    /// Commands nobody may send, with or without the `/`.
+    #[serde(default)]
+    pub blocked_commands: Vec<String>,
+    /// Accounts that may send only the commands listed for them.
+    #[serde(default)]
+    pub limited: Vec<GmLimitedSection>,
+}
+
+/// One `[[gm.limited]]`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GmLimitedSection {
+    /// The accounts.
+    pub accounts: Vec<String>,
+    /// The commands they may send, with or without the `/`.
+    pub commands: Vec<String>,
 }
 
 /// One `[[accounts.restricted]]`.
@@ -635,6 +668,38 @@ impl Config {
         Ok(chat)
     }
 
+    /// The GM console rules of `[gm]`.
+    pub fn gm(&self) -> Result<GmConfig, ConfigError> {
+        let commands = |what: &str, written: &[String]| {
+            written
+                .iter()
+                .map(|c| {
+                    command_name(c).ok_or_else(|| {
+                        ConfigError(format!(
+                            "[gm] {what}: {c:?} is not a command name (letters, digits, _ and -)"
+                        ))
+                    })
+                })
+                .collect::<Result<Vec<String>, ConfigError>>()
+        };
+        let mut limited = Vec::new();
+        for l in &self.gm.limited {
+            limited.push(GmLimit {
+                accounts: l.accounts.clone(),
+                commands: commands("limited commands", &l.commands)?,
+            });
+        }
+        let gm = GmConfig {
+            log: self.gm.log,
+            accounts: self.gm.accounts.clone(),
+            blocked_commands: commands("blocked_commands", &self.gm.blocked_commands)?,
+            limited,
+        };
+        gm.validate()
+            .map_err(|why| ConfigError(format!("[gm]: {why}")))?;
+        Ok(gm)
+    }
+
     /// The account rules of `[accounts]`.
     pub fn accounts(&self) -> Result<AccountsConfig, ConfigError> {
         let a = &self.accounts;
@@ -806,6 +871,13 @@ impl Config {
         if chat != ChatConfig::default() && self.listeners.iter().all(|l| l.mode == Mode::Opaque) {
             warnings.push(
                 "[chat]: every listener is opaque, so no chat is read and no chat rule applies"
+                    .to_string(),
+            );
+        }
+        let gm = self.gm()?;
+        if gm != GmConfig::default() && self.listeners.iter().all(|l| l.mode == Mode::Opaque) {
+            warnings.push(
+                "[gm]: every listener is opaque, so no GM command is read and no GM rule applies"
                     .to_string(),
             );
         }
@@ -1079,6 +1151,27 @@ ban_secs = 900
         std::fs::remove_file(dir.join("lists/b.txt")).unwrap();
         assert!(Config::load(&path).unwrap_err().0.contains("b.txt"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_the_gm_rules() {
+        let c = with(
+            "[gm]\nlog = true\naccounts = [\"GM_One\", \"Helper\"]\nblocked_commands = [\"/Give\"]\n\
+             [[gm.limited]]\naccounts = [\"Helper\"]\ncommands = [\"chatban\", \"/unchatban\"]\n",
+        )
+        .unwrap();
+        assert!(c.validate().unwrap().is_empty());
+        let gm = c.gm().unwrap();
+        assert!(gm.log);
+        assert_eq!(gm.accounts, ["GM_One", "Helper"]);
+        assert_eq!(gm.blocked_commands, ["give"]);
+        assert_eq!(gm.limited[0].commands, ["chatban", "unchatban"]);
+        assert_eq!(with("").unwrap().gm().unwrap(), GmConfig::default());
+
+        assert!(invalid("[gm]\nblocked = [\"give\"]").contains("blocked"));
+        assert!(invalid("[gm]\nblocked_commands = [\"give all\"]").contains("give all"));
+        assert!(invalid("[[gm.limited]]\naccounts = []\ncommands = [\"heal\"]").contains("[gm]"));
+        assert!(invalid("[[gm.limited]]\naccounts = [\"Helper\"]").contains("commands"));
     }
 
     #[test]

@@ -226,10 +226,14 @@ Types: `session_opened`, `session_closed`, `rejected`, `violation`, `login`,
 `account_ban_expired`, `character_entered` (a character entered the world:
 `username`, `character`), `chat_refused` (the chat rules dropped a line:
 `channel`, `reason`; the text is only in the chat log), `muted`, `unmuted`,
-`mute_expired`, `kicked`, `maintenance` (turned on or off: `on`, `by`,
+`mute_expired`, `gm_command` (a GM console line: `username`, `character`,
+`line`, and `refused`, which is `gm_account` or `gm_command` when the GM rules
+dropped it and `null` when it went on to the server; sent with `[gm] log`, and
+always for a dropped line), `kicked`, `maintenance` (turned on or off: `on`, `by`,
 `kicked`), `reloaded`. `seq` rises by one
 per event; pass the last one seen as `after` to continue. The history keeps the
-most recent 2,000. An event never carries a payload, a password or a token.
+most recent 2,000. An event never carries a password or a token, and no payload but one: the
+line of a `gm_command`.
 
 With `[log] events_file` set, the same objects are also appended to that file,
 one a line, from the moment the filter starts. When the file would pass

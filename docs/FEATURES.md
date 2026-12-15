@@ -75,6 +75,8 @@ do, not how; nothing here was taken from their code.
 | REST API | BUILT | |
 | Reload without restart | BUILT | rules and limits; not sockets |
 | GM address whitelist | BUILT | `[[accounts.restricted]]`: the accounts named log in only from the addresses named |
+| GM command log | BUILT | `[gm] log`: every GM console line (`0x00F1`) in an event, with the account, the character and the address. Whether the server ran it is not read |
+| GM command permissions | BUILT | `[gm] accounts` (only these may send commands), `blocked_commands` (nobody may), `[[gm.limited]]` (helpers held to a list of commands). A second lock: the server's own GM list still decides who is a GM. A refused line is dropped and the sender is not told |
 | Notices, scheduled events, rankings | PROPOSED | need game messages or the database |
 | Discord and other integrations | via the API | the event stream is made for this |
 | Character names | BUILT | read when a character enters the world (`0x7001`, `0x0020`); shown on the players page, in events and in the chat log; kick by character |

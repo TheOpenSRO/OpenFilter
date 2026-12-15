@@ -34,6 +34,8 @@ alone, and keeps a fault in a rule from taking the game down with it.
     addresses, logins per account and per address, wrong passwords).
   - `chat`: which chat lines are sent on (mutes, blocked words, length) and
     which are kept for the chat log.
+  - `gm`: which GM console lines are sent on (accounts, blocked commands,
+    accounts held to a list).
   - `policy`: the limits, as data.
   - `guard`: one connection's state; given a frame and the time, it returns a
     verdict (forward, ignore, drop, disconnect, reply).

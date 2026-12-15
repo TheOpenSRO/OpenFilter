@@ -26,6 +26,7 @@ pub mod bucket;
 pub mod chat;
 pub mod event;
 pub mod gate;
+pub mod gm;
 pub mod guard;
 pub mod inspect;
 pub mod net;

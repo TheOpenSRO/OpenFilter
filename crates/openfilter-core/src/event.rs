@@ -1,7 +1,8 @@
 //! What the filter reports: one vocabulary for the log, the API's event
 //! list and its event stream.
 //!
-//! An event never carries a payload, a password or a token.
+//! An event never carries a password or a token, and no payload but one: the
+//! line of a GM console command, which is what an operator audits.
 
 use std::net::IpAddr;
 
@@ -123,6 +124,24 @@ pub enum Event {
         channel: Channel,
         /// Why: `chat_muted`, `chat_word` or `chat_length`.
         reason: &'static str,
+    },
+    /// A GM console line was sent: noted because `[gm] log` is on, or because
+    /// the GM rules dropped it. Whether the server then ran it is the
+    /// server's to say; the filter does not read its answer.
+    GmCommand {
+        /// The connection.
+        session: u64,
+        /// The client's address.
+        ip: IpAddr,
+        /// The account.
+        username: Option<String>,
+        /// The character the request named.
+        character: String,
+        /// The line as typed, cut at 512 characters.
+        line: String,
+        /// Why the GM rules dropped it (`gm_account`, `gm_command`); `None`
+        /// when it was sent on.
+        refused: Option<&'static str>,
     },
     /// A mute was placed.
     Muted {

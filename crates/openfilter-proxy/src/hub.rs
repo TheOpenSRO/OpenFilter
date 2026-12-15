@@ -15,10 +15,11 @@ use openfilter_core::bucket::{Rate, TokenBucket};
 use openfilter_core::chat::{Channel, ChatConfig, ChatRules, Mute, MuteKind};
 use openfilter_core::event::Event;
 use openfilter_core::gate::{Ban, GateConfig, Gatekeeper, Reject};
+use openfilter_core::gm::GmConfig;
 use openfilter_core::guard::RefusedLogin;
 use openfilter_core::inspect::{Inspector, InspectorFactory};
 use openfilter_core::net::{any_contains, canonical, Cidr};
-use openfilter_core::opensro::ChatSent;
+use openfilter_core::opensro::{ChatSent, GmCommand};
 use openfilter_core::policy::Policy;
 use serde::Serialize;
 use tokio::sync::{broadcast, Notify};
@@ -155,6 +156,7 @@ pub struct Hub {
     account_bans_path: Option<PathBuf>,
     account_bans_dirty: AtomicBool,
     maintenance_path: Option<PathBuf>,
+    gm: Mutex<GmConfig>,
     chat: Mutex<ChatRules>,
     chat_log: Mutex<ChatLog>,
     chat_tx: broadcast::Sender<ChatEntry>,
@@ -303,6 +305,7 @@ impl Hub {
             account_bans_path,
             account_bans_dirty: AtomicBool::new(false),
             maintenance_path,
+            gm: Mutex::new(GmConfig::default()),
             chat: Mutex::new(chat),
             chat_log: Mutex::new(ChatLog {
                 next_seq: 1,
@@ -312,6 +315,46 @@ impl Hub {
             mutes_path,
             mutes_dirty: AtomicBool::new(false),
         }))
+    }
+
+    // --- the GM console ---
+
+    /// Puts GM console rules in force: at start, and again at a reload. The
+    /// caller has validated them.
+    pub fn set_gm(&self, cfg: GmConfig) {
+        *lock(&self.gm) = cfg;
+    }
+
+    /// The GM console rules in force.
+    pub fn gm_config(&self) -> GmConfig {
+        lock(&self.gm).clone()
+    }
+
+    /// A GM console line a connection is sending: counted, put to the GM
+    /// rules, and noted in an event when it is refused or when lines are
+    /// logged. Returns whether it goes on to the server.
+    pub(crate) fn gm_command(&self, shared: &SessionShared, command: &GmCommand) -> bool {
+        let account = lock(&shared.username).clone();
+        let (verdict, log) = {
+            let rules = lock(&self.gm);
+            (rules.check(account.as_deref(), command), rules.log)
+        };
+        self.stats.gm_commands.fetch_add(1, Ordering::Relaxed);
+        let refused = verdict.err().map(|r| r.as_str());
+        if refused.is_some() {
+            self.stats.gm_refused.fetch_add(1, Ordering::Relaxed);
+        }
+        if log || refused.is_some() {
+            self.emit(Event::GmCommand {
+                session: shared.id,
+                ip: shared.peer.ip(),
+                username: account,
+                character: command.character.clone(),
+                line: command.line.clone(),
+                refused,
+            });
+        }
+        refused.is_none()
     }
 
     // --- chat ---

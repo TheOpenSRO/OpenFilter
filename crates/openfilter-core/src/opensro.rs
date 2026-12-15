@@ -223,6 +223,55 @@ pub struct ChatSent {
     pub text: String,
 }
 
+/// A GM console line, client to server: `string name, string line`, then the
+/// 8-byte id of the monster the client has selected (`OpGMCommand`,
+/// `GMCommandRequest`, `server/internal/session/gm.go`).
+pub const OP_GM_COMMAND: u16 = 0x00F1;
+
+/// A GM console line a client sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GmCommand {
+    /// The character the request names, made safe to show.
+    pub character: String,
+    /// The line as typed, made safe to show.
+    pub line: String,
+    /// The command: the line's first word as OpenSRO's server takes it
+    /// (`Run`, `server/internal/gm/gm.go`: trimmed, one leading `/`
+    /// removed, split at white space, lowered). Bytes that are not
+    /// UTF-8 show as U+FFFD. Empty for a line of white space.
+    pub word: String,
+}
+
+/// The GM console line of an [`OP_GM_COMMAND`] payload, in the shape OpenSRO's
+/// server requires (`DecodeGMCommandRequest`: two strings, then at least the
+/// 8 bytes of the selected monster). `None` for another opcode, another
+/// shape, and for the empty line every client sends when it enters the world
+/// to ask whether its account is a GM: that is not a command.
+pub fn gm_command(opcode: u16, payload: &[u8]) -> Option<GmCommand> {
+    if opcode != OP_GM_COMMAND {
+        return None;
+    }
+    let (name, rest) = take_string(payload)?;
+    let (line, rest) = take_string(rest)?;
+    if rest.len() < 8 || line.is_empty() {
+        return None;
+    }
+    let typed = String::from_utf8_lossy(line);
+    let typed = typed.trim();
+    let word = typed
+        .strip_prefix('/')
+        .unwrap_or(typed)
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_lowercase();
+    Some(GmCommand {
+        character: display_name(name),
+        line: display_text(line, CHAT_TEXT_DISPLAY_MAX),
+        word,
+    })
+}
+
 /// The chat line of an [`OP_CHAT_SEND`] or [`OP_CHAT_GLOBAL`] payload, in the
 /// shape OpenSRO's server requires (`DecodeChatSendRequest`,
 /// `DecodeChatGlobalRequest`). `None` for another opcode or another shape:
@@ -938,6 +987,41 @@ mod tests {
         );
         assert_eq!(entered_world(OP_ENTER_WORLD_RESULT, &[]), None);
         assert_eq!(entered_world(OP_LOGIN_RESULT, &[1]), None);
+    }
+
+    #[test]
+    fn reads_a_gm_console_line() {
+        let request = |line: &[u8]| {
+            let mut p = string("Nagato");
+            p.extend_from_slice(&(line.len() as u16).to_le_bytes());
+            p.extend_from_slice(line);
+            p.extend_from_slice(&0i64.to_le_bytes());
+            p
+        };
+        let got = gm_command(OP_GM_COMMAND, &request(b"/Give 1203 5")).unwrap();
+        assert_eq!(got.character, "Nagato");
+        assert_eq!(got.line, "/Give 1203 5");
+        assert_eq!(got.word, "give");
+        // As the server reads it: trimmed, then one slash goes.
+        let word = |line: &[u8]| gm_command(OP_GM_COMMAND, &request(line)).unwrap().word;
+        assert_eq!(word(b"heal"), "heal");
+        assert_eq!(word(b"//heal"), "/heal");
+        assert_eq!(word(b" /heal "), "heal");
+        assert_eq!(word(b"/ heal"), "heal");
+        assert_eq!(word(b"   "), "");
+        assert_eq!(word(b"/"), "");
+        assert_eq!(
+            gm_command(OP_GM_COMMAND, &request(b"/g\xffve"))
+                .unwrap()
+                .word,
+            "g\u{fffd}ve"
+        );
+        // The probe every client sends is not a command.
+        assert_eq!(gm_command(OP_GM_COMMAND, &request(b"")), None);
+        // Short of the selected monster, the server refuses it itself.
+        let whole = request(b"/heal");
+        assert_eq!(gm_command(OP_GM_COMMAND, &whole[..whole.len() - 1]), None);
+        assert_eq!(gm_command(OP_CHAT_SEND, &whole), None);
     }
 
     #[test]

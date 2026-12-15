@@ -125,6 +125,8 @@ const REASONS = {
   connect_rate: 'connecting too fast',
   account_banned: 'the account is banned',
   account_address: 'not an address this account may use',
+  gm_account: 'the account may not use GM commands',
+  gm_command: 'the command is not allowed',
   chat_muted: 'muted',
   chat_word: 'a blocked word',
   chat_length: 'too long',
@@ -837,6 +839,13 @@ const KNOWN = {
   0x000A: 'pack list',
   0x6102: 'login',
   0xA102: 'login result',
+  0x0020: 'enter world',
+  0x0021: 'enter world result',
+  0x00A5: 'chat',
+  0x00A8: 'global chat',
+  0x00F1: 'GM command',
+  0x7001: 'enter world',
+  0xB001: 'enter world result',
   0x7007: 'character list request',
   0xB007: 'character list',
 };
@@ -933,6 +942,12 @@ function describe(e) {
     case 'chat_refused':
       kind = 'trouble'; tag = ['chat', 'warn'];
       parts = ['A ' + e.channel + ' chat line from ', who(e.character || e.username || e.ip), ' was dropped: ' + reason(e.reason)];
+      break;
+    case 'gm_command':
+      kind = 'staff'; tag = ['gm', e.refused ? 'bad' : 'warn'];
+      bad = !!e.refused;
+      parts = [who(e.character || e.username), (e.username ? ' (account ' + e.username + ')' : '') + ' typed ', { m: e.line },
+        e.refused ? ' – dropped: ' + reason(e.refused) : ''];
       break;
     case 'muted':
       kind = 'ban'; tag = ['mute', 'bad'];

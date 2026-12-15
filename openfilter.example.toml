@@ -130,6 +130,23 @@ ban_secs = 900
 # To limit how fast a player may chat, add [[opcode]] rules for 0x00A5 (chat)
 # and 0x00A8 (global chat) with a `rate`.
 
+# ----------------------------------------------------------------------- gm
+# A second lock on the GM console. The server's own GM list still decides who
+# is a GM; these rules only take away. A line they refuse is dropped, and the
+# sender is told nothing.
+[gm]
+# Note every GM command in the activity feed and the events file: who typed
+# what, from where.
+# log = true
+# Only these accounts may send a GM command at all.
+# accounts = ["YourGmAccount", "YourHelper"]
+# Commands nobody may send through the filter.
+# blocked_commands = ["give", "gold", "silk"]
+# Helpers: accounts that may send only the commands listed.
+# [[gm.limited]]
+# accounts = ["YourHelper"]
+# commands = ["chatban", "unchatban", "block", "blockinfo", "notice"]
+
 # ------------------------------------------------------------------- opcode
 # One rule per opcode: an action, a rate, a size range.
 [[opcode]]

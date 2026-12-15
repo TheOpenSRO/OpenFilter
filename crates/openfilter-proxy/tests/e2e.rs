@@ -11,9 +11,11 @@ use std::time::Duration;
 use openfilter_core::accounts::{AccountsConfig, FailurePolicy, Restriction};
 use openfilter_core::chat::{Channel, ChatConfig, MuteKind};
 use openfilter_core::gate::GateConfig;
+use openfilter_core::gm::{GmConfig, GmLimit};
 use openfilter_core::opensro::{
     PackManifest, OP_CHAT_GLOBAL, OP_CHAT_SEND, OP_CLIENT_PACKS, OP_CLIENT_PACKS_REQUEST,
-    OP_GATEWAY_LOGIN, OP_GATEWAY_LOGIN_ACK, OP_LOGIN, OP_LOGIN_RESULT, OP_START, OP_START_RESULT,
+    OP_GATEWAY_LOGIN, OP_GATEWAY_LOGIN_ACK, OP_GM_COMMAND, OP_LOGIN, OP_LOGIN_RESULT, OP_START,
+    OP_START_RESULT,
 };
 use openfilter_core::policy::{Action, OpcodeRule, Policy, StrikePolicy};
 use openfilter_proxy::{serve, Hub, ListenerConfig, Mode};
@@ -1132,6 +1134,109 @@ async fn chat_is_logged_filtered_and_muted_by_character() {
 
     assert_eq!(rig.hub.kick_character("NAGATO", "owner"), 1);
     c.expect_closed().await;
+}
+
+/// A GM console line as a client sends it.
+fn gm_payload(character: &str, line: &str) -> Vec<u8> {
+    let mut p = one_string(character);
+    p.extend(one_string(line));
+    p.extend_from_slice(&0i64.to_le_bytes());
+    p
+}
+
+#[tokio::test]
+async fn gm_commands_are_noted_and_held_to_the_rules() {
+    let rig = rig(Policy::default()).await;
+    rig.hub.set_gm(GmConfig {
+        log: true,
+        accounts: vec!["GM_One".into(), "Helper".into()],
+        blocked_commands: vec!["gold".into()],
+        limited: vec![GmLimit {
+            accounts: vec!["Helper".into()],
+            commands: vec!["chatban".into()],
+        }],
+    });
+    let reached = |rig: &Rig, text: &str| {
+        let bytes = rig.upstream.received.lock().unwrap();
+        bytes.windows(text.len()).any(|w| w == text.as_bytes())
+    };
+    let gm_events = |rig: &Rig| -> Vec<serde_json::Value> {
+        rig.hub
+            .recent_events(100)
+            .iter()
+            .map(|e| serde_json::to_value(e).unwrap())
+            .filter(|v| v["type"] == "gm_command")
+            .collect()
+    };
+    async fn login(rig: &Rig, account: &str) -> Client {
+        let mut c = Client::connect(rig.addr).await;
+        c.send(OP_LOGIN, &login_payload(account, "hunter2")).await;
+        c.recv().await.unwrap();
+        c
+    }
+    async fn settle(c: &mut Client) {
+        c.send(ECHO, &[1]).await;
+        assert_eq!(c.recv().await.unwrap().opcode(), ECHO_REPLY);
+    }
+
+    // A full GM: everything but the blocked command.
+    let mut gm = login(&rig, "gm_one").await;
+    // The probe every client sends goes on, and is no command.
+    gm.send(OP_GM_COMMAND, &gm_payload("Admin", "")).await;
+    gm.send(OP_GM_COMMAND, &gm_payload("Admin", "/give 1203 marker-a"))
+        .await;
+    gm.send(OP_GM_COMMAND, &gm_payload("Admin", "/GOLD 999 marker-b"))
+        .await;
+    settle(&mut gm).await;
+    assert!(reached(&rig, "marker-a"));
+    assert!(!reached(&rig, "marker-b"));
+
+    // A helper: only its own commands.
+    let mut helper = login(&rig, "Helper").await;
+    helper
+        .send(
+            OP_GM_COMMAND,
+            &gm_payload("Aide", "/chatban Tobi 30m marker-c"),
+        )
+        .await;
+    helper
+        .send(OP_GM_COMMAND, &gm_payload("Aide", "/give 1 marker-d"))
+        .await;
+    settle(&mut helper).await;
+    assert!(reached(&rig, "marker-c"));
+    assert!(!reached(&rig, "marker-d"));
+
+    // Anyone else: nothing, and the connection stays.
+    let mut player = login(&rig, "Pain").await;
+    player.send(OP_GM_COMMAND, &gm_payload("Nagato", "")).await;
+    player
+        .send(OP_GM_COMMAND, &gm_payload("Nagato", "/heal marker-e"))
+        .await;
+    settle(&mut player).await;
+    assert!(!reached(&rig, "marker-e"));
+
+    let events = gm_events(&rig);
+    assert_eq!(events.len(), 5, "{events:?}");
+    assert_eq!(events[0]["line"], "/give 1203 marker-a");
+    assert_eq!(events[0]["username"], "gm_one");
+    assert_eq!(events[0]["character"], "Admin");
+    assert_eq!(events[0]["refused"], serde_json::Value::Null);
+    assert_eq!(events[1]["refused"], "gm_command");
+    assert_eq!(events[2]["refused"], serde_json::Value::Null);
+    assert_eq!(events[3]["refused"], "gm_command");
+    assert_eq!(events[4]["refused"], "gm_account");
+    let stats = rig.hub.stats();
+    assert_eq!(stats.gm_commands, 5);
+    assert_eq!(stats.gm_refused, 3);
+
+    // With the rules off nothing is read into an event.
+    rig.hub.set_gm(GmConfig::default());
+    player
+        .send(OP_GM_COMMAND, &gm_payload("Nagato", "/heal marker-f"))
+        .await;
+    settle(&mut player).await;
+    assert!(reached(&rig, "marker-f"));
+    assert_eq!(gm_events(&rig).len(), 5);
 }
 
 #[tokio::test]

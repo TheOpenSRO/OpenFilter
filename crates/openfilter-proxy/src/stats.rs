@@ -33,6 +33,8 @@ pub(crate) struct Stats {
     pub upstream_failures: AtomicU64,
     pub chat_lines: AtomicU64,
     pub chat_refused: AtomicU64,
+    pub gm_commands: AtomicU64,
+    pub gm_refused: AtomicU64,
     from_client: Box<[AtomicU64]>,
     from_server: Box<[AtomicU64]>,
     refused: Box<[AtomicU64]>,
@@ -66,6 +68,8 @@ impl Stats {
             upstream_failures: AtomicU64::new(0),
             chat_lines: AtomicU64::new(0),
             chat_refused: AtomicU64::new(0),
+            gm_commands: AtomicU64::new(0),
+            gm_refused: AtomicU64::new(0),
             from_client: zeroed(OPCODES),
             from_server: zeroed(OPCODES),
             refused: zeroed(OPCODES),
@@ -143,6 +147,8 @@ impl Stats {
             upstream_failures: get(&self.upstream_failures),
             chat_lines: get(&self.chat_lines),
             chat_refused: get(&self.chat_refused),
+            gm_commands: get(&self.gm_commands),
+            gm_refused: get(&self.gm_refused),
         }
     }
 
@@ -217,6 +223,11 @@ pub struct StatsSnapshot {
     pub chat_lines: u64,
     /// Chat lines the chat rules dropped.
     pub chat_refused: u64,
+    /// GM console lines clients sent (the empty line a client sends on
+    /// entering the world is not one).
+    pub gm_commands: u64,
+    /// GM console lines the GM rules dropped.
+    pub gm_refused: u64,
 }
 
 /// One opcode's counters.

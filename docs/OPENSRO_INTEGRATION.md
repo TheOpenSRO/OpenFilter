@@ -98,6 +98,17 @@ After login the filter reads, and never changes (BUILT):
 | `0x0021` its answer | first byte not zero: entered | `EnterWorldResult`, the same file |
 | `0x00A5` chat | `u8 type, u8 index, string target, string message` | `ChatSendRequest`, `server/internal/session/chat.go` |
 | `0x00A8` global chat | 8-byte inventory slot, `string message` | `ChatGlobalRequest`, the same file |
+| `0x00F1` GM console line | `string name, string line`, 8-byte selected monster | `GMCommandRequest`, `server/internal/session/gm.go` |
+
+A GM console line with an empty `line` is the question every client asks on
+entering the world (is this account a GM?); the filter passes it and counts
+it as no command. The command of a line is its first word as the server
+takes it (`Run`, `server/internal/gm/gm.go`: the line trimmed, one leading
+`/` removed, split at white space, lowered). The server lowers by Unicode's
+rules; the filter does not claim to copy those letter for letter, so where a
+`[gm]` rule goes by the command, a word with a character outside ASCII is
+refused rather than guessed at (DECIDED). The server's answer (`0x00F2`) is
+not read: the filter knows a command was sent on, not that it ran.
 
 The chat types are OpenSRO's (`ChatAll` 0x01, `ChatWhisper` 0x02, `ChatAllGM`
 0x03, `ChatParty` 0x04, `ChatGuild` 0x05, `ChatGlobal` 0x06, `ChatNotice`
