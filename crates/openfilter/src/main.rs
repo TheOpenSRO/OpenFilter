@@ -7,6 +7,7 @@
 
 mod alerts;
 mod api;
+mod automations;
 mod config;
 mod control;
 mod edit;
@@ -402,6 +403,16 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
         Arc::clone(&scheduler),
         until_stopped(stopped.clone()),
     ));
+    let automator = automations::Automator::load(
+        Some(config.state.dir.join(automations::FILE)),
+        Arc::clone(&hub),
+        config.control().ok().flatten(),
+    )?;
+    tasks.spawn(automations::run(
+        Arc::clone(&automator),
+        hub.subscribe(),
+        until_stopped(stopped.clone()),
+    ));
 
     // Validated at load, as above.
     for alert in config.alerts().unwrap_or_default() {
@@ -421,7 +432,10 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
             packs::listing(&pack_files),
             packs_answer,
             stopped.clone(),
-            Arc::clone(&scheduler),
+            api::Workers {
+                scheduler: Arc::clone(&scheduler),
+                automator: Arc::clone(&automator),
+            },
         );
         let router = admin.router();
         let until = until_stopped(stopped.clone());

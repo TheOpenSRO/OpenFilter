@@ -450,6 +450,62 @@ fn parse_answer(raw: &[u8]) -> Result<Answer, String> {
     Ok(Answer { status, body })
 }
 
+/// One request to the control API made by the filter itself, for `by` (a
+/// plan or an automation): the answer's body when the server accepts it,
+/// else why not, in words an operator can act on. A request that changes
+/// something is recorded as a `server_control` event under `by`, as an
+/// operator's would be.
+pub async fn request(
+    hub: &Hub,
+    control: Option<&Control>,
+    by: &str,
+    what: &'static str,
+    method: &str,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let control =
+        control.ok_or("the game server's control API is not set up ([control])".to_string())?;
+    let sent = body.as_ref().map(|b| b.to_string());
+    let result = match control
+        .call(method, path, sent.as_deref().map(str::as_bytes))
+        .await
+    {
+        Ok(answer) if (200..300).contains(&answer.status) => {
+            Ok(serde_json::from_slice(&answer.body).unwrap_or(serde_json::Value::Null))
+        }
+        Ok(answer) if answer.status == 401 => Err(
+            "the game server did not accept the filter's control token ([control] token_file)"
+                .to_string(),
+        ),
+        Ok(answer) => Err(crate::api::control_message(&answer.body)
+            .unwrap_or_else(|| format!("the game server answered {}", answer.status))),
+        Err(ControlError::Token(_)) => Err(
+            "the filter's token for the game server's control API could not be read".to_string(),
+        ),
+        Err(ControlError::Unreachable(why)) => Err(format!(
+            "the game server's control API did not answer: {why}"
+        )),
+        Err(ControlError::Answer(why)) => Err(format!(
+            "the game server's control API answered something else: {why}"
+        )),
+    };
+    if method != "GET" {
+        let mut detail = format!("{method} {path}");
+        if let Some(sent) = &sent {
+            detail.push(' ');
+            detail.extend(sent.chars().filter(|c| !c.is_control()));
+        }
+        hub.emit(Event::ServerControl {
+            by: by.to_string(),
+            what,
+            detail: detail.chars().take(300).collect(),
+            refused: result.as_ref().err().cloned(),
+        });
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -15,7 +15,7 @@ use openfilter_core::schedule::{Action, Entry, Plan, Schedule, Step, StepKind};
 use openfilter_proxy::Hub;
 use serde_json::{json, Map, Value};
 
-use crate::control::{Control, ControlError};
+use crate::control::Control;
 
 /// The file the plans are kept in, in the state directory.
 pub const FILE: &str = "schedule.json";
@@ -344,49 +344,16 @@ impl Scheduler {
         path: &str,
         body: Option<Value>,
     ) -> Result<Value, String> {
-        let control = self
-            .control
-            .as_ref()
-            .ok_or("the game server's control API is not set up ([control])".to_string())?;
-        let sent = body.as_ref().map(|b| b.to_string());
-        let result = match control
-            .call(method, path, sent.as_deref().map(str::as_bytes))
-            .await
-        {
-            Ok(answer) if (200..300).contains(&answer.status) => {
-                Ok(serde_json::from_slice(&answer.body).unwrap_or(Value::Null))
-            }
-            Ok(answer) if answer.status == 401 => Err(
-                "the game server did not accept the filter's control token ([control] token_file)"
-                    .to_string(),
-            ),
-            Ok(answer) => Err(crate::api::control_message(&answer.body)
-                .unwrap_or_else(|| format!("the game server answered {}", answer.status))),
-            Err(ControlError::Token(_)) => Err(
-                "the filter's token for the game server's control API could not be read"
-                    .to_string(),
-            ),
-            Err(ControlError::Unreachable(why)) => Err(format!(
-                "the game server's control API did not answer: {why}"
-            )),
-            Err(ControlError::Answer(why)) => Err(format!(
-                "the game server's control API answered something else: {why}"
-            )),
-        };
-        if method != "GET" {
-            let mut detail = format!("{method} {path}");
-            if let Some(sent) = &sent {
-                detail.push(' ');
-                detail.extend(sent.chars().filter(|c| !c.is_control()));
-            }
-            self.hub.emit(Event::ServerControl {
-                by: Self::by(entry),
-                what,
-                detail: detail.chars().take(300).collect(),
-                refused: result.as_ref().err().cloned(),
-            });
-        }
-        result
+        crate::control::request(
+            &self.hub,
+            self.control.as_ref(),
+            &Self::by(entry),
+            what,
+            method,
+            path,
+            body,
+        )
+        .await
     }
 }
 

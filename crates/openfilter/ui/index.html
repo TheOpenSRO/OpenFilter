@@ -33,6 +33,7 @@
       <button type="button" data-page="audit">Audit trail</button>
       <button type="button" data-page="server">Game server</button>
       <button type="button" data-page="schedule">Schedule</button>
+      <button type="button" data-page="automations">Automations</button>
       <button type="button" data-page="traffic">Traffic</button>
       <button type="button" data-page="packs">Client packs</button>
       <button type="button" data-page="settings">Settings</button>
@@ -178,6 +179,14 @@
       </div>
       <p class="dim">Operations planned ahead. A rate event sets the game server&rsquo;s rates for its time and puts them back as they were; maintenance closes the door to players and opens it again. Players can be warned with notices first. Plans are kept across a restart.</p>
       <div id="schedule"></div>
+    </section>
+
+    <section id="page-automations" class="page" hidden>
+      <div class="toolbar">
+        <button id="automation-new" type="button" class="primary admin-only">New automation</button>
+      </div>
+      <p class="dim">When something happens, do something: mute a character after a few blocked lines, ban an address that keeps guessing passwords, tell staff when a GM command is refused. What an automation does is signed with its name in the audit trail, never sets another off, and all of them together act at most 30 times a minute.</p>
+      <div id="automations"></div>
     </section>
 
     <section id="page-audit" class="page" hidden>

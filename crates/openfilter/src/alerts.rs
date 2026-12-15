@@ -24,7 +24,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::broadcast::Receiver;
 
 /// Every kind of event there is, by the name the API gives it.
-pub const KNOWN_EVENTS: [&str; 28] = [
+pub const KNOWN_EVENTS: [&str; 30] = [
     "session_opened",
     "session_closed",
     "rejected",
@@ -51,14 +51,19 @@ pub const KNOWN_EVENTS: [&str; 28] = [
     "config_edited",
     "scheduled",
     "schedule_changed",
+    "automation",
+    "automation_changed",
     "server",
     "server_control",
 ];
 
 /// What an alert posts when its `events` is left out: what operators and the
 /// rules did to somebody, and what the game server reports. Not the steady
-/// traffic of logins and closed connections.
-pub const DEFAULT_EVENTS: [&str; 10] = [
+/// traffic of logins and closed connections. An automation's own line is
+/// posted only when it has an alert's text or something failed (see
+/// [`worth_posting`]); what it did comes as those events themselves.
+pub const DEFAULT_EVENTS: [&str; 11] = [
+    "automation",
     "banned",
     "unbanned",
     "account_banned",
@@ -486,6 +491,37 @@ pub fn sentence(e: &Value) -> String {
             s(&e["change"]),
             s(&e["name"])
         ),
+        "automation" => {
+            let mut line = match e["text"].as_str() {
+                Some(text) => format!("{}: {text}", s(&e["name"])),
+                None if e["step"] == "held" => {
+                    format!(
+                        "Automation {} held back: too many this minute",
+                        s(&e["name"])
+                    )
+                }
+                None => {
+                    let did: Vec<&str> = e["did"]
+                        .as_array()
+                        .map(|d| d.iter().filter_map(Value::as_str).collect())
+                        .unwrap_or_default();
+                    format!("Automation {}: {}", s(&e["name"]), did.join(", "))
+                }
+            };
+            if let Some(failed) = e["failed"].as_array().filter(|f| !f.is_empty()) {
+                if e["step"] != "held" {
+                    let failed: Vec<&str> = failed.iter().filter_map(Value::as_str).collect();
+                    line.push_str(&format!(" (could not: {})", failed.join("; ")));
+                }
+            }
+            line
+        }
+        "automation_changed" => format!(
+            "{} {} the automation {}",
+            s(&e["by"]),
+            s(&e["change"]),
+            s(&e["name"])
+        ),
         "server_control" => format!(
             "{} asked the game server: {}{}",
             s(&e["by"]),
@@ -522,6 +558,16 @@ pub fn sentence(e: &Value) -> String {
 
 /// Posts the events an alert wants, gathered, until `until` is done. What is
 /// gathered then is posted before it returns.
+/// Whether an event is worth a line in a post: an automation that fired is
+/// only when it has an alert's text or something it could not do, since what
+/// it did is posted as those events (a ban, a mute) themselves.
+pub fn worth_posting(event: &Value) -> bool {
+    event["type"] != "automation"
+        || event["step"] != "fired"
+        || event["text"].is_string()
+        || event["failed"].as_array().is_some_and(|f| !f.is_empty())
+}
+
 pub async fn run(alert: Alert, mut events: Receiver<Stamped>, until: impl Future<Output = ()>) {
     tokio::pin!(until);
     let mut tick = tokio::time::interval(alert.every);
@@ -535,7 +581,7 @@ pub async fn run(alert: Alert, mut events: Receiver<Stamped>, until: impl Future
                 match got {
                     Ok(stamped) => {
                         if let Ok(event) = serde_json::to_value(&stamped) {
-                            if alert.wants(event["type"].as_str().unwrap_or("")) {
+                            if alert.wants(event["type"].as_str().unwrap_or("")) && worth_posting(&event) {
                                 if lines.len() < MAX_LINES {
                                     lines.push(sentence(&event));
                                     kept.push(event);
@@ -691,6 +737,21 @@ mod tests {
             sentence(&failed),
             "Schedule: Double experience failed (the game server's control API did not answer)"
         );
+        let auto = json!({"type": "automation", "id": 1, "name": "Spam", "step": "fired",
+            "did": ["muted Nagato"], "failed": ["notice: the game server's control API did not answer"],
+            "text": "Nagato muted for spam"});
+        assert_eq!(
+            sentence(&auto),
+            "Spam: Nagato muted for spam (could not: notice: the game server's control API did not answer)"
+        );
+        assert!(worth_posting(&auto));
+        let quiet = json!({"type": "automation", "name": "Spam", "step": "fired", "did": ["muted Nagato"], "failed": []});
+        assert_eq!(sentence(&quiet), "Automation Spam: muted Nagato");
+        assert!(!worth_posting(&quiet), "the mute is posted as itself");
+        assert!(worth_posting(
+            &json!({"type": "automation", "step": "held"})
+        ));
+        assert!(worth_posting(&json!({"type": "banned"})));
         // A line is cut, never the post's shape.
         let long = json!({"type": "server_control", "by": "owner", "detail": "x".repeat(900)});
         assert_eq!(sentence(&long).chars().count(), MAX_LINE + 1);

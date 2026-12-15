@@ -48,6 +48,10 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | GET | `/schedule` | read | planned operations (see below) |
 | POST | `/schedule` | admin | plan one |
 | DELETE | `/schedule/{id}` | admin | remove a plan; one that is running is ended first |
+| GET | `/automations` | read | the automations (see below) |
+| POST | `/automations` | admin | add one |
+| PUT | `/automations/{id}` | admin | replace one (to pause it, send it with `"enabled": false`) |
+| DELETE | `/automations/{id}` | admin | remove one |
 | POST | `/schedule/{id}/stop` | admin | end a running plan now; one that repeats still comes round again || GET | `/metrics` | read | the counters in Prometheus' text format |
 | GET | `/history?minutes=<n>` | read | the last minutes, one sample each (at most a day); `?hours=<n>` for a sample an hour (at most thirty days) |
 | GET | `/top?limit=<n>` | read | the addresses there has been the most trouble with in the last day |
@@ -334,8 +338,53 @@ state folder. What they do is recorded as `scheduled` events, and their calls
 to the game server as `server_control` with `by` `schedule: <name>`, both in
 the audit trail.
 
-### `GET /metrics`
-The counters of `/status` as Prometheus text (`text/plain; version=0.0.4`),
+### `/automations`: when this happens, do that
+
+BUILT. A rule names a kind of event, the fields it must have, how many it
+takes and for whom they are counted, and what to do then:
+
+```json
+{"name": "Mute chat spammers", "enabled": true,
+ "when": {"event": "chat_refused", "match": {"reason": ["chat_word", "chat_link"]},
+          "count": {"at_least": 3, "within_secs": 600, "per": "character"}},
+ "then": [{"kind": "mute", "minutes": 30, "reason": "{count} blocked chat lines"},
+          {"kind": "alert", "text": "{character} ({username}) muted for spam"}],
+ "cooldown_secs": 1800, "spare_staff": true}
+```
+
+- `when.event` is a type from `GET /events` (not `automation`). `match`
+  holds fields the event must have, by name (`ban.reason` for one inside
+  another): a value or a list of which any will do; text is compared without
+  regard to case. At most 8 fields.
+- `count` (optional): `at_least` 1 to 1000 events within `within_secs` (at
+  most a day), counted apart `per` `address`, `account`, `character` or
+  `everyone`. Left out, every event counts, and the cooldown is one for
+  everyone.
+- `then`: 1 to 5 of `notice` (`text`, to everyone in the game; needs
+  `[control]`), `kick` (the event's connection, else its account's or
+  character's), `mute` (its character, else its account), `ban_account`,
+  `ban_address` (each with `reason` and `minutes`, left out for until
+  lifted), and `alert` (`text`, for the operators). In a text, `{field}` is
+  the event's field of that name and `{count}` the number of events it took.
+- `cooldown_secs` (default 300): after firing for someone, it waits this
+  long before it fires for them again. `spare_staff` (default true): events
+  about a maintenance account or an address the gate allows are left alone.
+
+What an automation does is signed `automation: <name>`, so it is in the audit
+trail, and an event recording it never sets an automation off. All
+automations together fire at most 30 times a minute (DECIDED, not measured);
+past that, they are held back and an `automation` event with `step` `held`
+says so, once a minute. Each firing is an `automation` event: `id`, `name`,
+`step` (`fired` or `held`), the event's `ip`, `account` and `character`,
+`count`, `did`, `failed` and the alert's `text`. An `[[alert]]` that is sent
+`automation` events (by default it is) posts one only when it has a `text` or
+something failed: the bans and mutes are posted as themselves.
+
+The rules are kept in `automations.json` in the state folder; what they are
+counting is not, so a restart starts every count again. Events missed
+because the automations fell behind are skipped, with a line in the log.
+
+### `GET /metrics`The counters of `/status` as Prometheus text (`text/plain; version=0.0.4`),
 each named `openfilter_...`: gauges for `connections`, `addresses`,
 `accounts`, `bans`, `account_bans`, `maintenance` and `uptime_seconds`, and
 counters ending in `_total`. `rejected_total` and `violations_total` carry a
@@ -424,7 +473,8 @@ the skill's or item's id in `subject_id`), and one for a job limit gives the
 `PATCH /config`: `by`, `changes`), `scheduled` (a plan did something: `id`,
 `name`, `step`, which is `warned`, `started`, `ended`, `missed`, `conflict`
 or `failed`, and `detail`), `schedule_changed` (an operator planned, stopped
-or removed one: `by`, `change`, `id`, `name`). `seq` rises by one
+or removed one: `by`, `change`, `id`, `name`), `automation` and
+`automation_changed` (see `/automations`). `seq` rises by one
 per event; pass the last one seen as `after` to continue. The history keeps the
 most recent 2,000. An event never carries a password or a token, and no payload but one: the
 line of a `gm_command`.

@@ -205,8 +205,22 @@ so.
 
 Rate events and notices need `[control]`; maintenance does not.
 
-### Traffic
-Every kind of message seen since the filter started, by name, busiest first,
+### Automations
+
+Rules of your own: when something happens (a blocked chat line, a wrong
+password, a GM command, something the game server reports), perhaps a few
+times for the same character, account or address, do something about it:
+mute, kick, ban, send a notice, or tell staff. **New automation** starts from
+a recipe you can change. **Only when** narrows it to events with certain
+details: the names are the ones Activity shows when you open an event.
+
+Each automation waits a while (**Then wait**) before acting again for the
+same person, leaves staff alone unless told otherwise, and never reacts to
+what an automation did. All of them together act at most 30 times a minute,
+so one written wrong cannot ban everybody. What they do is in the audit trail
+under their name. **Pause** keeps a rule without it acting.
+
+### TrafficEvery kind of message seen since the filter started, by name, busiest first,
 with how many were refused. A kind of message your server has no use for is a
 candidate for an `[[opcode]]` rule.
 
@@ -284,6 +298,7 @@ In the folder named by `[state] dir`:
 | `audit.json` | the audit trail, newest 1,000 |
 | `history.json` | the charts: a day of minutes, thirty days of hours |
 | `players.json` | each account's addresses, PCs and characters, for `remember_days` |
+| `automations.json` | the automations, and how often each has fired |
 | `schedule.json` | the Schedule's plans, and what a running one is to put back |
 
 Back the folder up with the configuration file. The session list, the

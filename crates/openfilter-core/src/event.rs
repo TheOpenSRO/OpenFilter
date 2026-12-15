@@ -308,6 +308,41 @@ pub enum Event {
         /// with, or why it failed.
         detail: Option<String>,
     },
+    /// An automation fired, or was held back.
+    Automation {
+        /// Its number.
+        id: u64,
+        /// Its name.
+        name: String,
+        /// `fired`, or `held`: all automations together had fired as often
+        /// as they may this minute.
+        step: &'static str,
+        /// The address of the event that set it off.
+        ip: Option<String>,
+        /// Its account.
+        account: Option<String>,
+        /// Its character.
+        character: Option<String>,
+        /// How many events it took.
+        count: u32,
+        /// What it did, in words.
+        did: Vec<String>,
+        /// What it could not do, and why.
+        failed: Vec<String>,
+        /// The text of its alert, if it has one.
+        text: Option<String>,
+    },
+    /// An operator added, changed or removed an automation.
+    AutomationChanged {
+        /// Who.
+        by: String,
+        /// `added`, `changed` or `removed`.
+        change: &'static str,
+        /// Its number.
+        id: u64,
+        /// Its name.
+        name: String,
+    },
     /// An operator added, removed or stopped a plan.
     ScheduleChanged {
         /// Who.
@@ -352,6 +387,7 @@ impl Event {
             | Event::Reloaded { by }
             | Event::ConfigEdited { by, .. }
             | Event::ScheduleChanged { by, .. }
+            | Event::AutomationChanged { by, .. }
             | Event::ServerControl { by, .. } => by,
             _ => return None,
         };

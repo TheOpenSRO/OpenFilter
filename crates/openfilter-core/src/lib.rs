@@ -16,6 +16,8 @@
 //!   per address, wrong passwords.
 //! - [`inspect::Inspector`] is the seam for rules that are not built in:
 //!   another filter's logic plugs in here and gets every frame.
+//! - [`automation::Automations`] decides when a rule (when this happens,
+//!   do that) fires, and for whom.
 //! - [`records::Records`] remembers each account's addresses, PCs and
 //!   characters, and finds the accounts that share them.
 //! - [`schedule::Schedule`] decides when planned operations are due: rules
@@ -26,6 +28,7 @@
 //! The program that owns the sockets is `openfilter-proxy`.
 
 pub mod accounts;
+pub mod automation;
 pub mod bucket;
 pub mod chat;
 pub mod event;

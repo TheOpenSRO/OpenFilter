@@ -906,6 +906,201 @@ const PLAN_STEPS = {
   failed: (e) => 'failed: ' + (e.detail || ''),
 };
 
+// ---------------------------------------------------------- automations
+
+// What can set an automation off, in the words of the event list.
+const TRIGGERS = [
+  ['chat_refused', 'a chat line is blocked'],
+  ['login_failed', 'a password is wrong'],
+  ['login_refused', 'the filter refuses a login'],
+  ['violation', 'a connection breaks a traffic rule'],
+  ['rejected', 'a connection is turned away at the door'],
+  ['gm_command', 'a GM command is sent'],
+  ['character_entered', 'a character enters the world'],
+  ['bot_declared', 'a client declares a bot'],
+  ['server', 'the game server reports something'],
+  ['muted', 'someone is muted'],
+  ['kicked', 'a connection is kicked'],
+  ['banned', 'an address is banned'],
+  ['account_banned', 'an account is banned'],
+];
+const ACTIONS = [
+  ['', 'nothing'],
+  ['alert', 'tell staff (event list and alerts)'],
+  ['notice', 'send a notice to everyone in the game'],
+  ['kick', 'kick'],
+  ['mute', 'mute the character (or account)'],
+  ['ban_account', 'ban the account'],
+  ['ban_address', 'ban the address'],
+];
+const PER = [['character', 'the same character'], ['account', 'the same account'], ['address', 'the same address'], ['everyone', 'anyone']];
+
+const RECIPES = {
+  spam: {
+    name: 'Mute chat spammers',
+    when: { event: 'chat_refused', match: { reason: ['chat_word', 'chat_repeat', 'chat_link'] }, count: { at_least: 3, within_secs: 600, per: 'character' } },
+    then: [{ kind: 'mute', minutes: 30, reason: '{count} blocked chat lines' }, { kind: 'alert', text: '{character} ({username}) muted for 30 minutes for spam' }],
+    cooldown_secs: 1800,
+  },
+  guessers: {
+    name: 'Ban password guessers',
+    when: { event: 'login_failed', count: { at_least: 10, within_secs: 600, per: 'address' } },
+    then: [{ kind: 'ban_address', minutes: 60, reason: '{count} wrong passwords' }, { kind: 'alert', text: '{ip} banned for an hour after {count} wrong passwords' }],
+    cooldown_secs: 300,
+  },
+  gm: {
+    name: 'Tell staff about refused GM commands',
+    when: { event: 'gm_command', match: { refused: ['gm_account', 'gm_command'] }, count: { at_least: 1, within_secs: 60, per: 'account' } },
+    then: [{ kind: 'alert', text: '{username} ({ip}) tried a GM command: {line}' }],
+    cooldown_secs: 60,
+  },
+  greet: {
+    name: 'Greet each character once a day',
+    when: { event: 'character_entered', count: { at_least: 1, within_secs: 60, per: 'character' } },
+    then: [{ kind: 'notice', text: 'Welcome back, {character}!' }],
+    cooldown_secs: 86400,
+  },
+};
+
+function triggerName(event) {
+  const t = TRIGGERS.find((x) => x[0] === event);
+  return t ? t[1] : event.replace(/_/g, ' ');
+}
+
+function matchText(match) {
+  return Object.keys(match || {}).map((k) => k + '=' + [].concat(match[k]).join(', ')).join('; ');
+}
+
+function parseMatch(text) {
+  const out = {};
+  text.split(';').map((p) => p.trim()).filter((p) => p).forEach((part) => {
+    const eq = part.indexOf('=');
+    if (eq < 1) throw new Error('"' + part + '": write it as field=value, or field=one, other.');
+    const values = part.slice(eq + 1).split(',').map((v) => v.trim()).filter((v) => v !== '').map((v) => {
+      if (v === 'true' || v === 'false') return v === 'true';
+      return /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v;
+    });
+    if (!values.length) throw new Error('"' + part + '": no value after =.');
+    out[part.slice(0, eq).trim()] = values.length === 1 ? values[0] : values;
+  });
+  return out;
+}
+
+function whenText(r) {
+  const c = r.when.count;
+  let s = 'When ' + triggerName(r.when.event);
+  const m = matchText(r.when.match);
+  if (m) s += ' (' + m + ')';
+  if (c && c.at_least > 1) s += ', ' + c.at_least + ' times in ' + span(c.within_secs) + ' for ' + (PER.find((p) => p[0] === c.per) || ['', c.per])[1];
+  return s;
+}
+
+function actionText(a) {
+  const minutes = (m) => (m ? ' for ' + span(m * 60) : ' until lifted');
+  switch (a.kind) {
+    case 'notice': return 'notice: ' + a.text;
+    case 'alert': return 'tell staff: ' + a.text;
+    case 'kick': return 'kick';
+    case 'mute': return 'mute' + minutes(a.minutes);
+    case 'ban_account': return 'ban the account' + minutes(a.minutes);
+    case 'ban_address': return 'ban the address' + minutes(a.minutes);
+    default: return a.kind;
+  }
+}
+
+function automationDialog(entry, recipe) {
+  const r = entry ? entry.rule : (recipe || {
+    name: '', when: { event: 'chat_refused', count: { at_least: 1, within_secs: 60, per: 'character' } }, then: [{ kind: 'alert', text: '' }], cooldown_secs: 300,
+  });
+  const c = r.when.count || { at_least: 1, within_secs: 60, per: 'everyone' };
+  const fields = [
+    { name: 'name', label: 'Name', required: true, max: 64, value: r.name },
+    { name: 'event', label: 'When', options: TRIGGERS, value: r.when.event },
+    {
+      name: 'match', label: 'Only when', value: matchText(r.when.match), placeholder: 'e.g. reason=chat_word, chat_link',
+      hint: 'Fields the event must have, as the Activity details show them: field=value, or several values with commas; separate fields with ;. Empty for any.',
+    },
+    { name: 'times', label: 'How many times', value: String(c.at_least), hint: '1 is every time.' },
+    { name: 'within', label: 'Within, in minutes', value: String(c.within_secs / 60), showIf: (v) => Number(v.times) > 1 },
+    { name: 'per', label: 'Counted for', options: PER, value: c.per },
+  ];
+  [0, 1].forEach((i) => {
+    const a = r.then[i] || { kind: '' };
+    const n = 'do' + i;
+    fields.push({ name: n, label: i ? 'Then also' : 'Then', options: i ? ACTIONS : ACTIONS.slice(1), value: a.kind });
+    fields.push({
+      name: n + '_minutes', label: 'For how many minutes', value: a.minutes ? String(a.minutes) : '', placeholder: 'empty: until lifted',
+      showIf: (v) => ['mute', 'ban_account', 'ban_address'].includes(v[n]),
+    });
+    fields.push({
+      name: n + '_text', label: 'Text', max: 500, value: a.text || a.reason || '',
+      showIf: (v) => v[n] && v[n] !== 'kick',
+      hint: i ? '' : 'For a mute or a ban, the reason. {character}, {username}, {ip}, {count} and any field of the event are filled in.',
+    });
+  });
+  fields.push({ name: 'cooldown', label: 'Then wait, in minutes', value: String(r.cooldown_secs / 60), hint: 'Before it acts again for the same character, account or address.' });
+  fields.push({ name: 'staff', label: 'Staff', value: r.spare_staff === false ? 'no' : 'yes', options: [['yes', 'Leave staff alone (maintenance accounts, allowed addresses)'], ['no', 'Treat staff like anyone']] });
+  ask({
+    title: entry ? 'Change ' + entry.rule.name : 'New automation',
+    ok: entry ? 'Save' : 'Create',
+    fields: fields,
+    run: async (v) => {
+      const num0 = (x, what, min) => {
+        const n = Number(x);
+        if (!Number.isFinite(n) || n < min) throw new Error(what + ' must be a number of at least ' + min + '.');
+        return n;
+      };
+      const times = Math.round(num0(v.times, 'How many times', 1));
+      const rule = {
+        name: v.name,
+        enabled: entry ? entry.rule.enabled : true,
+        when: {
+          event: v.event,
+          match: parseMatch(v.match),
+          count: { at_least: times, within_secs: times > 1 ? Math.round(num0(v.within, 'Within', 0.1) * 60) : 60, per: v.per },
+        },
+        then: [],
+        cooldown_secs: Math.round(num0(v.cooldown, 'Then wait', 0) * 60),
+        spare_staff: v.staff === 'yes',
+      };
+      [0, 1].forEach((i) => {
+        const kind = v['do' + i];
+        if (!kind) return;
+        const text = v['do' + i + '_text'];
+        const minutes = v['do' + i + '_minutes'] ? Math.round(num0(v['do' + i + '_minutes'], 'Minutes', 1)) : null;
+        if (kind === 'kick') rule.then.push({ kind: kind });
+        else if (kind === 'notice' || kind === 'alert') rule.then.push({ kind: kind, text: text });
+        else rule.then.push({ kind: kind, minutes: minutes, reason: text });
+      });
+      if (entry) {
+        await api('/automations/' + entry.id, { method: 'PUT', body: rule });
+        toast(rule.name + ' is saved.');
+      } else {
+        await api('/automations', { method: 'POST', body: rule });
+        toast(rule.name + ' is on.');
+      }
+    },
+  });
+}
+
+function newAutomation() {
+  ask({
+    title: 'New automation',
+    text: 'Start from one of these and change what you like, or from nothing.',
+    ok: 'Next',
+    fields: [{
+      name: 'recipe', label: 'Start from', value: 'spam', options: [
+        ['spam', RECIPES.spam.name], ['guessers', RECIPES.guessers.name], ['gm', RECIPES.gm.name],
+        ['greet', RECIPES.greet.name + ' (needs [control])'], ['', 'Nothing'],
+      ],
+    }],
+    run: async (v) => {
+      const recipe = v.recipe ? JSON.parse(JSON.stringify(RECIPES[v.recipe])) : null;
+      setTimeout(() => automationDialog(null, recipe), 0);
+    },
+  });
+}
+
 function confirmThen(title, text, ok, run) {
   ask({ title: title, text: text, ok: ok, danger: true, run: run });
 }
@@ -1494,6 +1689,39 @@ const pages = {
     fill('audit', days);
   },
 
+  async automations() {
+    const got = await api('/automations');
+    const admin = role === 'admin';
+    fill('automations', grid('automations', [
+      {
+        label: 'Name', get: (r) => r.rule.name,
+        show: (r) => {
+          const cell = el('span', r.rule.name);
+          if (!r.rule.enabled) { cell.appendChild(document.createTextNode(' ')); cell.appendChild(el('span', 'paused', 'tag dim')); }
+          return cell;
+        },
+      },
+      { label: 'When', show: (r) => whenText(r.rule), cls: 'wrap' },
+      { label: 'Then', show: (r) => r.rule.then.map(actionText).join('; '), cls: 'wrap' },
+      { label: 'Fired', get: (r) => r.fired, cls: 'num', show: (r) => num(r.fired) },
+      { label: 'Last', get: (r) => -(r.last_fired_unix || 0), show: (r) => (r.last_fired_unix ? ago(r.last_fired_unix) : el('span', 'never', 'dim')), title: (r) => stamp(r.last_fired_unix) },
+    ], got.automations, {
+      none: 'No automations yet.' + (admin ? ' Press New automation to start from a recipe.' : ''),
+      acts: admin ? (r, td) => {
+        td.appendChild(button(r.rule.enabled ? 'Pause' : 'Resume', () => attempt(async () => {
+          const rule = Object.assign({}, r.rule, { enabled: !r.rule.enabled });
+          await api('/automations/' + r.id, { method: 'PUT', body: rule });
+          toast(r.rule.name + (rule.enabled ? ' is on again.' : ' is paused.'));
+        }), 'small'));
+        if (r.rule.then.length <= 2) td.appendChild(button('Change', () => automationDialog(r), 'small'));
+        td.appendChild(button('Remove', () => confirmThen(
+          'Remove ' + r.rule.name + '?', 'What it already did stays done.', 'Remove',
+          async () => { await api('/automations/' + r.id, { method: 'DELETE' }); toast('Removed.'); }
+        ), 'small'));
+      } : null,
+    }));
+  },
+
   async schedule() {
     const got = await api('/schedule');
     const box = el('div');
@@ -1989,6 +2217,23 @@ function describe(e) {
       parts = ['Plan \u201c' + e.name + '\u201d ' + step(e)];
       break;
     }
+    case 'automation': {
+      const failed = (e.failed || []).length;
+      kind = 'staff';
+      bad = failed > 0;
+      tag = ['auto', failed ? 'bad' : e.step === 'held' ? 'warn' : 'dim'];
+      const who = e.character || e.account || e.ip;
+      parts = [e.step === 'held'
+        ? 'Automation \u201c' + e.name + '\u201d held back: automations have acted 30 times this minute'
+        : 'Automation \u201c' + e.name + '\u201d' + (who ? ' on ' + who : '') + ': '
+          + ((e.did || []).concat(e.text ? ['told staff \u201c' + e.text + '\u201d'] : []).join(', ') || 'nothing to do')
+          + (failed ? '; could not ' + e.failed.join('; ') : '')];
+      break;
+    }
+    case 'automation_changed':
+      kind = 'staff'; tag = ['auto', 'warn'];
+      parts = [e.by + ' ' + e.change + ' the automation \u201c' + e.name + '\u201d'];
+      break;
     case 'schedule_changed':
       kind = 'staff'; tag = ['plan', 'warn'];
       parts = [e.by + ' ' + e.change + ' the plan \u201c' + e.name + '\u201d'];
@@ -2310,6 +2555,7 @@ $('activity-pause').addEventListener('click', () => {
 $('server-notice').addEventListener('click', () => noticeDialog(false));
 $('server-schedule').addEventListener('click', () => noticeDialog(true));
 $('server-punish').addEventListener('click', () => punishDialog());
+$('automation-new').addEventListener('click', () => newAutomation());
 $('plan-rates').addEventListener('click', () => planDialog('settings'));
 $('plan-maintenance').addEventListener('click', () => planDialog('maintenance'));
 $('plan-notice').addEventListener('click', () => planDialog('notice'));

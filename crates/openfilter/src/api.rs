@@ -36,7 +36,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, delete, get, post};
+use axum::routing::{any, delete, get, post, put};
 use axum::{Extension, Json, Router};
 use futures_util::Stream;
 use openfilter_core::accounts::{account_key, account_name_problem};
@@ -51,6 +51,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
 
+use crate::automations::Automator;
 use crate::config::{Config, Role};
 use crate::control::{self, Access, Control, ControlError};
 use crate::packs::PackInfo;
@@ -114,6 +115,16 @@ pub struct Admin {
     editing: tokio::sync::Mutex<()>,
     /// The planned operations.
     scheduler: Arc<Scheduler>,
+    /// The automations.
+    automator: Arc<Automator>,
+}
+
+/// What runs beside the API and is managed through it.
+pub struct Workers {
+    /// The planned operations.
+    pub scheduler: Arc<Scheduler>,
+    /// The automations.
+    pub automator: Arc<Automator>,
 }
 
 fn sha256(bytes: &[u8]) -> [u8; 32] {
@@ -158,7 +169,7 @@ impl Admin {
         packs: Vec<PackInfo>,
         packs_answer: Option<Vec<u8>>,
         shutdown: watch::Receiver<bool>,
-        scheduler: Arc<Scheduler>,
+        workers: Workers,
     ) -> Arc<Admin> {
         let tokens = config
             .admin
@@ -186,7 +197,8 @@ impl Admin {
             failures: Mutex::new(HashMap::new()),
             started: Instant::now(),
             shutdown,
-            scheduler,
+            scheduler: workers.scheduler,
+            automator: workers.automator,
         })
     }
 
@@ -279,6 +291,11 @@ impl Admin {
             .route("/schedule", get(schedule_list).post(schedule_add))
             .route("/schedule/{id}", delete(schedule_remove))
             .route("/schedule/{id}/stop", post(schedule_stop))
+            .route("/automations", get(automations_list).post(automation_add))
+            .route(
+                "/automations/{id}",
+                put(automation_replace).delete(automation_remove),
+            )
             .route("/server/{*path}", any(server_control))
             .fallback(|| async { error(StatusCode::NOT_FOUND, "no such route") });
         Router::new()
@@ -1106,6 +1123,62 @@ async fn schedule_stop(
     }
 }
 
+async fn automations_list(State(admin): State<Arc<Admin>>) -> Response {
+    Json(crate::automations::listed(&admin.automator)).into_response()
+}
+
+async fn automation_add(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    body: Result<Json<openfilter_core::automation::Rule>, JsonRejection>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    let Json(rule) = match body {
+        Ok(body) => body,
+        Err(e) => return error(e.status(), &e.body_text()),
+    };
+    match admin.automator.add(rule, &identity.name) {
+        Ok(entry) => (StatusCode::CREATED, Json(json!({ "automation": entry }))).into_response(),
+        Err(why) => error(StatusCode::UNPROCESSABLE_ENTITY, &why),
+    }
+}
+
+async fn automation_replace(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    Path(id): Path<u64>,
+    body: Result<Json<openfilter_core::automation::Rule>, JsonRejection>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    let Json(rule) = match body {
+        Ok(body) => body,
+        Err(e) => return error(e.status(), &e.body_text()),
+    };
+    match admin.automator.replace(id, rule, &identity.name) {
+        Ok(Some(entry)) => Json(json!({ "automation": entry })).into_response(),
+        Ok(None) => error(StatusCode::NOT_FOUND, "there is no such automation"),
+        Err(why) => error(StatusCode::UNPROCESSABLE_ENTITY, &why),
+    }
+}
+
+async fn automation_remove(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    Path(id): Path<u64>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    match admin.automator.remove(id, &identity.name) {
+        Some(entry) => Json(json!({ "removed": entry })).into_response(),
+        None => error(StatusCode::NOT_FOUND, "there is no such automation"),
+    }
+}
+
 /// One metric in Prometheus' text format.
 fn metric(out: &mut String, name: &str, kind: &str, help: &str, samples: &[(String, u64)]) {
     out.push_str(&format!("# HELP openfilter_{name} {help}\n"));
@@ -1818,6 +1891,12 @@ role = "read"
             None,
         )
         .unwrap();
+        let automator = crate::automations::Automator::load(
+            Some(dir.join("automations.json")),
+            Arc::clone(&hub),
+            None,
+        )
+        .unwrap();
         let admin = Admin::new(
             Arc::clone(&hub),
             path,
@@ -1825,7 +1904,10 @@ role = "read"
             Vec::new(),
             None,
             rx,
-            scheduler,
+            Workers {
+                scheduler,
+                automator,
+            },
         );
         Rig {
             admin,
@@ -3190,5 +3272,116 @@ role = "read"
         let (_, _, none) = call(&rig, get_as("/api/v1/records", READER)).await;
         assert_eq!(none["total"], 0);
         assert!(none["remember_days"].is_null());
+    }
+
+    #[tokio::test]
+    async fn automations_are_made_set_off_and_taken_back() {
+        let rig = rig("automations");
+        let as_ = |method: Method, path: &'static str, token: &'static str| Call {
+            method,
+            path,
+            from: "127.0.0.1",
+            token: Some(token),
+            body: None,
+        };
+        let guessers = r#"{"name": "Guessers", "when": {"event": "login_failed",
+            "count": {"at_least": 2, "within_secs": 60, "per": "address"}},
+            "then": [{"kind": "ban_address", "minutes": 10, "reason": "{count} wrong passwords"},
+                     {"kind": "alert", "text": "{ip} kept guessing {username}"}]}"#;
+        let mut add = as_(Method::POST, "/api/v1/automations", READER);
+        add.body = Some(guessers);
+        assert_eq!(call(&rig, add).await.0, StatusCode::FORBIDDEN);
+
+        // A notice goes through the game server, which this filter has no
+        // link to.
+        let notice = r#"{"name": "Hello", "when": {"event": "character_entered"},
+            "then": [{"kind": "notice", "text": "Welcome {character}"}]}"#;
+        let mut add = as_(Method::POST, "/api/v1/automations", ADMIN);
+        add.body = Some(notice);
+        let (status, _, body) = call(&rig, add).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(
+            body["error"].as_str().unwrap().contains("[control]"),
+            "{body}"
+        );
+
+        let mut add = as_(Method::POST, "/api/v1/automations", ADMIN);
+        add.body = Some(guessers);
+        let (status, _, body) = call(&rig, add).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["automation"]["id"], 1);
+
+        // Two wrong passwords from one address: it is banned, under the
+        // automation's name, and the alert's text is in the event list.
+        let ip: IpAddr = "198.51.100.77".parse().unwrap();
+        for session in [41, 42] {
+            rig.hub.emit(Event::LoginFailed {
+                session,
+                ip,
+                username: Some("Pain".into()),
+            });
+        }
+        for stamped in rig.hub.recent_events(100) {
+            rig.admin.automator.handle(&stamped).await;
+        }
+        let bans = rig.hub.bans();
+        assert_eq!(bans.len(), 1);
+        assert_eq!(bans[0].by, "automation: Guessers");
+        assert_eq!(bans[0].reason, "2 wrong passwords");
+        assert!(bans[0].expires_unix.is_some());
+        let events = serde_json::to_value(rig.hub.recent_events(100)).unwrap();
+        let fired = events
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["type"] == "automation")
+            .expect("the automation's own event");
+        assert_eq!(fired["step"], "fired");
+        assert_eq!(fired["ip"], "198.51.100.77");
+        assert_eq!(fired["did"], json!(["banned 198.51.100.77"]));
+        assert_eq!(fired["text"], "198.51.100.77 kept guessing Pain");
+        // Handing it every event again sets nothing off: the ban and the
+        // automation's event are its own, and the count started again.
+        for stamped in rig.hub.recent_events(100) {
+            rig.admin.automator.handle(&stamped).await;
+        }
+        let fired_now = rig.admin.automator.list()[0].fired;
+        assert!(fired_now <= 2, "{fired_now}");
+
+        let (_, _, list) = call(&rig, get_as("/api/v1/automations", READER)).await;
+        assert_eq!(list["automations"][0]["fired"].as_u64(), Some(fired_now));
+        assert_eq!(list["control"], false);
+        assert!(rig.dir.join("automations.json").exists());
+
+        // Paused, then removed.
+        let paused = guessers.replacen("\"Guessers\",", "\"Guessers\", \"enabled\": false,", 1);
+        let mut put = as_(Method::PUT, "/api/v1/automations/1", ADMIN);
+        put.body = Some(&paused);
+        let (status, _, body) = call(&rig, put).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["automation"]["rule"]["enabled"], false);
+        let mut put = as_(Method::PUT, "/api/v1/automations/9", ADMIN);
+        put.body = Some(&paused);
+        assert_eq!(call(&rig, put).await.0, StatusCode::NOT_FOUND);
+        let (status, _, _) = call(&rig, as_(Method::DELETE, "/api/v1/automations/1", ADMIN)).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _, _) = call(&rig, as_(Method::DELETE, "/api/v1/automations/1", ADMIN)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let trail: Vec<(String, String)> = rig
+            .hub
+            .audit(50)
+            .iter()
+            .map(|a| (a.by.clone(), a.event["type"].as_str().unwrap().to_string()))
+            .collect();
+        for (by, kind) in [
+            ("owner", "automation_changed"),
+            ("automation: Guessers", "banned"),
+        ] {
+            assert!(
+                trail.iter().any(|(b, k)| b == by && k == kind),
+                "{by} {kind}: {trail:?}"
+            );
+        }
     }
 }

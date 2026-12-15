@@ -270,7 +270,8 @@ allow = ["127.0.0.1", "::1"]
 # url_file = "discord-webhook.txt"
 # format = "discord"       # or "json": {"source", "text", "events", "more"}
 # # The kinds of event, by their names in docs/API.md. Left out: bans, mutes,
-# # kicks, maintenance, GM commands and what the game server reports.
+# # kicks, maintenance, GM commands, what the game server reports, and the
+# # alerts of automations.
 # events = ["banned", "account_banned", "muted", "kicked", "gm_command", "server"]
 # min_interval_secs = 5
 
