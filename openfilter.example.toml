@@ -280,6 +280,20 @@ allow = ["127.0.0.1", "::1"]
 # events = ["banned", "account_banned", "muted", "kicked", "gm_command", "server"]
 # min_interval_secs = 5
 
+# ------------------------------------------------------------ silk per hour
+# Silk for time in the game, paid through the game server's control API
+# ([control], OpenSRO v0.1.690 or later). Every minute the filter reads who
+# is in the world; an account with a character there at min_level or above
+# for every_minutes in a row is paid. Leaving, or a restart of the filter,
+# starts its count again. Changed from the panel's Settings page too.
+# [silk_per_hour]
+# amount = 10              # each time; 0 (the default) is off
+# balance = "silk"         # "silk", "gift" or "point"
+# every_minutes = 60
+# min_level = 20           # 0: any level
+# one_per = "device"       # one earner per PC; "address", or "account" for all
+# bots = false             # characters running a declared bot earn too
+
 # -------------------------------------------------------------------- state
 [state]
 dir = "state"          # the bans file lives here

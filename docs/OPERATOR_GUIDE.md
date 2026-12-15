@@ -257,6 +257,18 @@ here on purpose. Edit those in the file, run `check`, then press **Reload the
 configuration file**, or restart for the ones that need it. The page says
 which those are.
 
+### Silk per hour
+
+At the bottom of Settings. Set **Silk each time** above 0 and every account
+with a character in the game is paid that much every **Minutes in the game
+for each payment**, as long as it stays in. Leaving, or a restart of the
+filter, starts its count again. **Lowest level that earns** keeps fresh
+characters from farming it, and **Several accounts on one PC or address**
+decides whether a player with five clients open earns five times (by default
+only one account per PC earns: the one that has been earning longest).
+Activity shows each round of payments under Game. It needs `[control]` and
+OpenSRO v0.1.690 or later.
+
 ## Things you will be asked to do
 
 **"Someone is flooding the login."** Overview, *Most trouble from*: ban the

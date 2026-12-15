@@ -315,6 +315,19 @@ pub enum Event {
         #[serde(flatten)]
         fields: BTreeMap<String, serde_json::Value>,
     },
+    /// Silk per hour paid a round.
+    SilkPerHour {
+        /// The accounts paid (at most 100 named; `paid` counts them all).
+        accounts: Vec<String>,
+        /// How many were paid.
+        paid: u32,
+        /// How much each.
+        amount: i64,
+        /// To which balance: `silk`, `gift` or `point`.
+        balance: &'static str,
+        /// Accounts that could not be paid, each with why (at most 10).
+        failed: Vec<String>,
+    },
     /// The schedule did something, or could not.
     Scheduled {
         /// The plan's number.

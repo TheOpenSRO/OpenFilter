@@ -117,6 +117,7 @@ pub struct Admin {
     scheduler: Arc<Scheduler>,
     /// The automations.
     automator: Arc<Automator>,
+    rewarder: Arc<crate::rewards::Rewarder>,
 }
 
 /// What runs beside the API and is managed through it.
@@ -125,6 +126,8 @@ pub struct Workers {
     pub scheduler: Arc<Scheduler>,
     /// The automations.
     pub automator: Arc<Automator>,
+    /// Silk per hour.
+    pub rewarder: Arc<crate::rewards::Rewarder>,
 }
 
 fn sha256(bytes: &[u8]) -> [u8; 32] {
@@ -199,6 +202,7 @@ impl Admin {
             shutdown,
             scheduler: workers.scheduler,
             automator: workers.automator,
+            rewarder: workers.rewarder,
         })
     }
 
@@ -418,6 +422,7 @@ async fn status(State(admin): State<Arc<Admin>>) -> Response {
         "packs": admin.packs.len(),
         "control": admin.control.is_some(),
         "alerts": admin.running.lock().unwrap_or_else(|e| e.into_inner()).alerts.len(),
+        "silk_per_hour": admin.rewarder.state(),
         "answers": {
             "theme": policy.edge_theme.is_some(),
             "packs": policy.edge_packs.is_some(),
@@ -1635,7 +1640,9 @@ fn install(admin: &Admin, new: &Config, checked: Checked, by: &str) -> serde_jso
         running.opcodes = new.opcodes.clone();
         running.theme = new.theme.clone();
         running.server = new.server.clone();
+        running.silk_per_hour = new.silk_per_hour.clone();
     }
+    admin.rewarder.set(new.silk_per_hour.clone());
     admin.hub.set_accounts(checked.accounts);
     admin.hub.set_chat(checked.chat);
     admin.hub.set_gm(checked.gm);
@@ -1907,6 +1914,7 @@ role = "read"
             Workers {
                 scheduler,
                 automator,
+                rewarder: crate::rewards::Rewarder::new(Arc::clone(&hub), None, Default::default()),
             },
         );
         Rig {

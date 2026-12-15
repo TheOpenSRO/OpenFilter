@@ -202,7 +202,7 @@ skills, items and jobs everywhere with its own answer to the player (round
 
 | Feature | State | Notes |
 | --- | --- | --- |
-| Silk per hour: on or off, level minimum, how often, how much | PROPOSED | the filter's to decide, through OpenSRO's `POST /v1/silk` (round 921, live since v0.1.690) with a request id so a retry never pays twice; online time and level from `GET /v1/players` |
+| Silk per hour: on or off, level minimum, how often, how much | BUILT | `[silk_per_hour]`, on the Settings page: the player list (`GET /v1/players`) read once a minute, time in the game counted per account and paid through `POST /v1/silk` (round 921) with a request id per account and minute, so a retry never pays twice; one earner per PC, per address or per account; bots left out unless asked. The count is in memory: a restart of the filter starts it again |
 | Rewards for capture the flag kills and wins, battle arena results by mode | NEEDS OPENSRO | hook: events for those results; then an automation gives the reward, as it already can for unique kills, levels and plus |
 
 ### Chat

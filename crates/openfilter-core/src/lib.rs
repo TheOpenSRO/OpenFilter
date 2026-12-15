@@ -18,6 +18,8 @@
 //!   another filter's logic plugs in here and gets every frame.
 //! - [`automation::Automations`] decides when a rule (when this happens,
 //!   do that) fires, and for whom.
+//! - [`reward::Earnings`] counts who has played long enough for silk per
+//!   hour.
 //! - [`records::Records`] remembers each account's addresses, PCs and
 //!   characters, and finds the accounts that share them.
 //! - [`schedule::Schedule`] decides when planned operations are due: rules
@@ -40,6 +42,7 @@ pub mod net;
 pub mod opensro;
 pub mod policy;
 pub mod records;
+pub mod reward;
 pub mod schedule;
 
 pub use openfilter_wire as wire;

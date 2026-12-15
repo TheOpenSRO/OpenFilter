@@ -13,6 +13,7 @@ mod control;
 mod edit;
 mod eventlog;
 mod packs;
+mod rewards;
 mod schedule;
 mod serverenv;
 
@@ -413,6 +414,15 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
         hub.subscribe(),
         until_stopped(stopped.clone()),
     ));
+    let rewarder = rewards::Rewarder::new(
+        Arc::clone(&hub),
+        config.control().ok().flatten(),
+        config.silk_per_hour.clone(),
+    );
+    tasks.spawn(rewards::run(
+        Arc::clone(&rewarder),
+        until_stopped(stopped.clone()),
+    ));
 
     // Validated at load, as above.
     for alert in config.alerts().unwrap_or_default() {
@@ -435,6 +445,7 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
             api::Workers {
                 scheduler: Arc::clone(&scheduler),
                 automator: Arc::clone(&automator),
+                rewarder: Arc::clone(&rewarder),
             },
         );
         let router = admin.router();

@@ -1215,7 +1215,8 @@ function messageDialog(characters) {
   });
 }
 
-function newAutomation() {  ask({
+function newAutomation() {
+  ask({
     title: 'New automation',
     text: 'Start from one of these and change what you like, or from nothing.',
     ok: 'Next',
@@ -1987,7 +1988,8 @@ const SETTINGS = [
     { name: 'gate.max_connections', label: 'Connections open at once', kind: 'n' },
     { name: 'gate.max_per_ip', label: 'Connections from one address', kind: 'n0' },
     { name: 'gate.shared', label: 'Shared addresses (net cafes, schools)', kind: 'list', hint: 'One address or range a line. Each is held to the shared limits below instead of the usual ones; a range is still counted address by address.' },
-    { name: 'gate.shared_max_per_ip', label: 'Connections from one shared address', kind: 'n0' },    { name: 'gate.connect_rate', label: 'How fast one address may connect', kind: 'rate', unit: 'connections' },
+    { name: 'gate.shared_max_per_ip', label: 'Connections from one shared address', kind: 'n0' },
+    { name: 'gate.connect_rate', label: 'How fast one address may connect', kind: 'rate', unit: 'connections' },
     { name: 'gate.allow', label: 'Addresses the limits and bans never apply to', kind: 'list', hint: 'One address or range a line, like 203.0.113.10 or 198.51.100.0/24.' },
     { name: 'gate.deny', label: 'Addresses never let in', kind: 'list', hint: 'One address or range a line.' },
   ] },
@@ -2026,6 +2028,14 @@ const SETTINGS = [
     { name: 'gm.accounts', label: 'The only accounts that may send GM commands', kind: 'list', hint: 'One account a line. Empty: the game server alone decides.' },
     { name: 'gm.blocked_commands', label: 'Commands nobody may send', kind: 'list', hint: 'One command a line, with or without the slash.' },
   ] },
+  { title: 'Silk per hour', text: 'Paid through the game server ([control]) to accounts with a character in the game, every so many minutes in a row. Leaving starts the count again, and so does a restart of the filter.', items: [
+    { name: 'silk_per_hour.amount', label: 'Silk each time', kind: 'n0', none: 'off' },
+    { name: 'silk_per_hour.balance', label: 'Paid as', kind: 'choice', choices: [['silk', 'silk'], ['gift', 'gift silk'], ['point', 'silk points']] },
+    { name: 'silk_per_hour.every_minutes', label: 'Minutes in the game for each payment', kind: 'n' },
+    { name: 'silk_per_hour.min_level', label: 'Lowest level that earns', kind: 'n0', none: 'any' },
+    { name: 'silk_per_hour.one_per', label: 'Several accounts on one PC or address', kind: 'choice', choices: [['device', 'only one earns per PC'], ['address', 'only one earns per address'], ['account', 'each account earns']] },
+    { name: 'silk_per_hour.bots', label: 'Characters running a declared bot earn too', kind: 'yes' },
+  ] },
 ];
 
 function settingValue(r) {
@@ -2034,7 +2044,7 @@ function settingValue(r) {
   switch (r.kind) {
     case 'yes': return v ? 'yes' : 'no';
     case 'n': return num(v);
-    case 'n0': return v ? num(v) : none('no limit');
+    case 'n0': return v ? num(v) : none(r.none || 'no limit');
     case 'opt': return v === null || v === undefined ? none(r.none) : num(v);
     case 'rate':
       return v ? num(v.burst) + ' at once, then ' + v.per_second + ' a second' : none('no limit');
@@ -2077,7 +2087,7 @@ function settingDialog(r) {
       break;
     case 'n':
     case 'n0':
-      fields = [{ name: 'value', label: r.label, value: String(v || 0), hint: r.kind === 'n0' ? '0 for no limit.' : '' }];
+      fields = [{ name: 'value', label: r.label, value: String(v || 0), hint: r.kind === 'n0' ? '0 for ' + (r.none || 'no limit') + '.' : '' }];
       run = (f) => send(one(whole(f.value, 'It')));
       break;
     case 'opt':
@@ -2361,7 +2371,14 @@ function describe(e) {
       parts = gameParts(e, who);
       break;
     }
-    case 'server_control':      kind = 'staff'; tag = ['server', e.refused ? 'bad' : 'warn'];
+    case 'silk_per_hour':
+      kind = 'game'; tag = ['silk', e.failed.length ? 'warn' : 'dim'];
+      parts = ['Silk per hour paid ' + num(e.amount) + ' ' + (SILK_KINDS[e.balance] || e.balance) + ' to ' + num(e.paid) + (e.paid === 1 ? ' account' : ' accounts')
+        + (e.accounts.length ? ': ' + e.accounts.slice(0, 8).join(', ') + (e.paid > 8 ? ' and ' + num(e.paid - 8) + ' more' : '') : '')
+        + (e.failed.length ? '; not paid: ' + e.failed.join('; ') : '')];
+      break;
+    case 'server_control':
+      kind = 'staff'; tag = ['server', e.refused ? 'bad' : 'warn'];
       bad = !!e.refused;
       parts = [who(e.by), ' asked the game server: ', { m: e.detail }, e.refused ? ' – refused: ' + e.refused : ''];
       break;

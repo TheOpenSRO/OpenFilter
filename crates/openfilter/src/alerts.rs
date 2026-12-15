@@ -24,7 +24,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::broadcast::Receiver;
 
 /// Every kind of event there is, by the name the API gives it.
-pub const KNOWN_EVENTS: [&str; 31] = [
+pub const KNOWN_EVENTS: [&str; 32] = [
     "session_opened",
     "session_closed",
     "rejected",
@@ -55,6 +55,7 @@ pub const KNOWN_EVENTS: [&str; 31] = [
     "automation_changed",
     "server",
     "game",
+    "silk_per_hour",
     "server_control",
 ];
 
@@ -552,6 +553,16 @@ pub fn sentence(e: &Value) -> String {
             )
         }
         "game" => game_sentence(e),
+        "silk_per_hour" => format!(
+            "Silk per hour: {} paid {} {}{}",
+            e["paid"],
+            e["amount"],
+            s(&e["balance"]),
+            match e["failed"].as_array() {
+                Some(f) if !f.is_empty() => format!(", {} could not be", f.len()),
+                _ => String::new(),
+            }
+        ),
         "scheduled" => format!(
             "Schedule: {} {}{}",
             s(&e["name"]),
@@ -800,6 +811,12 @@ mod tests {
         assert_eq!(
             sentence(&server),
             "Game server: Shark kicked (kick) by gm:GM_One: afk"
+        );
+        let paid = json!({"type": "silk_per_hour", "accounts": ["bob"], "paid": 2, "amount": 10,
+                          "balance": "gift", "failed": ["amy: not found"]});
+        assert_eq!(
+            sentence(&paid),
+            "Silk per hour: 2 paid 10 gift, 1 could not be"
         );
         let kill = json!({"type": "game", "kind": "pvp_kill", "code": "free_pvp",
                           "killer": {"character": "Aria"}, "victim": {"character": "Bram"}});

@@ -17,7 +17,7 @@ use serde_json::Value;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value as Toml};
 
 /// The settings the API may change, as `section.key`.
-pub const EDITABLE: [&str; 34] = [
+pub const EDITABLE: [&str; 40] = [
     "gate.max_connections",
     "gate.max_per_ip",
     "gate.shared",
@@ -52,6 +52,12 @@ pub const EDITABLE: [&str; 34] = [
     "gm.log",
     "gm.accounts",
     "gm.blocked_commands",
+    "silk_per_hour.amount",
+    "silk_per_hour.balance",
+    "silk_per_hour.every_minutes",
+    "silk_per_hour.min_level",
+    "silk_per_hour.one_per",
+    "silk_per_hour.bots",
 ];
 
 /// Whole tables that may be taken out (never set as one): doing so turns the

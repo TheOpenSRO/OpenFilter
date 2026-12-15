@@ -99,6 +99,9 @@ pub struct Config {
     pub game: Option<toml::Value>,
     /// The game server's control API (omit: the filter does not use it).
     pub control: Option<ControlSection>,
+    /// Silk paid for time in the game (amount 0: off).
+    #[serde(default)]
+    pub silk_per_hour: openfilter_core::reward::SilkPerHour,
     /// Webhooks that chosen events are posted to.
     #[serde(default, rename = "alert")]
     pub alerts: Vec<AlertSection>,
@@ -1101,6 +1104,15 @@ impl Config {
     /// that does not stop the filter.
     pub fn validate(&self) -> Result<Vec<String>, ConfigError> {
         let mut warnings = Vec::new();
+        self.silk_per_hour
+            .validate()
+            .map_err(|why| ConfigError(format!("[silk_per_hour] {why}")))?;
+        if self.silk_per_hour.on() && self.control.is_none() {
+            warnings.push(
+                "[silk_per_hour] pays through the game server's control API: without [control] nobody is paid"
+                    .to_string(),
+            );
+        }
         if self.listeners.is_empty() {
             return err("no [[listener]]: the filter would listen for nothing");
         }
@@ -1629,6 +1641,20 @@ strikes = 0
         let accounts = cafe.accounts().unwrap();
         assert_eq!(accounts.shared.len(), 1);
         assert_eq!(accounts.shared_max_per_ip, 10);
+        let silk =
+            with("[silk_per_hour]\namount = 5\nbalance = \"gift\"\none_per = \"address\"").unwrap();
+        assert_eq!(silk.silk_per_hour.amount, 5);
+        assert_eq!(silk.silk_per_hour.every_minutes, 60);
+        assert!(silk
+            .validate()
+            .unwrap()
+            .iter()
+            .any(|w| w.contains("[silk_per_hour]")));
+        assert!(with("[silk_per_hour]\nevery_minutes = 0")
+            .unwrap()
+            .validate()
+            .is_err());
+        assert!(with("[silk_per_hour]\nevry_minutes = 5").is_err());
         assert!(with("[gate]\nshared = [\"0.0.0.0/0\"]")
             .unwrap()
             .gate()

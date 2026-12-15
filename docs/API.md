@@ -270,7 +270,10 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"device": "a0b1c2d3e4f5", "m
   `503`: `[control]` is not set, or the token file cannot be read. The
   server's own `401` is never passed on: it is about the filter's token, not
   yours.
-- `/status` says whether it is set: `"control": true`.
+- `/status` says whether it is set: `"control": true`. It also says how silk
+  per hour stands: `"silk_per_hour": {"on", "rule", "earning"}`, where `on`
+  needs both an amount and `[control]`, and `earning` is how many accounts
+  are counting toward a payment.
 
 ### `PUT /maintenance`
 
@@ -497,7 +500,9 @@ level gained), `kicked`, `maintenance` (turned on or off: `on`, `by`,
 `name`, `step`, which is `warned`, `started`, `ended`, `missed`, `conflict`
 or `failed`, and `detail`), `schedule_changed` (an operator planned, stopped
 or removed one: `by`, `change`, `id`, `name`), `automation` and
-`automation_changed` (see `/automations`). `seq` rises by one
+`automation_changed` (see `/automations`), `silk_per_hour` (a round of
+payments: `accounts` paid, at most 100 named, `paid` counting them all,
+`amount`, `balance`, and `failed`, each with why). `seq` rises by one
 per event; pass the last one seen as `after` to continue. The history keeps the
 most recent 2,000. An event never carries a password or a token, and no payload but one: the
 line of a `gm_command`.
