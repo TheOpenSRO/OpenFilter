@@ -177,7 +177,7 @@ continue. Nothing is kept unless `[chat] log = true`, and private channels
 (`whisper`, `party`, `guild`, `union`, `academy`) only with `log_private = true`
 as well; `logging` says which is on. `channel` is one of those or `all`,
 `global`, `stall`, `notice`, `other`. `refused` is why the chat rules dropped
-the line (`chat_muted`, `chat_word`, `chat_length`), or `null` when it went on
+the line (`chat_muted`, `chat_word`, `chat_length`, `chat_link`, `chat_repeat`), or `null` when it went on
 to the server: the server may still have refused it for its own reasons. The
 text is cut at 512 characters. The last 5,000 lines are kept in memory; with
 `[log] chat_file` they are also appended to a file, as the events are.

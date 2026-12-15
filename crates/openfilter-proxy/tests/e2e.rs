@@ -1060,6 +1060,72 @@ fn chat_payload(kind: u8, target: &str, text: &str) -> Vec<u8> {
 }
 
 #[tokio::test]
+async fn repeated_lines_and_web_addresses_are_dropped() {
+    let rig = rig(Policy::default()).await;
+    rig.hub.set_chat(ChatConfig {
+        log: true,
+        repeat: Some(openfilter_core::chat::Repeat {
+            limit: 2,
+            window_secs: 600,
+        }),
+        block_links: true,
+        allowed_links: vec!["example.org".into()],
+        ..ChatConfig::default()
+    });
+    let mut c = Client::connect(rig.addr).await;
+    c.send(OP_LOGIN, &login_payload("Pain", "hunter2")).await;
+    c.recv().await.unwrap();
+    for text in [
+        "WTS sword",
+        "wts SWORD",
+        "WTS sword",
+        "cheap silk at silkshop.com",
+        "rules are on example.org/rules",
+        "WTS bow",
+    ] {
+        c.send(OP_CHAT_SEND, &chat_payload(0x01, "", text)).await;
+    }
+    c.send(ECHO, &[1]).await;
+    assert_eq!(c.recv().await.unwrap().opcode(), ECHO_REPLY);
+
+    let lines = rig.hub.recent_chat(10);
+    let refused: Vec<_> = lines.iter().map(|l| l.refused).collect();
+    assert_eq!(
+        refused,
+        [
+            None,
+            None,
+            Some("chat_repeat"),
+            Some("chat_link"),
+            None,
+            None
+        ],
+        "{lines:?}"
+    );
+    let sent = rig.upstream.received.lock().unwrap().clone();
+    let count = |text: &str| {
+        sent.windows(text.len())
+            .filter(|w| *w == text.as_bytes())
+            .count()
+    };
+    assert_eq!(count("WTS sword"), 1);
+    assert_eq!(count("wts SWORD"), 1);
+    assert_eq!(count("silkshop.com"), 0);
+    assert_eq!(count("example.org/rules"), 1);
+    assert_eq!(count("WTS bow"), 1);
+
+    // Another connection has its own count of the same line.
+    let mut d = Client::connect(rig.addr).await;
+    d.send(OP_LOGIN, &login_payload("Konan", "hunter2")).await;
+    d.recv().await.unwrap();
+    d.send(OP_CHAT_SEND, &chat_payload(0x01, "", "WTS sword"))
+        .await;
+    d.send(ECHO, &[1]).await;
+    assert_eq!(d.recv().await.unwrap().opcode(), ECHO_REPLY);
+    assert_eq!(rig.hub.recent_chat(1)[0].refused, None);
+}
+
+#[tokio::test]
 async fn chat_is_logged_filtered_and_muted_by_character() {
     let rig = rig(Policy::default()).await;
     rig.hub.set_chat(ChatConfig {

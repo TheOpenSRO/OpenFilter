@@ -131,6 +131,13 @@ ban_secs = 900
 # blocked_words = ["gold4sale", "cheap silk"]
 # The most characters a line may have (0: no limit of the filter's).
 # max_chars = 200
+# The same line from one connection goes through at most `limit` times in
+# `window_secs` seconds; more are dropped. Compared without regard to case or
+# spaces.
+# repeat = { limit = 3, window_secs = 60 }
+# Drop a line that holds a web address, except for the sites named.
+# block_links = true
+# allowed_links = ["example.org"]
 # To limit how fast a player may chat, add [[opcode]] rules for 0x00A5 (chat)
 # and 0x00A8 (global chat) with a `rate`.
 

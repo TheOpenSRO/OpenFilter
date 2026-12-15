@@ -130,6 +130,8 @@ const REASONS = {
   chat_muted: 'muted',
   chat_word: 'a blocked word',
   chat_length: 'too long',
+  chat_link: 'a web address',
+  chat_repeat: 'said too often',
   account_sessions: 'the account is already logged in',
   address_accounts: 'too many accounts from the address',
   maintenance: 'maintenance',
@@ -1338,6 +1340,9 @@ const SETTINGS = [
     { name: 'chat.log_private', label: 'Keep whispers, party and guild chat too', kind: 'yes' },
     { name: 'chat.blocked_words', label: 'Words a line may not contain', kind: 'list', hint: 'One word or phrase a line. A line with one is dropped.' },
     { name: 'chat.max_chars', label: 'Longest line, in characters', kind: 'n0' },
+    { name: 'chat.repeat', label: 'The same line, over and over', kind: 'trio', plain: true, words: ['times', 'then the line is dropped'] },
+    { name: 'chat.block_links', label: 'Drop lines with a web address', kind: 'yes' },
+    { name: 'chat.allowed_links', label: 'Sites that may be named all the same', kind: 'list', hint: 'One site a line, like example.org. It covers what is under it too. No http://, no path.' },
   ] },
   { title: 'GM console', items: [
     { name: 'gm.log', label: 'Note every GM command in Activity', kind: 'yes' },
@@ -1364,6 +1369,7 @@ function settingValue(r) {
     }
     case 'trio':
       if (!v) return none('off');
+      if (r.plain) return num(v.limit) + ' ' + r.words[0] + ' in ' + span(v.window_secs) + ', ' + r.words[1];
       return num(v.limit) + ' ' + r.words[0] + ' in ' + span(v.window_secs) + ' ' + r.words[1]
         + (v.ban_secs ? ' for ' + span(v.ban_secs) : r.name === 'strikes' ? ', with no ban' : ' (no ban: only counted)');
     default: return String(v);
@@ -1430,8 +1436,10 @@ function settingDialog(r) {
         { name: 'window', label: 'Within, in seconds', value: v ? String(v.window_secs) : '', showIf: (f) => f.on === 'on' },
         { name: 'ban', label: ban, value: v ? String(v.ban_secs || 0) : '0', showIf: (f) => f.on === 'on', hint: '0 for no ban.' },
       ];
+      if (r.plain) fields.pop();
       run = (f) => {
         if (f.on === 'off') return send(null, [r.name]);
+        if (r.plain) return send(one({ limit: whole(f.limit, 'How many'), window_secs: whole(f.window, 'Within') }));
         const rule = { limit: whole(f.limit, 'How many'), window_secs: whole(f.window, 'Within'), ban_secs: whole(f.ban, 'The ban') };
         if (r.name !== 'strikes') return send(one(rule));
         return send({ 'strikes.limit': rule.limit, 'strikes.window_secs': rule.window_secs, 'strikes.ban_secs': rule.ban_secs });

@@ -12,7 +12,7 @@ use openfilter_core::accounts::{
     account_key, AccountBan, Accounts, AccountsConfig, LoginRefusal, Maintenance,
 };
 use openfilter_core::bucket::{Rate, TokenBucket};
-use openfilter_core::chat::{Channel, ChatConfig, ChatRules, Mute, MuteKind};
+use openfilter_core::chat::{Channel, ChatConfig, ChatMemory, ChatRules, Mute, MuteKind};
 use openfilter_core::event::Event;
 use openfilter_core::gate::{Ban, GateConfig, Gatekeeper, Reject};
 use openfilter_core::gm::GmConfig;
@@ -118,6 +118,8 @@ pub(crate) struct SessionShared {
     pub kicked_by: Mutex<Option<String>>,
     /// The character in the world on it.
     pub character: Mutex<Option<String>>,
+    /// The lines it sent lately, for the chat rule against repeats.
+    pub chat_memory: Mutex<ChatMemory>,
     /// The tag of the device id its client sent before logging in.
     pub device: Mutex<Option<String>>,
     /// The kind of bot the server has accepted on it.
@@ -423,8 +425,15 @@ impl Hub {
         let channel = Channel::of(line.kind);
         let (verdict, logged) = {
             let rules = lock(&self.chat);
+            let mut memory = lock(&shared.chat_memory);
             (
-                rules.check(account.as_deref(), character.as_deref(), line, unix_now()),
+                rules.check(
+                    account.as_deref(),
+                    character.as_deref(),
+                    line,
+                    &mut memory,
+                    unix_now(),
+                ),
                 rules.logged(channel),
             )
         };
@@ -691,6 +700,7 @@ impl Hub {
             kick: Notify::new(),
             kicked_by: Mutex::new(None),
             character: Mutex::new(None),
+            chat_memory: Mutex::new(ChatMemory::default()),
             device: Mutex::new(None),
             bot: Mutex::new(None),
         });

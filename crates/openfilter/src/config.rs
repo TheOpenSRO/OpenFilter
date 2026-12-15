@@ -281,6 +281,26 @@ pub struct ChatSection {
     /// The most characters a line may have (0: no limit of the filter's).
     #[serde(default)]
     pub max_chars: usize,
+    /// How often one connection may send the same line: a line sent more
+    /// than `limit` times within `window_secs` is dropped.
+    pub repeat: Option<RepeatSection>,
+    /// Drop a line that holds a web address.
+    #[serde(default)]
+    pub block_links: bool,
+    /// Sites a line may name all the same, like `example.org`: the site and
+    /// what is under it.
+    #[serde(default)]
+    pub allowed_links: Vec<String>,
+}
+
+/// `[chat] repeat`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepeatSection {
+    /// Times the same line goes through within the window.
+    pub limit: u32,
+    /// The window, in seconds.
+    pub window_secs: u64,
 }
 
 /// `[gm]`: a second lock on the GM console, in front of the server's own.
@@ -758,6 +778,16 @@ impl Config {
             log_private: self.chat.log_private,
             blocked_words: self.chat.blocked_words.clone(),
             max_chars: self.chat.max_chars,
+            repeat: self
+                .chat
+                .repeat
+                .as_ref()
+                .map(|r| openfilter_core::chat::Repeat {
+                    limit: r.limit,
+                    window_secs: r.window_secs,
+                }),
+            block_links: self.chat.block_links,
+            allowed_links: self.chat.allowed_links.clone(),
         };
         chat.validate()
             .map_err(|why| ConfigError(format!("[chat]: {why}")))?;
