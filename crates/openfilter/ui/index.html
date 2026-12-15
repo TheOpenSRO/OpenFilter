@@ -7,101 +7,177 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header>
-  <h1>OpenFilter</h1>
-  <span id="who" class="muted"></span>
-  <button id="signout" type="button" hidden>Sign out</button>
-</header>
 
 <section id="signin" hidden>
-  <h2>Sign in</h2>
-  <p>Paste an API token. <code>openfilter token</code> makes one. It is kept for this browser tab only.</p>
-  <form id="signin-form">
-    <input id="token" type="password" autocomplete="off" placeholder="of_..." required>
-    <button type="submit">Sign in</button>
-  </form>
-  <p id="signin-error" class="error"></p>
+  <div class="signin-box">
+    <p class="wordmark">Open<b>Filter</b></p>
+    <p>Paste an API token to manage this filter. <code>openfilter token</code> makes one. It is kept for this browser tab only.</p>
+    <form id="signin-form">
+      <label for="token">Token</label>
+      <input id="token" type="password" autocomplete="off" placeholder="of_..." required>
+      <button type="submit" class="primary">Sign in</button>
+    </form>
+    <p id="signin-error" class="bad"></p>
+  </div>
 </section>
 
-<main id="panel" hidden>
-  <nav id="tabs">
-    <button type="button" data-tab="overview">Overview</button>
-    <button type="button" data-tab="sessions">Sessions</button>
-    <button type="button" data-tab="bans">Bans</button>
-    <button type="button" data-tab="events">Events</button>
-    <button type="button" data-tab="opcodes">Opcodes</button>
-    <button type="button" data-tab="packs">Packs</button>
-    <button type="button" data-tab="config">Configuration</button>
-  </nav>
-  <p id="notice" class="error"></p>
-
-  <section id="tab-overview" class="tab">
-    <div id="stats" class="cards"></div>
-    <h2>Maintenance</h2>
-    <p id="maintenance-state" class="muted"></p>
-    <p class="muted">While it is on, players' logins are refused with the game's "server under inspection" message. The accounts in <code>maintenance_accounts</code> and the addresses in the gate's allow list still log in.</p>
-    <div class="row admin-only">
-      <input id="maintenance-note" placeholder="Note for the other operators" maxlength="200">
-      <button id="maintenance-on" type="button">Turn on</button>
-      <button id="maintenance-kick" type="button">Turn on and disconnect players</button>
-      <button id="maintenance-off" type="button">Turn off</button>
+<div id="shell" hidden>
+  <aside id="rail">
+    <p class="wordmark">Open<b>Filter</b></p>
+    <nav id="nav">
+      <button type="button" data-page="overview">Overview</button>
+      <button type="button" data-page="players">Players <span id="nav-players" class="count"></span></button>
+      <button type="button" data-page="bans">Bans <span id="nav-bans" class="count"></span></button>
+      <button type="button" data-page="activity">Activity</button>
+      <button type="button" data-page="traffic">Traffic</button>
+      <button type="button" data-page="packs">Client packs</button>
+      <button type="button" data-page="settings">Settings</button>
+    </nav>
+    <div id="rail-foot">
+      <span id="who"></span>
+      <button id="signout" type="button" class="link">Sign out</button>
+      <span id="version" class="dim"></span>
     </div>
-    <h2>Listeners</h2>
-    <div id="listeners"></div>
-    <h2>Refused at the door</h2>
-    <div id="rejected"></div>
-    <h2>Violations</h2>
-    <div id="violations"></div>
-  </section>
+  </aside>
 
-  <section id="tab-sessions" class="tab" hidden>
-    <div id="sessions"></div>
-    <h2>Accounts logged in</h2>
-    <div id="accounts"></div>
-  </section>
-
-  <section id="tab-bans" class="tab" hidden>
-    <form id="ban-form" class="row admin-only">
-      <input id="ban-target" placeholder="Address or range, e.g. 203.0.113.7 or 203.0.113.0/24" required>
-      <input id="ban-reason" placeholder="Reason">
-      <input id="ban-minutes" type="number" min="1" placeholder="Minutes (empty: until lifted)">
-      <button type="submit">Ban</button>
-    </form>
-    <h2>Addresses</h2>
-    <div id="bans"></div>
-    <h2>Accounts</h2>
-    <p class="muted">A banned account is refused at login and shown the reason. Names are matched without regard to case.</p>
-    <form id="account-ban-form" class="row admin-only">
-      <input id="account-ban-name" placeholder="Account name" maxlength="64" required>
-      <input id="account-ban-reason" placeholder="Reason (the player sees it)">
-      <input id="account-ban-minutes" type="number" min="1" placeholder="Minutes (empty: until lifted)">
-      <button type="submit">Ban account</button>
-    </form>
-    <div id="account-bans"></div>
-  </section>
-
-  <section id="tab-events" class="tab" hidden>
-    <div id="events"></div>
-  </section>
-
-  <section id="tab-opcodes" class="tab" hidden>
-    <p class="muted">Every opcode seen since the filter started. Use it to write rules from what your server's traffic really is.</p>
-    <div id="opcodes"></div>
-  </section>
-
-  <section id="tab-packs" class="tab" hidden>
-    <p class="muted">The packs named to every client, lowest layer first. Changing the folder takes a restart of the filter.</p>
-    <div id="packs"></div>
-  </section>
-
-  <section id="tab-config" class="tab" hidden>
-    <div class="row admin-only">
-      <button id="reload" type="button">Reload the configuration file</button>
-      <span id="reload-result" class="muted"></span>
+  <main>
+    <div id="statusline">
+      <span id="state-dot" class="dot"></span>
+      <span id="state-text">Connecting</span>
+      <span id="state-facts" class="dim"></span>
+      <span id="stale" class="bad" hidden>Not updating</span>
     </div>
-    <pre id="config"></pre>
-  </section>
-</main>
+    <div id="maintenance-banner" hidden>
+      <b>Maintenance is on.</b> <span id="maintenance-banner-text"></span>
+    </div>
+
+    <section id="page-overview" class="page">
+      <div id="figures" class="figures"></div>
+
+      <div class="block">
+        <div class="block-head">
+          <h2>Online</h2>
+          <div id="range" class="seg">
+            <button type="button" data-minutes="60">1 h</button>
+            <button type="button" data-minutes="360">6 h</button>
+            <button type="button" data-minutes="1440">24 h</button>
+          </div>
+        </div>
+        <div id="chart-online" class="chart"></div>
+        <p class="legend"><span class="key key-a"></span>connections <span class="key key-b"></span>accounts logged in</p>
+        <div id="chart-trouble" class="chart chart-small"></div>
+        <p class="legend"><span class="key key-c"></span>refused at the door <span class="key key-d"></span>violations <span class="key key-e"></span>failed logins, each minute</p>
+      </div>
+
+      <div class="cols">
+        <div class="block">
+          <h2>Refused at the door</h2>
+          <div id="rejected"></div>
+        </div>
+        <div class="block">
+          <h2>Violations</h2>
+          <div id="violations"></div>
+        </div>
+      </div>
+
+      <div class="block">
+        <h2>Maintenance</h2>
+        <p id="maintenance-state"></p>
+        <p class="dim">While it is on, players who try to log in get the game's "server under inspection" message. Accounts in <code>maintenance_accounts</code> and addresses in the gate's allow list still get in. The game server keeps running.</p>
+        <div class="row admin-only">
+          <input id="maintenance-note" placeholder="Note for the other operators (players never see it)" maxlength="200">
+          <button id="maintenance-on" type="button">Turn on</button>
+          <button id="maintenance-kick" type="button" class="danger">Turn on and disconnect players</button>
+          <button id="maintenance-off" type="button" class="primary">Turn off</button>
+        </div>
+      </div>
+
+      <div class="block">
+        <h2>Listeners</h2>
+        <div id="listeners"></div>
+      </div>
+    </section>
+
+    <section id="page-players" class="page" hidden>
+      <div class="toolbar">
+        <div id="players-view" class="seg">
+          <button type="button" data-view="connections">Connections</button>
+          <button type="button" data-view="accounts">Accounts</button>
+        </div>
+        <input id="players-filter" type="search" placeholder="Filter by account or address">
+        <span id="players-count" class="dim"></span>
+      </div>
+      <div id="players"></div>
+    </section>
+
+    <section id="page-bans" class="page" hidden>
+      <div class="toolbar">
+        <div id="bans-view" class="seg">
+          <button type="button" data-view="addresses">Addresses</button>
+          <button type="button" data-view="accounts">Accounts</button>
+        </div>
+        <input id="bans-filter" type="search" placeholder="Filter">
+        <button id="new-ban" type="button" class="primary admin-only">New ban</button>
+      </div>
+      <p id="bans-help" class="dim"></p>
+      <div id="bans"></div>
+    </section>
+
+    <section id="page-activity" class="page" hidden>
+      <div class="toolbar">
+        <div id="activity-kinds" class="seg multi">
+          <button type="button" data-kind="door">Connections</button>
+          <button type="button" data-kind="login">Logins</button>
+          <button type="button" data-kind="trouble">Violations</button>
+          <button type="button" data-kind="ban">Bans</button>
+          <button type="button" data-kind="staff">Operators</button>
+        </div>
+        <input id="activity-filter" type="search" placeholder="Filter by account, address or word">
+        <button id="activity-pause" type="button">Pause</button>
+      </div>
+      <div id="activity" class="feed"></div>
+      <p class="dim">The most recent 2,000 events are kept in memory. Set <code>events_file</code> under <code>[log]</code> to keep all of them on disk.</p>
+    </section>
+
+    <section id="page-traffic" class="page" hidden>
+      <p class="dim">Every kind of message seen since the filter started, busiest first. A message your server never needs is a candidate for a rule.</p>
+      <div class="toolbar">
+        <input id="traffic-filter" type="search" placeholder="Filter by opcode or name">
+        <label class="check"><input id="traffic-refused" type="checkbox"> Only refused</label>
+      </div>
+      <div id="traffic"></div>
+    </section>
+
+    <section id="page-packs" class="page" hidden>
+      <p class="dim">The packs named to every client, lowest layer first. A client downloads the ones it lacks. Changing the folder takes a restart of the filter.</p>
+      <div id="packs"></div>
+    </section>
+
+    <section id="page-settings" class="page" hidden>
+      <div class="toolbar admin-only">
+        <button id="reload" type="button" class="primary">Reload the configuration file</button>
+        <span id="reload-result"></span>
+      </div>
+      <p class="dim">What is in force now. Edit the file on the server and reload; rules and limits apply at once, ports and the events file need a restart. Token hashes are never shown.</p>
+      <div id="settings"></div>
+    </section>
+  </main>
+</div>
+
+<dialog id="ask">
+  <form id="ask-form" method="dialog">
+    <h2 id="ask-title"></h2>
+    <p id="ask-text"></p>
+    <div id="ask-fields"></div>
+    <p id="ask-error" class="bad"></p>
+    <div class="row end">
+      <button id="ask-cancel" type="button">Cancel</button>
+      <button id="ask-ok" type="submit" class="primary"></button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toasts" aria-live="polite"></div>
 <script src="app.js"></script>
 </body>
 </html>

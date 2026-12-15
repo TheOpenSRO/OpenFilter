@@ -39,6 +39,7 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | GET | `/maintenance` | read | whether maintenance is on |
 | PUT | `/maintenance` | admin | turn maintenance on or off |
 | GET | `/metrics` | read | the counters in Prometheus' text format |
+| GET | `/history?minutes=<n>` | read | the last minutes, one sample each (at most a day) |
 | GET | `/opcodes` | read | per-opcode counts since start |
 | GET | `/events` | read | event history (`?after=<seq>&limit=<n>`, at most 1000) |
 | GET | `/events/stream` | read | events as they happen (Server-Sent Events) |
@@ -151,6 +152,20 @@ counters ending in `_total`. `rejected_total` and `violations_total` carry a
 `reason` label whose values are the filter's own reason names; nothing a
 player sent is ever a label. It needs a token like every other route: give
 the scraper a `read` token as its bearer token.
+
+### `GET /history`
+
+```json
+{"samples": [{"unix": 1797297540, "connections": 3, "accounts": 2,
+  "accepted": 4, "rejected": 0, "violations": 1, "logins": 2,
+  "login_failures": 0, "client_bytes": 5120, "server_bytes": 88000}]}
+```
+
+One sample a minute, oldest first. `connections` and `accounts` are as they
+stood when the minute ended; the rest is what happened during it
+(`login_failures` counts wrong passwords and logins the filter refused).
+`minutes` defaults to 60 and is held to 1 to 1440. The history is kept in
+memory: it starts when the filter does.
 
 ### `GET /events`
 

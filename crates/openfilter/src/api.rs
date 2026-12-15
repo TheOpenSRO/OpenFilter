@@ -242,6 +242,7 @@ impl Admin {
             .route("/accounts/{name}/sessions", delete(kick_account))
             .route("/maintenance", get(maintenance).put(set_maintenance))
             .route("/metrics", get(metrics))
+            .route("/history", get(history))
             .route("/opcodes", get(opcodes))
             .route("/events", get(events))
             .route("/events/stream", get(events_stream))
@@ -813,6 +814,20 @@ struct EventsQuery {
     limit: Option<usize>,
 }
 
+#[derive(Deserialize)]
+struct HistoryQuery {
+    /// How many minutes back.
+    minutes: Option<usize>,
+}
+
+/// The most minutes of history kept: a day.
+const MAX_HISTORY: usize = 24 * 60;
+
+async fn history(State(admin): State<Arc<Admin>>, Query(query): Query<HistoryQuery>) -> Response {
+    let minutes = query.minutes.unwrap_or(60).clamp(1, MAX_HISTORY);
+    Json(json!({ "samples": admin.hub.history(minutes) })).into_response()
+}
+
 async fn events(State(admin): State<Arc<Admin>>, Query(query): Query<EventsQuery>) -> Response {
     let limit = query.limit.unwrap_or(200).clamp(1, MAX_EVENTS);
     let list = match query.after {
@@ -1367,6 +1382,20 @@ role = "read"
         assert_eq!(status, StatusCode::FORBIDDEN);
         let (status, _, _) = call(&rig, kick(ADMIN)).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn history_is_listed_a_minute_a_sample() {
+        let rig = rig("history");
+        let (status, _, body) = call(&rig, get_as("/api/v1/history", READER)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["samples"], json!([]));
+        // A number out of range is brought into it, not refused.
+        let (status, _, body) = call(&rig, get_as("/api/v1/history?minutes=999999", READER)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body["samples"].is_array());
+        let (status, _, _) = call(&rig, get_as("/api/v1/history?minutes=x", READER)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]

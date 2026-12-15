@@ -21,6 +21,7 @@ use openfilter_core::policy::Policy;
 use serde::Serialize;
 use tokio::sync::{broadcast, Notify};
 
+use crate::history::{History, Sample};
 use crate::stats::{OpcodeCount, Stats, StatsSnapshot};
 use crate::store;
 
@@ -137,6 +138,7 @@ pub struct Hub {
     sessions: Mutex<HashMap<u64, Arc<SessionShared>>>,
     next_session: AtomicU64,
     pub(crate) stats: Stats,
+    history: Mutex<History>,
     events: Mutex<EventLog>,
     event_tx: broadcast::Sender<Stamped>,
     inspectors: RwLock<Vec<Arc<dyn InspectorFactory>>>,
@@ -225,6 +227,7 @@ impl Hub {
             sessions: Mutex::new(HashMap::new()),
             next_session: AtomicU64::new(1),
             stats: Stats::new(),
+            history: Mutex::new(History::default()),
             events: Mutex::new(EventLog {
                 next_seq: 1,
                 ring: VecDeque::with_capacity(EVENT_RING),
@@ -673,6 +676,8 @@ impl Hub {
     /// Housekeeping, called every few seconds by the program: forgets what
     /// has run out and writes the bans to disk when they have changed.
     pub fn housekeeping(&self) {
+        let stats = self.stats();
+        lock(&self.history).record(unix_now(), &stats);
         let expired = lock(&self.gate).sweep(self.now_ms(), unix_now());
         if !expired.is_empty() {
             self.bans_dirty.store(true, Ordering::Release);
@@ -734,6 +739,12 @@ impl Hub {
             accounts,
             self.started.elapsed().as_secs(),
         )
+    }
+
+    /// The last `minutes` minutes, one sample each, oldest first: at most a
+    /// day, and only since the filter started.
+    pub fn history(&self, minutes: usize) -> Vec<Sample> {
+        lock(&self.history).recent(minutes)
     }
 
     /// Every opcode seen, the busiest first.

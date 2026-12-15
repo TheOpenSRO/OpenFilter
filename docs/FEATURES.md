@@ -70,7 +70,8 @@ do, not how; nothing here was taken from their code.
 | Ban by character | PROPOSED | needs the character a connection selects, read from OpenSRO's lobby messages |
 | Event history and live stream | BUILT | `/events`, `/events/stream` |
 | Counters and per-opcode statistics | BUILT | |
-| Web panel | BUILT | |
+| A day of history, a sample a minute | BUILT | `/history`; in memory, so it starts with the filter |
+| Web panel | BUILT | overview with charts, players, bans, activity feed, traffic, packs, settings; no external resources |
 | REST API | BUILT | |
 | Reload without restart | BUILT | rules and limits; not sockets |
 | GM address whitelist | BUILT | `[[accounts.restricted]]`: the accounts named log in only from the addresses named |

@@ -6,12 +6,32 @@
 
 const API = 'api/v1';
 const KEY = 'openfilter.token';
+const SVG = 'http://www.w3.org/2000/svg';
+const EVERY_MS = 3000;
+
 let token = sessionStorage.getItem(KEY) || '';
 let role = 'read';
-let tab = 'overview';
+let page = 'overview';
 let timer = null;
+let busy = false;
+
+const state = {
+  status: null,
+  minutes: 60,
+  samples: [],
+  playersView: 'connections',
+  bansView: 'addresses',
+  kinds: { door: true, login: true, trouble: true, ban: true, staff: true },
+  events: [],
+  lastSeq: 0,
+  paused: false,
+  names: null,
+  sort: {},
+};
 
 const $ = (id) => document.getElementById(id);
+
+// ---------------------------------------------------------------- nodes
 
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -20,9 +40,102 @@ function el(tag, text, cls) {
   return node;
 }
 
+function svg(tag, attrs) {
+  const node = document.createElementNS(SVG, tag);
+  Object.keys(attrs || {}).forEach((k) => node.setAttribute(k, attrs[k]));
+  return node;
+}
+
 function clear(node) {
   while (node.firstChild) node.removeChild(node.firstChild);
+  return node;
 }
+
+function fill(id, node) {
+  clear($(id)).appendChild(node);
+}
+
+function button(label, onClick, cls) {
+  const b = el('button', label, cls);
+  b.type = 'button';
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+// --------------------------------------------------------------- words
+
+function num(n) {
+  return Number(n || 0).toLocaleString('en-US');
+}
+
+function bytes(n) {
+  n = Number(n || 0);
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i += 1; }
+  return (i === 0 ? String(n) : n.toFixed(n < 10 ? 2 : n < 100 ? 1 : 0)) + ' ' + units[i];
+}
+
+function span(secs) {
+  secs = Math.max(0, Math.floor(secs));
+  if (secs < 60) return secs + 's';
+  if (secs < 600) return Math.floor(secs / 60) + 'm ' + (secs % 60) + 's';
+  if (secs < 3600) return Math.floor(secs / 60) + 'm';
+  if (secs < 86400) return Math.floor(secs / 3600) + 'h ' + Math.floor((secs % 3600) / 60) + 'm';
+  return Math.floor(secs / 86400) + 'd ' + Math.floor((secs % 86400) / 3600) + 'h';
+}
+
+function nowUnix() {
+  return Math.floor(Date.now() / 1000);
+}
+
+function stamp(unix) {
+  return unix ? new Date(unix * 1000).toLocaleString() : '';
+}
+
+function clock(unix) {
+  const d = new Date(unix * 1000);
+  const two = (n) => String(n).padStart(2, '0');
+  return two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds());
+}
+
+function ago(unix) {
+  return unix ? span(nowUnix() - unix) + ' ago' : '';
+}
+
+function until(unix) {
+  if (!unix) return 'until lifted';
+  const left = unix - nowUnix();
+  return left <= 0 ? 'ending now' : 'in ' + span(left);
+}
+
+function hex(opcode) {
+  return '0x' + Number(opcode).toString(16).toUpperCase().padStart(4, '0');
+}
+
+const REASONS = {
+  banned: 'banned',
+  denied: 'on a block list',
+  full: 'the filter is full',
+  too_many_from_address: 'too many connections from the address',
+  connect_rate: 'connecting too fast',
+  account_banned: 'the account is banned',
+  account_address: 'not an address this account may use',
+  account_sessions: 'the account is already logged in',
+  address_accounts: 'too many accounts from the address',
+  maintenance: 'maintenance',
+  client_closed: 'the client left',
+  server_closed: 'the server closed it',
+  kicked: 'kicked',
+  shutdown: 'the filter stopped',
+  answered: 'answered by the filter',
+};
+
+function reason(code) {
+  return REASONS[code] || String(code || '').replace(/_/g, ' ');
+}
+
+// ----------------------------------------------------------------- api
 
 async function api(path, options) {
   const opts = options || {};
@@ -46,183 +159,776 @@ async function api(path, options) {
   return data;
 }
 
-function when(unix) {
-  if (!unix) return '';
-  return new Date(unix * 1000).toLocaleString();
+function toast(message, bad) {
+  const t = el('div', message, bad ? 'toast bad' : 'toast');
+  $('toasts').appendChild(t);
+  setTimeout(() => t.remove(), bad ? 7000 : 3500);
 }
 
-function show(value, key) {
-  if (value === null || value === undefined) return '';
-  if (typeof value === 'boolean') return value ? 'yes' : 'no';
-  if (key && /unix$/.test(key)) return when(value);
-  if (key === 'opcode' && typeof value === 'number') {
-    return '0x' + value.toString(16).toUpperCase().padStart(4, '0');
+// One question in a dialog. `fields` are inputs; `run` gets their values and
+// may throw, which is shown in the dialog without closing it.
+function ask(opts) {
+  const dialog = $('ask');
+  $('ask-title').textContent = opts.title;
+  $('ask-text').textContent = opts.text || '';
+  $('ask-text').hidden = !opts.text;
+  $('ask-error').textContent = '';
+  const ok = $('ask-ok');
+  ok.textContent = opts.ok || 'OK';
+  ok.className = opts.danger ? 'danger' : 'primary';
+  const holder = clear($('ask-fields'));
+  const inputs = {};
+  (opts.fields || []).forEach((f) => {
+    const label = el('label', f.label);
+    let input;
+    if (f.options) {
+      input = el('select');
+      f.options.forEach((o) => {
+        const option = el('option', o[1]);
+        option.value = o[0];
+        input.appendChild(option);
+      });
+    } else {
+      input = el('input');
+      input.type = f.type || 'text';
+      if (f.placeholder) input.placeholder = f.placeholder;
+      if (f.max) input.maxLength = f.max;
+      if (f.min) input.min = f.min;
+    }
+    if (f.value !== undefined) input.value = f.value;
+    if (f.required) input.required = true;
+    label.appendChild(input);
+    if (f.hint) label.appendChild(el('span', f.hint, 'hint'));
+    holder.appendChild(label);
+    inputs[f.name] = input;
+    if (f.showIf) {
+      const sync = () => { label.hidden = !f.showIf(read()); };
+      holder.addEventListener('change', sync);
+      setTimeout(sync, 0);
+    }
+  });
+  function read() {
+    const values = {};
+    Object.keys(inputs).forEach((k) => { values[k] = inputs[k].value.trim(); });
+    return values;
   }
-  if (typeof value === 'object') return JSON.stringify(value);
-  return String(value);
+  const form = $('ask-form');
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    ok.disabled = true;
+    try {
+      await opts.run(read());
+      dialog.close();
+      refresh();
+    } catch (err) {
+      if (err.message === 'signed out') dialog.close();
+      else $('ask-error').textContent = err.message;
+    } finally {
+      ok.disabled = false;
+    }
+  };
+  $('ask-cancel').onclick = () => dialog.close();
+  dialog.showModal();
 }
 
-// A table of objects: one column per key, in the order first seen.
-function table(rows, actions) {
-  if (!rows || rows.length === 0) return el('p', 'Nothing to show.', 'muted');
-  const keys = [];
-  rows.forEach((row) => Object.keys(row).forEach((k) => {
-    if (keys.indexOf(k) < 0) keys.push(k);
-  }));
-  const t = el('table');
+// --------------------------------------------------------------- tables
+
+// columns: { label, get(row) -> sortable value, show(row) -> text or node,
+//            cls }. `acts(row, td)` adds buttons.
+function grid(id, columns, rows, opts) {
+  opts = opts || {};
+  if (!rows.length) return el('p', opts.none || 'Nothing here.', 'none');
+  const sort = state.sort[id] || opts.sort;
+  if (sort) {
+    const column = columns[sort.i];
+    if (column && column.get) {
+      rows = rows.slice().sort((x, y) => {
+        const a = column.get(x);
+        const b = column.get(y);
+        const order = typeof a === 'number' && typeof b === 'number'
+          ? a - b
+          : String(a).localeCompare(String(b), undefined, { numeric: true });
+        return sort.down ? -order : order;
+      });
+    }
+  }
+  const table = el('table');
   const head = el('tr');
-  keys.forEach((k) => head.appendChild(el('th', k.replace(/_/g, ' '))));
-  if (actions) head.appendChild(el('th', ''));
-  t.appendChild(head);
+  columns.forEach((c, i) => {
+    const th = el('th', c.label, c.cls === 'num' ? 'num' : '');
+    if (c.get) {
+      th.classList.add('sortable');
+      if (sort && sort.i === i) {
+        th.classList.add('sorted');
+        th.textContent = c.label + (sort.down ? ' ↓' : ' ↑');
+      }
+      th.addEventListener('click', () => {
+        const was = state.sort[id] || opts.sort;
+        state.sort[id] = { i: i, down: was && was.i === i ? !was.down : c.cls === 'num' };
+        refresh();
+      });
+    }
+    head.appendChild(th);
+  });
+  if (opts.acts) head.appendChild(el('th', ''));
+  const thead = el('thead');
+  thead.appendChild(head);
+  table.appendChild(thead);
+  const body = el('tbody');
   rows.forEach((row) => {
     const tr = el('tr');
-    keys.forEach((k) => tr.appendChild(el('td', show(row[k], k))));
-    if (actions) {
-      const td = el('td');
-      actions(row, td);
+    columns.forEach((c) => {
+      const td = el('td', null, c.cls || '');
+      const shown = c.show ? c.show(row) : c.get(row);
+      if (shown instanceof Node) td.appendChild(shown);
+      else td.textContent = shown === null || shown === undefined ? '' : String(shown);
+      if (c.title) td.title = c.title(row);
+      tr.appendChild(td);
+    });
+    if (opts.acts) {
+      const td = el('td', null, 'acts');
+      opts.acts(row, td);
       tr.appendChild(td);
     }
-    t.appendChild(tr);
+    body.appendChild(tr);
   });
-  return t;
+  table.appendChild(body);
+  const wrap = el('div', null, 'table-wrap');
+  wrap.appendChild(table);
+  return wrap;
 }
 
-function fill(id, node) {
-  const target = $(id);
-  clear(target);
-  target.appendChild(node);
+function matches(needle, parts) {
+  if (!needle) return true;
+  needle = needle.toLowerCase();
+  return parts.some((p) => p !== null && p !== undefined && String(p).toLowerCase().indexOf(needle) >= 0);
 }
 
-function counts(map) {
-  const rows = Object.keys(map || {})
-    .filter((k) => map[k] > 0)
-    .map((k) => ({ reason: k.replace(/_/g, ' '), count: map[k] }));
-  return table(rows);
+function tally(map) {
+  const keys = Object.keys(map || {}).filter((k) => map[k] > 0).sort((a, b) => map[b] - map[a]);
+  if (!keys.length) return el('p', 'None since the filter started.', 'none');
+  const top = map[keys[0]];
+  const box = el('div', null, 'tally');
+  keys.forEach((k) => {
+    box.appendChild(el('span', reason(k)));
+    const bar = el('span', null, 'bar');
+    const inner = el('i');
+    inner.style.width = Math.max(1, Math.round((map[k] / top) * 100)) + '%';
+    bar.appendChild(inner);
+    box.appendChild(bar);
+    box.appendChild(el('span', num(map[k]), 'n'));
+  });
+  return box;
 }
 
-function button(label, onClick) {
-  const b = el('button', label);
-  b.type = 'button';
-  b.addEventListener('click', onClick);
-  return b;
-}
+// --------------------------------------------------------------- charts
 
-function notice(message) {
-  $('notice').textContent = message || '';
-}
-
-const views = {
-  async overview() {
-    const s = await api('/status');
-    const cards = $('stats');
-    clear(cards);
-    Object.keys(s.stats).forEach((k) => {
-      const v = s.stats[k];
-      if (typeof v === 'object') return;
-      const card = el('div', null, 'card');
-      card.appendChild(el('div', v, 'value'));
-      card.appendChild(el('div', k.replace(/_/g, ' '), 'muted'));
-      cards.appendChild(card);
+// Brings the samples down to at most `most` buckets: the highest of each
+// gauge and the sum of each count.
+function buckets(samples, most) {
+  const size = Math.max(1, Math.ceil(samples.length / most));
+  const out = [];
+  for (let i = 0; i < samples.length; i += size) {
+    const part = samples.slice(i, i + size);
+    const b = { unix: part[0].unix, to: part[part.length - 1].unix + 60 };
+    ['connections', 'accounts'].forEach((k) => {
+      b[k] = Math.max.apply(null, part.map((s) => s[k]));
     });
+    ['rejected', 'violations', 'login_failures'].forEach((k) => {
+      b[k] = part.reduce((sum, s) => sum + s[k], 0);
+    });
+    out.push(b);
+  }
+  return out;
+}
+
+function hhmm(unix) {
+  const d = new Date(unix * 1000);
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+
+function niceTop(n) {
+  if (n <= 4) return 4;
+  const power = Math.pow(10, Math.floor(Math.log10(n)));
+  const lead = n / power;
+  return (lead <= 1 ? 1 : lead <= 2 ? 2 : lead <= 5 ? 5 : 10) * power;
+}
+
+// Draws into `box`. `draw(g, x, y, data, w, h)` adds the marks; `read(b)` is
+// the line shown when the pointer is over bucket `b`.
+function chart(box, data, top, draw, read) {
+  clear(box);
+  if (data.length < 2) {
+    box.appendChild(el('div', 'The history starts when the filter does: a line appears after two minutes.', 'empty'));
+    return;
+  }
+  const w = Math.max(200, box.clientWidth);
+  const h = Math.max(50, box.clientHeight);
+  const left = 34;
+  const bottom = 16;
+  const pw = w - left;
+  const ph = h - bottom - 4;
+  top = niceTop(top);
+  const root = svg('svg', { width: w, height: h, role: 'img' });
+  const x = (i) => left + (data.length === 1 ? 0 : (i / (data.length - 1)) * pw);
+  const y = (v) => 4 + ph - (v / top) * ph;
+  [0, 0.5, 1].forEach((f) => {
+    const gy = Math.round(y(top * f)) + 0.5;
+    root.appendChild(svg('line', { x1: left, x2: w, y1: gy, y2: gy, class: 'grid' }));
+    const label = svg('text', { x: left - 6, y: gy + 3, 'text-anchor': 'end', class: 'axis' });
+    label.textContent = num(Math.round(top * f));
+    root.appendChild(label);
+  });
+  const ticks = Math.min(6, data.length);
+  for (let t = 0; t < ticks; t += 1) {
+    const i = Math.round((t / (ticks - 1)) * (data.length - 1));
+    const label = svg('text', {
+      x: x(i), y: h - 3, class: 'axis',
+      'text-anchor': t === 0 ? 'start' : t === ticks - 1 ? 'end' : 'middle',
+    });
+    label.textContent = hhmm(data[i].unix);
+    root.appendChild(label);
+  }
+  draw(root, x, y, data, pw, ph);
+  const cursor = svg('line', { y1: 4, y2: 4 + ph, class: 'cursor', visibility: 'hidden' });
+  root.appendChild(cursor);
+  const readout = el('div', '', 'readout');
+  root.addEventListener('mousemove', (e) => {
+    const rect = root.getBoundingClientRect();
+    const f = Math.min(1, Math.max(0, (e.clientX - rect.left - left) / pw));
+    const i = Math.round(f * (data.length - 1));
+    cursor.setAttribute('x1', x(i));
+    cursor.setAttribute('x2', x(i));
+    cursor.setAttribute('visibility', 'visible');
+    readout.textContent = hhmm(data[i].unix) + '  ' + read(data[i]);
+  });
+  root.addEventListener('mouseleave', () => {
+    cursor.setAttribute('visibility', 'hidden');
+    readout.textContent = '';
+  });
+  box.appendChild(root);
+  box.appendChild(readout);
+}
+
+function stepLine(root, x, y, data, key, cls) {
+  let d = '';
+  data.forEach((b, i) => {
+    d += i === 0 ? 'M' + x(i) + ' ' + y(b[key]) : 'H' + x(i) + 'V' + y(b[key]);
+  });
+  root.appendChild(svg('path', { d: d, class: cls }));
+}
+
+function drawCharts() {
+  const online = buckets(state.samples, 240);
+  const topOnline = Math.max.apply(null, [1].concat(online.map((b) => Math.max(b.connections, b.accounts))));
+  chart($('chart-online'), online, topOnline, (root, x, y, data) => {
+    stepLine(root, x, y, data, 'connections', 'line-a');
+    stepLine(root, x, y, data, 'accounts', 'line-b');
+  }, (b) => b.connections + ' connections, ' + b.accounts + ' accounts');
+
+  const trouble = buckets(state.samples, 120);
+  const topTrouble = Math.max.apply(null, [1].concat(trouble.map((b) => b.rejected + b.violations + b.login_failures)));
+  chart($('chart-trouble'), trouble, topTrouble, (root, x, y, data, pw) => {
+    const width = Math.max(1, pw / data.length - 1);
+    data.forEach((b, i) => {
+      let base = 0;
+      [['rejected', 'bar-c'], ['violations', 'bar-d'], ['login_failures', 'bar-e']].forEach((part) => {
+        const v = b[part[0]];
+        if (!v) return;
+        const y1 = y(base + v);
+        root.appendChild(svg('rect', {
+          x: x(i) - width / 2, y: y1, width: width, height: Math.max(1, y(base) - y1), class: part[1],
+        }));
+        base += v;
+      });
+    });
+  }, (b) => b.rejected + ' refused, ' + b.violations + ' violations, ' + b.login_failures + ' failed logins');
+}
+
+// ---------------------------------------------------------------- pages
+
+function figure(label, value, unit, sub, bad) {
+  const f = el('div', null, 'figure');
+  f.appendChild(el('div', label, 'l'));
+  const n = el('div', value, bad ? 'n bad' : 'n');
+  if (unit) n.appendChild(el('small', unit));
+  f.appendChild(n);
+  f.appendChild(el('div', sub || ' ', 's'));
+  return f;
+}
+
+function sum(map) {
+  return Object.keys(map || {}).reduce((total, k) => total + map[k], 0);
+}
+
+function banDialog(kind, target) {
+  ask({
+    title: 'New ban',
+    ok: 'Ban',
+    danger: true,
+    fields: [
+      { name: 'kind', label: 'Ban', value: kind, options: [['address', 'An address or range'], ['account', 'An account']] },
+      {
+        name: 'target', label: 'Who', value: target || '', required: true,
+        placeholder: '203.0.113.7, 203.0.113.0/24, or an account name',
+      },
+      {
+        name: 'reason', label: 'Reason', placeholder: 'e.g. botting', max: 200,
+        hint: 'A banned account is shown this when it tries to log in.',
+      },
+      {
+        name: 'length', label: 'For', value: '0',
+        options: [['60', '1 hour'], ['1440', '1 day'], ['10080', '7 days'], ['43200', '30 days'], ['0', 'Until lifted'], ['custom', 'Another length']],
+      },
+      { name: 'minutes', label: 'Minutes', type: 'number', min: 1, showIf: (v) => v.length === 'custom' },
+    ],
+    run: async (v) => {
+      const minutes = v.length === 'custom' ? parseInt(v.minutes, 10) : parseInt(v.length, 10);
+      if (v.length === 'custom' && !(minutes > 0)) throw new Error('Give the number of minutes.');
+      const body = { reason: v.reason };
+      if (minutes > 0) body.duration_secs = minutes * 60;
+      if (v.kind === 'account') {
+        body.account = v.target;
+        await api('/account-bans', { method: 'POST', body: body });
+      } else {
+        body.target = v.target;
+        await api('/bans', { method: 'POST', body: body });
+      }
+      toast(v.target + ' is banned.');
+    },
+  });
+}
+
+function confirmThen(title, text, ok, run) {
+  ask({ title: title, text: text, ok: ok, danger: true, run: run });
+}
+
+const pages = {
+  async overview() {
+    const s = state.status;
+    const st = s.stats;
+    const figures = clear($('figures'));
+    figures.appendChild(figure('Online', num(st.connections), '', num(st.addresses) + ' addresses'));
+    figures.appendChild(figure('Logged in', num(st.accounts), '', 'accounts'));
+    figures.appendChild(figure('Let in', num(st.accepted), '', 'since start'));
+    figures.appendChild(figure('Turned away', num(sum(st.rejected)), '', 'at the door'));
+    figures.appendChild(figure('Violations', num(sum(st.violations)), '', num(st.refused_frames) + ' frames refused'));
+    figures.appendChild(figure('Logins', num(st.logins), '', num(st.login_failures) + ' wrong, ' + num(st.login_refusals) + ' refused'));
+    const up = bytes(st.client_bytes).split(' ');
+    figures.appendChild(figure('From players', up[0], up[1], bytes(st.server_bytes) + ' to players'));
+    if (st.upstream_failures > 0) {
+      figures.appendChild(figure('Server unreachable', num(st.upstream_failures), '', 'connections lost to it', true));
+    }
+
+    const h = await api('/history?minutes=' + state.minutes);
+    state.samples = h.samples;
+    drawCharts();
+
+    fill('rejected', tally(st.rejected));
+    fill('violations', tally(st.violations));
+
     const m = s.maintenance;
     $('maintenance-state').textContent = m
-      ? 'On since ' + when(m.since_unix) + ', turned on by ' + m.by + (m.note ? ': ' + m.note : '') + '.'
-      : 'Off.';
-    $('maintenance-on').disabled = !!m;
-    $('maintenance-kick').disabled = !!m;
-    $('maintenance-off').disabled = !m;
-    fill('listeners', table(s.listeners));
-    fill('rejected', counts(s.stats.rejected));
-    fill('violations', counts(s.stats.violations));
+      ? 'On for ' + span(nowUnix() - m.since_unix) + ', turned on by ' + m.by + (m.note ? ': "' + m.note + '"' : '') + '.'
+      : 'Off. Players can log in.';
+    $('maintenance-on').hidden = !!m;
+    $('maintenance-kick').hidden = !!m;
+    $('maintenance-note').hidden = !!m;
+    $('maintenance-off').hidden = !m;
+
+    fill('listeners', grid('listeners', [
+      { label: 'Name', get: (r) => r.name },
+      { label: 'Listens on', get: (r) => r.bind, cls: 'mono' },
+      { label: 'Server', get: (r) => r.upstream, cls: 'mono' },
+      { label: 'Reads', get: (r) => (r.mode === 'opensro' ? 'game messages' : 'nothing (relay only)') },
+      { label: 'Passes the player’s address on', get: (r) => (r.proxy_header ? 'yes' : 'no') },
+    ], s.listeners));
   },
-  async sessions() {
+
+  async players() {
+    const needle = $('players-filter').value.trim();
+    if (state.playersView === 'accounts') {
+      const a = await api('/accounts');
+      const rows = a.accounts.filter((r) => matches(needle, [r.account].concat(r.addresses)));
+      $('players-count').textContent = rows.length + ' of ' + a.accounts.length;
+      fill('players', grid('accounts', [
+        { label: 'Account', get: (r) => r.account },
+        { label: 'Connections', get: (r) => r.sessions.length, cls: 'num' },
+        { label: 'From', get: (r) => r.addresses.join(', '), cls: 'mono' },
+      ], rows, {
+        none: 'Nobody is logged in.',
+        acts: role === 'admin' ? (r, td) => {
+          td.appendChild(button('Kick', () => confirmThen(
+            'Kick ' + r.account + '?', 'Every connection logged in as this account is ended. It can log in again.', 'Kick',
+            async () => { await api('/accounts/' + encodeURIComponent(r.account) + '/sessions', { method: 'DELETE' }); toast(r.account + ' was kicked.'); }
+          ), 'small'));
+          td.appendChild(button('Ban…', () => banDialog('account', r.account), 'small danger'));
+        } : null,
+      }));
+      return;
+    }
     const s = await api('/sessions');
-    fill('sessions', table(s.sessions, role === 'admin' ? (row, td) => {
-      td.appendChild(button('Kick', async () => {
-        await act(() => api('/sessions/' + row.id, { method: 'DELETE' }));
-      }));
-      if (row.ip) {
-        td.appendChild(button('Ban address', async () => {
-          await act(() => api('/bans', {
-            method: 'POST',
-            body: { target: row.ip, reason: 'banned from the panel' },
-          }));
-        }));
-      }
-      if (row.username) {
-        td.appendChild(button('Ban account', async () => {
-          await act(() => api('/account-bans', {
-            method: 'POST',
-            body: { account: row.username, reason: 'banned from the panel' },
-          }));
-        }));
-      }
-    } : null));
-    const a = await api('/accounts');
-    fill('accounts', table(a.accounts, role === 'admin' ? (row, td) => {
-      td.appendChild(button('Kick', async () => {
-        await act(() => api('/accounts/' + encodeURIComponent(row.account) + '/sessions', { method: 'DELETE' }));
-      }));
-    } : null));
+    const rows = s.sessions.filter((r) => matches(needle, [r.username, r.ip, r.listener, '#' + r.id]));
+    $('players-count').textContent = rows.length + ' of ' + s.sessions.length;
+    fill('players', grid('sessions', [
+      { label: '#', get: (r) => r.id, cls: 'num' },
+      {
+        label: 'Account', get: (r) => r.username || '',
+        show: (r) => (r.username ? r.username : el('span', r.authenticated ? 'logged in' : 'not logged in', 'dim')),
+      },
+      { label: 'Address', get: (r) => r.ip, cls: 'mono' },
+      { label: 'Connected', get: (r) => -r.opened_unix, show: (r) => span(nowUnix() - r.opened_unix), title: (r) => stamp(r.opened_unix) },
+      { label: 'Sent', get: (r) => r.client_bytes, show: (r) => bytes(r.client_bytes), cls: 'num', title: (r) => num(r.client_frames) + ' frames' },
+      { label: 'Received', get: (r) => r.server_bytes, show: (r) => bytes(r.server_bytes), cls: 'num', title: (r) => num(r.server_frames) + ' frames' },
+      {
+        label: 'Violations', get: (r) => r.violations, cls: 'num',
+        show: (r) => (r.violations ? el('span', num(r.violations), 'bad') : '0'),
+      },
+    ], rows, {
+      none: 'No connections.',
+      sort: { i: 0, down: true },
+      acts: role === 'admin' ? (r, td) => {
+        td.appendChild(button('Kick', () => confirmThen(
+          'End connection #' + r.id + '?', (r.username || r.ip) + ' is disconnected and can connect again.', 'Kick',
+          async () => { await api('/sessions/' + r.id, { method: 'DELETE' }); toast('Connection #' + r.id + ' was ended.'); }
+        ), 'small'));
+        td.appendChild(button('Ban…', () => banDialog(r.username ? 'account' : 'address', r.username || r.ip), 'small danger'));
+      } : null,
+    }));
   },
+
   async bans() {
-    const s = await api('/bans');
-    fill('bans', table(s.bans, role === 'admin' ? (row, td) => {
-      td.appendChild(button('Lift', async () => {
-        await act(() => api('/bans?target=' + encodeURIComponent(row.target), { method: 'DELETE' }));
-      }));
-    } : null));
-    const a = await api('/account-bans');
-    fill('account-bans', table(a.bans, role === 'admin' ? (row, td) => {
-      td.appendChild(button('Lift', async () => {
-        await act(() => api('/account-bans?account=' + encodeURIComponent(row.account), { method: 'DELETE' }));
-      }));
-    } : null));
+    const needle = $('bans-filter').value.trim();
+    const accounts = state.bansView === 'accounts';
+    $('bans-help').textContent = accounts
+      ? 'A banned account is refused at login and shown the reason and when the ban ends. Names are matched without regard to case.'
+      : 'A banned address or range is refused before a byte is read. Addresses in the gate’s allow list are never refused.';
+    const got = await api(accounts ? '/account-bans' : '/bans');
+    const who = (r) => (accounts ? r.account : r.target);
+    const rows = got.bans.filter((r) => matches(needle, [who(r), r.reason, r.by]));
+    fill('bans', grid('bans-' + state.bansView, [
+      { label: accounts ? 'Account' : 'Address', get: who, cls: accounts ? '' : 'mono' },
+      { label: 'Reason', get: (r) => r.reason, cls: 'wrap' },
+      {
+        label: 'By', get: (r) => r.by,
+        show: (r) => (r.by === 'auto' ? el('span', 'automatic', 'tag dim') : r.by),
+      },
+      { label: 'Placed', get: (r) => -r.created_unix, show: (r) => ago(r.created_unix), title: (r) => stamp(r.created_unix) },
+      {
+        label: 'Ends', get: (r) => r.expires_unix || Number.MAX_SAFE_INTEGER,
+        show: (r) => until(r.expires_unix), title: (r) => stamp(r.expires_unix),
+      },
+    ], rows, {
+      none: 'No bans.',
+      acts: role === 'admin' ? (r, td) => {
+        td.appendChild(button('Lift', () => confirmThen(
+          'Lift the ban on ' + who(r) + '?', '', 'Lift',
+          async () => {
+            await api(accounts
+              ? '/account-bans?account=' + encodeURIComponent(r.account)
+              : '/bans?target=' + encodeURIComponent(r.target), { method: 'DELETE' });
+            toast('The ban on ' + who(r) + ' was lifted.');
+          }
+        ), 'small'));
+      } : null,
+    }));
   },
-  async events() {
-    const s = await api('/events?limit=300');
-    fill('events', table(s.events.slice().reverse()));
+
+  async activity() {
+    if (!state.paused) {
+      const got = state.lastSeq
+        ? await api('/events?after=' + state.lastSeq + '&limit=1000')
+        : await api('/events?limit=600');
+      if (got.events.length) {
+        state.events = state.events.concat(got.events).slice(-2000);
+        state.lastSeq = state.events[state.events.length - 1].seq;
+      }
+    }
+    const needle = $('activity-filter').value.trim();
+    const feed = el('div');
+    let shown = 0;
+    for (let i = state.events.length - 1; i >= 0 && shown < 400; i -= 1) {
+      const line = describe(state.events[i]);
+      if (!state.kinds[line.kind]) continue;
+      if (!matches(needle, [line.text])) continue;
+      feed.appendChild(line.node);
+      shown += 1;
+    }
+    if (!shown) feed.appendChild(el('p', 'Nothing matches.', 'none'));
+    clear($('activity')).appendChild(feed);
   },
-  async opcodes() {
-    const s = await api('/opcodes');
-    fill('opcodes', table(s.opcodes));
+
+  async traffic() {
+    if (!state.names) {
+      state.names = Object.assign({}, KNOWN);
+      try {
+        const c = await api('/config');
+        (c.config.opcode || []).forEach((rule) => {
+          const code = typeof rule.opcode === 'string' ? parseInt(rule.opcode, 16) : rule.opcode;
+          if (rule.name && Number.isFinite(code)) state.names[code] = rule.name;
+        });
+      } catch (e) { /* the names are a nicety */ }
+    }
+    const got = await api('/opcodes');
+    const needle = $('traffic-filter').value.trim();
+    const only = $('traffic-refused').checked;
+    const rows = got.opcodes.filter((r) => (!only || r.refused > 0)
+      && matches(needle, [r.hex, state.names[r.opcode]]));
+    fill('traffic', grid('traffic', [
+      { label: 'Opcode', get: (r) => r.opcode, show: (r) => r.hex, cls: 'mono' },
+      { label: 'Name', get: (r) => state.names[r.opcode] || '', show: (r) => state.names[r.opcode] || el('span', 'not named', 'dim') },
+      { label: 'From players', get: (r) => r.from_client, show: (r) => num(r.from_client), cls: 'num' },
+      { label: 'From the server', get: (r) => r.from_server, show: (r) => num(r.from_server), cls: 'num' },
+      {
+        label: 'Refused', get: (r) => r.refused, cls: 'num',
+        show: (r) => (r.refused ? el('span', num(r.refused), 'bad') : '0'),
+      },
+    ], rows, { none: 'No messages yet.' }));
   },
+
   async packs() {
-    const s = await api('/packs');
-    fill('packs', table(s.packs));
+    const got = await api('/packs');
+    fill('packs', grid('packs', [
+      { label: 'Layer', get: (r) => got.packs.indexOf(r) + 1, cls: 'num' },
+      { label: 'File', get: (r) => r.name },
+      { label: 'Size', get: (r) => r.size, show: (r) => bytes(r.size), cls: 'num' },
+      { label: 'SHA-256', get: (r) => r.sha256, cls: 'mono wrap' },
+    ], got.packs, { none: 'No packs. Add a [packs] table to the configuration to give clients your own assets.' }));
   },
-  async config() {
-    const s = await api('/config');
-    $('config').textContent = JSON.stringify(s.config, null, 2);
+
+  async settings() {
+    const got = await api('/config');
+    const box = el('div');
+    Object.keys(got.config).forEach((name) => {
+      const value = got.config[name];
+      if (value === null || value === undefined) return;
+      const group = el('div', null, 'settings-group');
+      group.appendChild(el('h2', '[' + name + ']'));
+      group.appendChild(setting(value));
+      box.appendChild(group);
+    });
+    clear($('settings')).appendChild(box);
   },
 };
 
-async function act(what) {
-  try {
-    notice('');
-    await what();
-    await refresh();
-  } catch (e) {
-    if (e.message !== 'signed out') notice(e.message);
+const KNOWN = {
+  0x0001: 'login (older clients)',
+  0x0002: 'login result (older clients)',
+  0x0006: 'theme',
+  0x0008: 'server status',
+  0x000A: 'pack list',
+  0x6102: 'login',
+  0xA102: 'login result',
+  0x7007: 'character list request',
+  0xB007: 'character list',
+};
+
+function scalar(v) {
+  if (typeof v === 'boolean') return v ? 'yes' : 'no';
+  if (Array.isArray(v)) return v.length ? v.map(scalar).join(', ') : '(none)';
+  if (v !== null && typeof v === 'object') {
+    return Object.keys(v).map((k) => k.replace(/_/g, ' ') + ' ' + scalar(v[k])).join(', ');
   }
+  return v === null || v === undefined || v === '' ? '(not set)' : String(v);
+}
+
+function isPlain(v) {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+function setting(value) {
+  if (Array.isArray(value)) {
+    if (!value.length) return el('p', '(none)', 'none');
+    if (!value.every(isPlain)) return el('p', scalar(value), 'mono');
+    const keys = [];
+    value.forEach((row) => Object.keys(row).forEach((k) => { if (keys.indexOf(k) < 0) keys.push(k); }));
+    return grid('', keys.map((k) => ({
+      label: k.replace(/_/g, ' '),
+      show: (r) => (k === 'opcode' && typeof r[k] === 'number' ? hex(r[k]) : r[k] === undefined || r[k] === null ? '' : scalar(r[k])),
+      cls: 'mono',
+    })), value);
+  }
+  if (!isPlain(value)) return el('p', scalar(value), 'mono');
+  const wrap = el('div');
+  const kv = el('div', null, 'kv');
+  const later = [];
+  Object.keys(value).forEach((k) => {
+    const v = value[k];
+    const big = (Array.isArray(v) && v.length && v.every(isPlain))
+      || (isPlain(v) && Object.keys(v).some((x) => v[x] !== null && typeof v[x] === 'object'));
+    if (big) { later.push(k); return; }
+    kv.appendChild(el('div', k.replace(/_/g, ' '), 'k'));
+    kv.appendChild(el('div', scalar(v), 'v'));
+  });
+  if (kv.firstChild) wrap.appendChild(kv);
+  later.forEach((k) => {
+    const sub = el('div', null, 'settings-sub');
+    sub.appendChild(el('h2', k.replace(/_/g, ' ')));
+    sub.appendChild(setting(value[k]));
+    wrap.appendChild(sub);
+  });
+  return wrap;
+}
+
+// One event as a line of the feed.
+function describe(e) {
+  const who = (name) => ({ b: name || 'someone' });
+  const from = (ip) => ({ m: ip });
+  let kind = 'door';
+  let tag = ['', 'dim'];
+  let parts = [e.type];
+  let bad = false;
+  switch (e.type) {
+    case 'session_opened':
+      tag = ['open', 'dim'];
+      parts = ['Connection #' + e.session + ' from ', from(e.ip)];
+      break;
+    case 'session_closed':
+      tag = ['close', 'dim'];
+      parts = ['Connection #' + e.session + ' from ', from(e.ip), ' ended after ' + span(e.seconds) + ': ' + reason(e.reason)];
+      break;
+    case 'rejected':
+      tag = ['refused', 'warn'];
+      parts = ['Turned away ', from(e.ip), ': ' + reason(e.reason)];
+      break;
+    case 'violation':
+      kind = 'trouble'; tag = ['violation', 'bad']; bad = true;
+      parts = [who(e.username || e.ip), ' sent ' + hex(e.opcode) + ': ' + reason(e.inspector || e.reason)
+        + (e.action === 'disconnect' ? ', disconnected' : ', dropped')];
+      break;
+    case 'login':
+      kind = 'login'; tag = ['login', 'good'];
+      parts = [who(e.username), ' logged in from ', from(e.ip)];
+      break;
+    case 'login_failed':
+      kind = 'login'; tag = ['wrong', 'warn'];
+      parts = ['Wrong name or password for ', who(e.username), ' from ', from(e.ip)];
+      break;
+    case 'login_refused':
+      kind = 'login'; tag = ['refused', 'warn'];
+      parts = [who(e.username), ' was refused at login from ', from(e.ip), ': ' + reason(e.reason)];
+      break;
+    case 'banned':
+      kind = 'ban'; tag = ['ban', 'bad'];
+      parts = [from(e.ban.target), ' banned by ' + e.ban.by + ' ' + until(e.ban.expires_unix).replace(/^in /, 'for ')
+        + (e.ban.reason ? ': ' + e.ban.reason : '')];
+      break;
+    case 'account_banned':
+      kind = 'ban'; tag = ['ban', 'bad'];
+      parts = ['Account ', who(e.ban.account), ' banned by ' + e.ban.by + ' ' + until(e.ban.expires_unix).replace(/^in /, 'for ')
+        + (e.ban.reason ? ': ' + e.ban.reason : '')];
+      break;
+    case 'unbanned':
+      kind = 'ban'; tag = ['lifted', 'good'];
+      parts = ['Ban on ', from(e.target), ' lifted by ' + e.by];
+      break;
+    case 'account_unbanned':
+      kind = 'ban'; tag = ['lifted', 'good'];
+      parts = ['Ban on account ', who(e.account), ' lifted by ' + e.by];
+      break;
+    case 'ban_expired':
+      kind = 'ban'; tag = ['expired', 'dim'];
+      parts = ['Ban on ', from(e.target), ' ran out'];
+      break;
+    case 'account_ban_expired':
+      kind = 'ban'; tag = ['expired', 'dim'];
+      parts = ['Ban on account ', who(e.account), ' ran out'];
+      break;
+    case 'kicked':
+      kind = 'staff'; tag = ['kick', 'warn'];
+      parts = ['Connection #' + e.session + ' kicked by ' + e.by];
+      break;
+    case 'maintenance':
+      kind = 'staff'; tag = ['maint.', 'warn'];
+      parts = ['Maintenance turned ' + (e.on ? 'on' : 'off') + ' by ' + e.by
+        + (e.kicked ? ', ' + e.kicked + ' disconnected' : '')];
+      break;
+    case 'reloaded':
+      kind = 'staff'; tag = ['reload', 'dim'];
+      parts = ['Configuration reloaded by ' + e.by];
+      break;
+    default:
+      kind = 'staff';
+  }
+  const node = el('div', null, bad ? 'line bad' : 'line');
+  const t = el('span', clock(e.unix), 't');
+  t.title = stamp(e.unix);
+  node.appendChild(t);
+  const cell = el('span', null, 'tagcell');
+  cell.appendChild(el('span', tag[0], 'tag ' + tag[1]));
+  node.appendChild(cell);
+  const what = el('span', null, 'what');
+  let text = '';
+  parts.forEach((p) => {
+    if (typeof p === 'string') { what.appendChild(document.createTextNode(p)); text += p; }
+    else if (p.b !== undefined) { what.appendChild(el('b', p.b)); text += p.b; }
+    else { what.appendChild(el('span', p.m, 'mono')); text += p.m; }
+  });
+  node.appendChild(what);
+  return { kind: kind, node: node, text: text };
+}
+
+// ---------------------------------------------------------------- frame
+
+function frame(s) {
+  state.status = s;
+  const m = s.maintenance;
+  $('state-dot').className = 'dot ' + (m ? 'warn' : 'good');
+  $('state-text').textContent = m ? 'Maintenance' : 'Running';
+  $('state-facts').textContent = num(s.stats.connections) + ' online · ' + num(s.stats.accounts)
+    + ' logged in · up ' + span(s.stats.uptime_secs);
+  $('maintenance-banner').hidden = !m;
+  if (m) {
+    $('maintenance-banner-text').textContent = 'Players cannot log in. Turned on by ' + m.by + ' '
+      + ago(m.since_unix) + (m.note ? ': "' + m.note + '"' : '.');
+  }
+  $('nav-players').textContent = s.stats.connections ? num(s.stats.connections) : '';
+  const bans = s.bans + s.account_bans;
+  $('nav-bans').textContent = bans ? num(bans) : '';
+  $('version').textContent = 'v' + s.version;
 }
 
 async function refresh() {
+  if (busy || !token) return;
+  busy = true;
   try {
-    await views[tab]();
-    notice('');
+    frame(await api('/status'));
+    await pages[page]();
+    $('stale').hidden = true;
   } catch (e) {
-    if (e.message !== 'signed out') notice(e.message);
+    if (e.message !== 'signed out') {
+      $('stale').hidden = false;
+      $('stale').textContent = 'Not updating: ' + e.message;
+      $('state-dot').className = 'dot bad';
+    }
+  } finally {
+    busy = false;
   }
 }
 
-function select(name) {
-  tab = name;
-  document.querySelectorAll('.tab').forEach((s) => { s.hidden = s.id !== 'tab-' + name; });
-  document.querySelectorAll('#tabs button').forEach((b) => {
-    b.classList.toggle('active', b.dataset.tab === name);
-  });
+function go(name) {
+  page = name;
+  document.querySelectorAll('.page').forEach((s) => { s.hidden = s.id !== 'page-' + name; });
+  document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.page === name));
+  if (wantedPage() !== name) history.replaceState(null, '', '#/' + name);
   refresh();
+}
+
+// The page the address names. The slash keeps the browser from scrolling to
+// an element whose id happens to be a page's name.
+function wantedPage() {
+  return location.hash.replace(/^#\/?/, '');
+}
+
+function segment(id, attr, current, pick) {
+  const buttons = document.querySelectorAll('#' + id + ' button');
+  const mark = (value) => buttons.forEach((b) => b.classList.toggle('on', b.dataset[attr] === String(value)));
+  buttons.forEach((b) => b.addEventListener('click', () => {
+    mark(b.dataset[attr]);
+    pick(b.dataset[attr]);
+    refresh();
+  }));
+  mark(current);
 }
 
 function signOut(message) {
@@ -230,11 +936,13 @@ function signOut(message) {
   sessionStorage.removeItem(KEY);
   if (timer) clearInterval(timer);
   timer = null;
-  $('panel').hidden = true;
-  $('signout').hidden = true;
-  $('who').textContent = '';
+  if ($('ask').open) $('ask').close();
+  $('shell').hidden = true;
   $('signin').hidden = false;
   $('signin-error').textContent = message || '';
+  state.events = [];
+  state.lastSeq = 0;
+  state.names = null;
 }
 
 async function signIn() {
@@ -247,18 +955,61 @@ async function signIn() {
   }
   role = me.role;
   sessionStorage.setItem(KEY, token);
-  $('who').textContent = me.name + ' (' + me.role + ')';
+  $('who').textContent = me.name + (me.role === 'admin' ? '' : ' (read only)');
   $('signin').hidden = true;
-  $('signout').hidden = false;
-  $('panel').hidden = false;
+  $('shell').hidden = false;
   document.querySelectorAll('.admin-only').forEach((n) => { n.hidden = role !== 'admin'; });
-  select(tab);
-  timer = setInterval(() => { if (tab !== 'config') refresh(); }, 3000);
+  const wanted = wantedPage();
+  go(pages[wanted] ? wanted : page);
+  timer = setInterval(() => {
+    if (document.hidden || $('ask').open || page === 'settings') return;
+    refresh();
+  }, EVERY_MS);
 }
 
-document.querySelectorAll('#tabs button').forEach((b) => {
-  b.addEventListener('click', () => select(b.dataset.tab));
+// --------------------------------------------------------------- wiring
+
+document.querySelectorAll('#nav button').forEach((b) => {
+  b.addEventListener('click', () => go(b.dataset.page));
 });
+
+window.addEventListener('hashchange', () => {
+  const wanted = wantedPage();
+  if (token && pages[wanted] && wanted !== page) go(wanted);
+});
+
+segment('range', 'minutes', state.minutes, (v) => { state.minutes = parseInt(v, 10); });
+segment('players-view', 'view', state.playersView, (v) => { state.playersView = v; });
+segment('bans-view', 'view', state.bansView, (v) => { state.bansView = v; });
+
+document.querySelectorAll('#activity-kinds button').forEach((b) => {
+  b.classList.add('on');
+  b.addEventListener('click', () => {
+    state.kinds[b.dataset.kind] = !state.kinds[b.dataset.kind];
+    b.classList.toggle('on', state.kinds[b.dataset.kind]);
+    refresh();
+  });
+});
+
+['players-filter', 'bans-filter', 'activity-filter', 'traffic-filter'].forEach((id) => {
+  $(id).addEventListener('input', refresh);
+});
+$('traffic-refused').addEventListener('change', refresh);
+
+$('activity-pause').addEventListener('click', () => {
+  state.paused = !state.paused;
+  $('activity-pause').textContent = state.paused ? 'Resume' : 'Pause';
+});
+
+$('new-ban').addEventListener('click', () => banDialog(state.bansView === 'accounts' ? 'account' : 'address', ''));
+
+let resizing = null;
+window.addEventListener('resize', () => {
+  clearTimeout(resizing);
+  resizing = setTimeout(() => { if (page === 'overview' && token) drawCharts(); }, 150);
+});
+
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 
 $('signin-form').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -269,55 +1020,35 @@ $('signin-form').addEventListener('submit', (e) => {
 
 $('signout').addEventListener('click', () => signOut(''));
 
-$('ban-form').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const body = { target: $('ban-target').value.trim(), reason: $('ban-reason').value.trim() };
-  const minutes = parseInt($('ban-minutes').value, 10);
-  if (minutes > 0) body.duration_secs = minutes * 60;
-  act(async () => {
-    await api('/bans', { method: 'POST', body: body });
-    $('ban-form').reset();
-  });
-});
-
-function maintenance(on, kick) {
-  act(async () => {
-    await api('/maintenance', {
-      method: 'PUT',
-      body: { on: on, kick: kick, note: on ? $('maintenance-note').value.trim() : '' },
-    });
-    $('maintenance-note').value = '';
-  });
+async function maintenance(on, kick) {
+  const body = { on: on, kick: kick, note: on ? $('maintenance-note').value.trim() : '' };
+  const got = await api('/maintenance', { method: 'PUT', body: body });
+  $('maintenance-note').value = '';
+  toast(on
+    ? 'Maintenance is on.' + (kick ? ' ' + got.kicked + ' disconnected.' : '')
+    : 'Maintenance is off. Players can log in.');
 }
 
-$('maintenance-on').addEventListener('click', () => maintenance(true, false));
-$('maintenance-kick').addEventListener('click', () => maintenance(true, true));
-$('maintenance-off').addEventListener('click', () => maintenance(false, false));
+function attempt(what) {
+  what().then(refresh).catch((e) => { if (e.message !== 'signed out') toast(e.message, true); });
+}
 
-$('account-ban-form').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const body = {
-    account: $('account-ban-name').value.trim(),
-    reason: $('account-ban-reason').value.trim(),
-  };
-  const minutes = parseInt($('account-ban-minutes').value, 10);
-  if (minutes > 0) body.duration_secs = minutes * 60;
-  act(async () => {
-    await api('/account-bans', { method: 'POST', body: body });
-    $('account-ban-form').reset();
-  });
-});
+$('maintenance-on').addEventListener('click', () => attempt(() => maintenance(true, false)));
+$('maintenance-off').addEventListener('click', () => attempt(() => maintenance(false, false)));
+$('maintenance-kick').addEventListener('click', () => confirmThen(
+  'Turn maintenance on and disconnect players?',
+  'Everyone logged in who is not staff is disconnected now, and players cannot log in until it is turned off.',
+  'Turn on and disconnect',
+  () => maintenance(true, true)
+));
 
-$('reload').addEventListener('click', () => {
-  act(async () => {
-    const r = await api('/reload', { method: 'POST' });
-    let text = 'Reloaded.';
-    if (r.restart_needed_for.length) {
-      text += ' A restart is needed for: ' + r.restart_needed_for.join(', ') + '.';
-    }
-    if (r.warnings.length) text += ' ' + r.warnings.join(' ');
-    $('reload-result').textContent = text;
-  });
-});
+$('reload').addEventListener('click', () => attempt(async () => {
+  const r = await api('/reload', { method: 'POST' });
+  let text = 'Reloaded.';
+  if (r.restart_needed_for.length) text += ' A restart is needed for: ' + r.restart_needed_for.join(', ') + '.';
+  if (r.warnings.length) text += ' ' + r.warnings.join(' ');
+  $('reload-result').textContent = text;
+  state.names = null;
+}));
 
 if (token) signIn(); else signOut('');

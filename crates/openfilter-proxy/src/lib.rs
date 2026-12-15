@@ -12,6 +12,7 @@
 //! ([`Hub::add_inspector`]); everything else (the gate, the limits, the API
 //! of the `openfilter` program) then applies to its rules too.
 
+mod history;
 mod hub;
 mod listener;
 pub mod proxyproto;
@@ -19,6 +20,7 @@ mod session;
 mod stats;
 mod store;
 
+pub use history::Sample;
 pub use hub::{AccountInfo, Hub, SessionInfo, Stamped};
 pub use listener::{serve, ListenerConfig, Mode};
 pub use stats::{OpcodeCount, StatsSnapshot};
