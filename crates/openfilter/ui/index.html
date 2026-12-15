@@ -30,6 +30,7 @@
       <button type="button" data-page="bans">Bans <span id="nav-bans" class="count"></span></button>
       <button type="button" data-page="chat">Chat <span id="nav-chat" class="count"></span></button>
       <button type="button" data-page="activity">Activity</button>
+      <button type="button" data-page="server">Game server</button>
       <button type="button" data-page="traffic">Traffic</button>
       <button type="button" data-page="packs">Client packs</button>
       <button type="button" data-page="settings">Settings</button>
@@ -136,6 +137,15 @@
       </div>
       <p id="chat-help" class="dim"></p>
       <div id="chat"></div>
+    </section>
+
+    <section id="page-server" class="page" hidden>
+      <div id="server-tools" class="toolbar">
+        <button id="server-notice" type="button" class="primary admin-only">Send a notice</button>
+        <button id="server-schedule" type="button" class="admin-only">Schedule a notice</button>
+        <button id="server-punish" type="button" class="admin-only">Ban, mute or kick</button>
+      </div>
+      <div id="server"></div>
     </section>
 
     <section id="page-activity" class="page" hidden>

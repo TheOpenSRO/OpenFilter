@@ -118,6 +118,14 @@ changes nothing.
   opcodes and sizes, not what a frame means. Rules that need meaning are added
   as inspectors as OpenSRO's protocol documents cover them.
 
+## What only the server can do
+
+A character's level, a notice on every screen, a ban that holds however the
+player connects: these are the game server's. With `[control]` the filter
+passes an operator's request on to OpenSRO's control API (`control` in the
+`openfilter` crate) and keeps no copy of what the server holds (BUILT). The
+filter still writes nothing into a game stream.
+
 ## The server sees the filter's address
 
 Behind any proxy, the server sees the proxy's address for every player. The

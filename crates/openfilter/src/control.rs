@@ -1,0 +1,468 @@
+//! The game server's control API, reached for the operator.
+//!
+//! OpenSRO's server has an HTTP API of its own for changing its rules while
+//! it runs, sending notices, and kicking, muting and banning by what only the
+//! server knows: a character, a device (`docs/CONTROL_API.md` in OpenSRO;
+//! `server/internal/control`). The filter does not copy any of that. With
+//! `[control]` set it passes an operator's request on, under the filter's own
+//! token for that API, so the panel is one place for both.
+//!
+//! What is passed on is held to the routes that document names, and the
+//! server's answer is the answer: a refusal from the game's rules is shown to
+//! the operator in the server's words.
+//!
+//! The API speaks plain HTTP, and is meant for loopback. The token is read
+//! from its file for each request, is sent in one header, and is never
+//! logged or returned.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::time::timeout;
+
+/// The longest a request may take, connecting included. The server gives a
+/// request 10 seconds to run and 15 to be answered.
+const DEADLINE: Duration = Duration::from_secs(20);
+/// The largest answer read.
+const MAX_ANSWER: usize = 8 * 1024 * 1024;
+
+/// Whether a request reads or changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// It reads: any token of the filter's may send it.
+    Read,
+    /// It changes something: an admin token only. The word is what the
+    /// event calls it.
+    Change(&'static str),
+}
+
+/// What a request for `path` (below `/v1/`) with `method` is, when it is one
+/// of the control API's routes; `None` otherwise, and it is not sent.
+pub fn route(method: &str, path: &str) -> Option<Access> {
+    use Access::{Change, Read};
+    let access = match (method, path) {
+        ("GET", "status" | "settings" | "players" | "bans" | "notices/schedule") => Read,
+        ("PATCH", "settings") => Change("settings"),
+        ("POST", "notice") => Change("notice"),
+        ("POST" | "PUT", "notices/schedule") => Change("schedule"),
+        ("POST", "kick") => Change("kick"),
+        ("POST", "mute") => Change("mute"),
+        ("POST", "unmute") | ("DELETE", "mute") => Change("unmute"),
+        ("POST", "ban") => Change("ban"),
+        ("POST", "unban") | ("DELETE", "ban") => Change("unban"),
+        ("DELETE", _) => {
+            let id = path.strip_prefix("notices/schedule/")?;
+            let digits = !id.is_empty() && id.len() <= 10 && id.bytes().all(|b| b.is_ascii_digit());
+            return digits.then_some(Change("schedule"));
+        }
+        _ => return None,
+    };
+    Some(access)
+}
+
+/// Why a request got no answer from the server.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ControlError {
+    /// The filter's token for the API could not be read from its file.
+    Token(String),
+    /// The server could not be reached, or did not answer in time.
+    Unreachable(String),
+    /// What came back was not an HTTP answer.
+    Answer(String),
+}
+
+/// The server's answer.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Answer {
+    /// The HTTP status.
+    pub status: u16,
+    /// The body: JSON, by the API's own rule.
+    pub body: Vec<u8>,
+}
+
+/// Where the control API is, and the file its token is in.
+#[derive(Clone, Debug)]
+pub struct Control {
+    /// `host:port`.
+    addr: String,
+    token_file: PathBuf,
+}
+
+/// The `host:port` of a `[control] url`. It is `http://host:port`, with
+/// nothing after it but an optional `/`: the API has no TLS, and its paths
+/// are its own.
+pub fn parse_url(url: &str) -> Result<String, String> {
+    let rest = url.strip_prefix("http://").ok_or_else(|| {
+        "it must start with http:// (the control API has no TLS; keep it on loopback)".to_string()
+    })?;
+    let addr = rest.strip_suffix('/').unwrap_or(rest);
+    let (host, port) = addr
+        .rsplit_once(':')
+        .ok_or_else(|| "it needs a port, as in http://127.0.0.1:9470".to_string())?;
+    let host_ok = !host.is_empty()
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'));
+    if !host_ok || port.parse::<u16>().map_or(true, |p| p == 0) {
+        return Err(format!(
+            "{url:?} is not http://host:port, as in http://127.0.0.1:9470"
+        ));
+    }
+    Ok(addr.to_string())
+}
+
+/// Whether a `[control] url`'s host is this machine.
+pub fn is_loopback(addr: &str) -> bool {
+    let host = addr.rsplit_once(':').map_or(addr, |(host, _)| host);
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// The token in `text`, a token file's contents: its first line that is not
+/// empty and not a `#` comment. `Err` when there is none, or it holds a
+/// character that could not be a token's (a space, a control character),
+/// which also keeps a line break out of the header it is sent in.
+fn token_of(text: &str) -> Result<&str, String> {
+    let token = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with('#'))
+        .ok_or_else(|| "the file holds no token".to_string())?;
+    if !token.chars().all(|c| c.is_ascii_graphic()) {
+        return Err("the token holds a space or a character that is not printable".to_string());
+    }
+    Ok(token)
+}
+
+impl Control {
+    /// A client for the API at `url`, with its token in `token_file`.
+    pub fn new(url: &str, token_file: PathBuf) -> Result<Control, String> {
+        Ok(Control {
+            addr: parse_url(url)?,
+            token_file,
+        })
+    }
+
+    /// The file the token is read from.
+    pub fn token_file(&self) -> &Path {
+        &self.token_file
+    }
+
+    /// Sends one request and returns the server's answer. `path` is below
+    /// `/v1/` and has been through [`route`].
+    pub async fn call(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+    ) -> Result<Answer, ControlError> {
+        let text = tokio::fs::read_to_string(&self.token_file)
+            .await
+            .map_err(|e| ControlError::Token(e.to_string()))?;
+        let token = token_of(&text).map_err(ControlError::Token)?;
+
+        let mut request = format!(
+            "{method} /v1/{path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\n\
+             Accept: application/json\r\nConnection: close\r\n",
+            self.addr
+        )
+        .into_bytes();
+        let body = body.unwrap_or(&[]);
+        if method != "GET" {
+            request.extend_from_slice(
+                format!(
+                    "Content-Type: application/json\r\nContent-Length: {}\r\n",
+                    body.len()
+                )
+                .as_bytes(),
+            );
+        }
+        request.extend_from_slice(b"\r\n");
+        request.extend_from_slice(body);
+
+        let exchange = async {
+            let mut stream = TcpStream::connect(&self.addr).await?;
+            stream.write_all(&request).await?;
+            let mut raw = Vec::new();
+            (&mut stream)
+                .take(MAX_ANSWER as u64 + 1)
+                .read_to_end(&mut raw)
+                .await?;
+            Ok::<Vec<u8>, std::io::Error>(raw)
+        };
+        let raw = match timeout(DEADLINE, exchange).await {
+            Err(_) => return Err(ControlError::Unreachable("no answer in time".to_string())),
+            Ok(Err(e)) => return Err(ControlError::Unreachable(e.to_string())),
+            Ok(Ok(raw)) => raw,
+        };
+        if raw.len() > MAX_ANSWER {
+            return Err(ControlError::Answer("the answer is too large".to_string()));
+        }
+        parse_answer(&raw).map_err(ControlError::Answer)
+    }
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// Undoes HTTP's chunked coding.
+fn dechunk(mut data: &[u8]) -> Result<Vec<u8>, String> {
+    let cut = || "the answer's chunked body is cut short".to_string();
+    let mut out = Vec::new();
+    loop {
+        let line_end = find(data, b"\r\n").ok_or_else(cut)?;
+        let line = std::str::from_utf8(&data[..line_end]).map_err(|_| cut())?;
+        let size = line.split(';').next().unwrap_or("").trim();
+        let size = usize::from_str_radix(size, 16)
+            .map_err(|_| "the answer's chunk size is not a number".to_string())?;
+        data = &data[line_end + 2..];
+        if size == 0 {
+            return Ok(out);
+        }
+        if data.len() < size + 2 {
+            return Err(cut());
+        }
+        out.extend_from_slice(&data[..size]);
+        data = &data[size + 2..];
+    }
+}
+
+/// Reads a whole HTTP/1.x answer, as received up to the end of the
+/// connection.
+fn parse_answer(raw: &[u8]) -> Result<Answer, String> {
+    let head_end = find(raw, b"\r\n\r\n").ok_or("it is not an HTTP answer")?;
+    let head = std::str::from_utf8(&raw[..head_end]).map_err(|_| "it is not an HTTP answer")?;
+    let body = &raw[head_end + 4..];
+    let mut lines = head.split("\r\n");
+    let status = lines
+        .next()
+        .and_then(|line| line.strip_prefix("HTTP/1."))
+        .and_then(|rest| rest.split(' ').nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .filter(|code| (100..600).contains(code))
+        .ok_or("it is not an HTTP answer")?;
+    let mut length: Option<usize> = None;
+    let mut chunked = false;
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        if name.eq_ignore_ascii_case("content-length") {
+            length = Some(
+                value
+                    .parse()
+                    .map_err(|_| "its Content-Length is not a number")?,
+            );
+        } else if name.eq_ignore_ascii_case("transfer-encoding") {
+            chunked = value.to_ascii_lowercase().contains("chunked");
+        }
+    }
+    let body = if chunked {
+        dechunk(body)?
+    } else {
+        match length {
+            Some(n) if n > body.len() => return Err("the answer is cut short".to_string()),
+            Some(n) => body[..n].to_vec(),
+            None => body.to_vec(),
+        }
+    };
+    Ok(Answer { status, body })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    #[test]
+    fn only_the_documented_routes_are_passed_on() {
+        assert_eq!(route("GET", "status"), Some(Access::Read));
+        assert_eq!(route("GET", "players"), Some(Access::Read));
+        assert_eq!(route("GET", "notices/schedule"), Some(Access::Read));
+        assert_eq!(route("PATCH", "settings"), Some(Access::Change("settings")));
+        assert_eq!(route("POST", "notice"), Some(Access::Change("notice")));
+        assert_eq!(
+            route("PUT", "notices/schedule"),
+            Some(Access::Change("schedule"))
+        );
+        assert_eq!(
+            route("DELETE", "notices/schedule/12"),
+            Some(Access::Change("schedule"))
+        );
+        assert_eq!(route("DELETE", "ban"), Some(Access::Change("unban")));
+        assert_eq!(route("POST", "unmute"), Some(Access::Change("unmute")));
+        for (method, path) in [
+            ("POST", "status"),
+            ("GET", "notice"),
+            ("GET", "../v2/anything"),
+            ("GET", "settings?x=1"),
+            ("DELETE", "notices/schedule/"),
+            ("DELETE", "notices/schedule/1/2"),
+            ("DELETE", "notices/schedule/1 HTTP/1.1\r\nX: y"),
+            ("DELETE", "settings"),
+            ("GET", ""),
+            ("TRACE", "status"),
+        ] {
+            assert_eq!(route(method, path), None, "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn reads_the_address_out_of_the_url() {
+        assert_eq!(
+            parse_url("http://127.0.0.1:9470").unwrap(),
+            "127.0.0.1:9470"
+        );
+        assert_eq!(
+            parse_url("http://localhost:9470/").unwrap(),
+            "localhost:9470"
+        );
+        assert_eq!(parse_url("http://[::1]:9470").unwrap(), "[::1]:9470");
+        for bad in [
+            "https://127.0.0.1:9470",
+            "127.0.0.1:9470",
+            "http://127.0.0.1",
+            "http://127.0.0.1:0",
+            "http://127.0.0.1:9470/v1",
+            "http://user@host:9470",
+            "http://:9470",
+        ] {
+            assert!(parse_url(bad).is_err(), "{bad}");
+        }
+        assert!(is_loopback("127.0.0.1:9470"));
+        assert!(is_loopback("localhost:9470"));
+        assert!(is_loopback("[::1]:9470"));
+        assert!(!is_loopback("203.0.113.9:9470"));
+        assert!(!is_loopback("game.example:9470"));
+    }
+
+    #[test]
+    fn takes_the_token_from_its_file() {
+        assert_eq!(
+            token_of("# ours\n\n  abcDEF0123456789  \n"),
+            Ok("abcDEF0123456789")
+        );
+        assert!(token_of("# nothing\n").is_err());
+        assert!(token_of("two words").is_err());
+        assert!(token_of("tab\there").is_err());
+    }
+
+    #[test]
+    fn reads_an_answer_with_a_length_chunked_or_to_the_end() {
+        let with_length = b"HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}extra";
+        assert_eq!(
+            parse_answer(with_length),
+            Ok(Answer {
+                status: 409,
+                body: b"{}".to_vec()
+            })
+        );
+        let chunked =
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n{\"a\"\r\n3;x=y\r\n:1}\r\n0\r\n\r\n";
+        assert_eq!(parse_answer(chunked).unwrap().body, b"{\"a\":1}");
+        let to_end = b"HTTP/1.0 200 OK\r\n\r\n[1]";
+        assert_eq!(parse_answer(to_end).unwrap().body, b"[1]");
+
+        assert!(parse_answer(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n{}").is_err());
+        assert!(
+            parse_answer(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n{").is_err()
+        );
+        assert!(parse_answer(b"SSH-2.0-OpenSSH\r\n\r\n").is_err());
+        assert!(parse_answer(b"").is_err());
+    }
+
+    /// A stand-in for the server's API: reads one request, keeps it, answers.
+    async fn stand_in(answer: &'static [u8]) -> (String, tokio::task::JoinHandle<Vec<u8>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let task = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut got = Vec::new();
+            let mut buf = [0u8; 2048];
+            loop {
+                let n = stream.read(&mut buf).await.unwrap();
+                got.extend_from_slice(&buf[..n]);
+                let Some(head_end) = find(&got, b"\r\n\r\n") else {
+                    continue;
+                };
+                let head = String::from_utf8_lossy(&got[..head_end]).to_ascii_lowercase();
+                let length: usize = head
+                    .split("content-length: ")
+                    .nth(1)
+                    .and_then(|rest| rest.split("\r\n").next())
+                    .map_or(0, |n| n.parse().unwrap());
+                if got.len() >= head_end + 4 + length {
+                    break;
+                }
+            }
+            stream.write_all(answer).await.unwrap();
+            got
+        });
+        (addr, task)
+    }
+
+    fn token_file(name: &str, text: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "openfilter-control-{name}-{}.txt",
+            std::process::id()
+        ));
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn sends_the_request_with_its_token_and_returns_the_answer() {
+        let (addr, server) = stand_in(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"ok\":true}",
+        )
+        .await;
+        let file = token_file("send", "s3cr3t-token-of-the-filter\n");
+        let control = Control::new(&format!("http://{addr}"), file.clone()).unwrap();
+        let answer = control
+            .call("POST", "notice", Some(br#"{"text":"hello"}"#))
+            .await
+            .unwrap();
+        assert_eq!(answer.status, 200);
+        assert_eq!(answer.body, b"{\"ok\":true}");
+
+        let sent = String::from_utf8(server.await.unwrap()).unwrap();
+        assert!(sent.starts_with("POST /v1/notice HTTP/1.1\r\n"), "{sent}");
+        assert!(sent.contains("\r\nAuthorization: Bearer s3cr3t-token-of-the-filter\r\n"));
+        assert!(sent.contains(&format!("\r\nHost: {addr}\r\n")));
+        assert!(sent.contains("\r\nContent-Length: 16\r\n"));
+        assert!(sent.ends_with("\r\n\r\n{\"text\":\"hello\"}"));
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[tokio::test]
+    async fn says_what_went_wrong_without_the_token() {
+        // Nothing listens here.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        drop(listener);
+        let file = token_file("down", "s3cr3t-token-of-the-filter\n");
+        let control = Control::new(&format!("http://{addr}"), file.clone()).unwrap();
+        let err = control.call("GET", "status", None).await.unwrap_err();
+        assert!(matches!(err, ControlError::Unreachable(_)), "{err:?}");
+        assert!(!format!("{err:?}").contains("s3cr3t"));
+        let _ = std::fs::remove_file(&file);
+
+        // No token file: nothing is sent.
+        let err = control.call("GET", "status", None).await.unwrap_err();
+        assert!(matches!(err, ControlError::Token(_)), "{err:?}");
+        let empty = token_file("empty", "# no token yet\n");
+        let control = Control::new(&format!("http://{addr}"), empty.clone()).unwrap();
+        assert!(matches!(
+            control.call("GET", "status", None).await.unwrap_err(),
+            ControlError::Token(_)
+        ));
+        let _ = std::fs::remove_file(empty);
+    }
+}

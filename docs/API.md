@@ -41,6 +41,7 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | GET | `/mutes` | read | mutes in force |
 | POST | `/mutes` | admin | mute an account or a character |
 | DELETE | `/mutes?kind=...&name=...` | admin | lift a mute |
+| any | `/server/<path>` | read / admin | passed on to the game server's control API (see below) |
 | GET | `/maintenance` | read | whether maintenance is on |
 | PUT | `/maintenance` | admin | turn maintenance on or off |
 | GET | `/metrics` | read | the counters in Prometheus' text format |
@@ -168,6 +169,35 @@ lifts one.
 The filter learns a character's name when it enters the world; a character
 mute does not apply before that.
 
+### `/server/<path>`: the game server's control API
+
+With `[control]` set, a request for `/api/v1/server/<path>` is passed on to
+OpenSRO's control API as `/v1/<path>`, under the filter's own token for it,
+and the server's answer comes back as it is. The routes, bodies and answers
+are OpenSRO's (`docs/CONTROL_API.md` there): `status`, `settings`, `players`,
+`notice`, `notices/schedule`, `kick`, `mute`, `unmute`, `ban`, `unban`,
+`bans`. Nothing else is passed on.
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:15790/api/v1/server/settings
+curl -H "Authorization: Bearer $TOKEN" -X PATCH -d '{"exp_rate": 3}' \
+     http://127.0.0.1:15790/api/v1/server/settings
+curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"device": "a0b1c2d3e4f5", "minutes": 1440, "reason": "botting"}' \
+     http://127.0.0.1:15790/api/v1/server/ban
+```
+
+- A `GET` takes any token; anything else takes an admin token, and is
+  recorded as a `server_control` event (`by`, `what`, `detail`: the request as
+  sent, and `refused`: the server's reason, or `null`).
+- An error has this API's shape, `{"error": "..."}`, with the server's message:
+  `400` a bad request, `404`, `409` refused by the game's rules (final: show
+  it as it is), `413`.
+- `502`: the server did not answer, or did not accept the filter's token.
+  `503`: `[control]` is not set, or the token file cannot be read. The
+  server's own `401` is never passed on: it is about the filter's token, not
+  yours.
+- `/status` says whether it is set: `"control": true`.
+
 ### `PUT /maintenance`
 
 ```json
@@ -234,7 +264,7 @@ Types: `session_opened`, `session_closed`, `rejected`, `violation`, `login`,
 `mute_expired`, `gm_command` (a GM console line: `username`, `character`,
 `line`, and `refused`, which is `gm_account` or `gm_command` when the GM rules
 dropped it and `null` when it went on to the server; sent with `[gm] log`, and
-always for a dropped line), `kicked`, `maintenance` (turned on or off: `on`, `by`,
+always for a dropped line), `server_control` (see `/server/<path>`), `kicked`, `maintenance` (turned on or off: `on`, `by`,
 `kicked`), `reloaded`. `seq` rises by one
 per event; pass the last one seen as `after` to continue. The history keeps the
 most recent 2,000. An event never carries a password or a token, and no payload but one: the

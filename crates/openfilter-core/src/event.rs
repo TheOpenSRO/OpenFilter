@@ -222,6 +222,19 @@ pub enum Event {
         /// Who asked.
         by: String,
     },
+    /// An operator asked the game server, through its control API, to change
+    /// something: a rule, a notice, a kick, a mute, a ban.
+    ServerControl {
+        /// Who asked.
+        by: String,
+        /// What: `settings`, `notice`, `schedule`, `kick`, `mute`, `unmute`,
+        /// `ban` or `unban`.
+        what: &'static str,
+        /// What was asked, as it was sent (cut at 300 characters).
+        detail: String,
+        /// Why it was not done, in the server's words; `None` when it was.
+        refused: Option<String>,
+    },
 }
 
 #[cfg(test)]

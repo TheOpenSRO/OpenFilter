@@ -57,7 +57,9 @@ do, not how; nothing here was taken from their code.
 | Plus cap, level cap | SERVER | `max_plus` (0-250), `level_cap` |
 | Inventory size, starting silk, GM accounts, inspection mode, PK, free teleport | SERVER | |
 | Any other `OPENSRO_*` setting | SERVER | `[server.env]` |
-| Changing these without a restart | NEEDS OPENSRO | a control API |
+| Changing these without a restart | BUILT | the panel's Game server page and `/api/v1/server/settings`, passed on to OpenSRO's control API (`[control]`); the server applies a change at once |
+| Notices now and on a schedule, a welcome line | BUILT | the same way: `/api/v1/server/notice`, `/notices/schedule`, the `welcome_text` rule. The server sends them; the filter writes nothing into a game stream |
+| Ban, mute, kick in the game by character, account or PC | BUILT | the same way: `/api/v1/server/ban`, `/mute`, `/kick`. The game's own punishments: the player is told |
 | Guild and union limits | PROPOSED | belong in the server's rules; the filter could only refuse messages |
 
 ## Management
@@ -72,7 +74,7 @@ do, not how; nothing here was taken from their code.
 | Metrics for Prometheus | BUILT | `/metrics`, text format, behind a token like every other route |
 | Ban by address or range, timed or until lifted | BUILT | kept across restarts |
 | Ban by account | BUILT | timed or until lifted, kept across restarts; the login is refused before it reaches the server and the player is shown the reason and the end time. The filter's own list, not the server's account store |
-| Ban by character | PROPOSED | the name is known now; refusing the character needs an answer the client understands at world entry, or the server's control API |
+| Ban by character | BUILT | through the server's control API (`[control]`): it bans the character's account |
 | Event history and live stream | BUILT | `/events`, `/events/stream` |
 | Counters and per-opcode statistics | BUILT | |
 | A day of history, a sample a minute | BUILT | `/history`; in memory, so it starts with the filter |

@@ -1107,6 +1107,7 @@ impl Hub {
             | Event::Muted { .. }
             | Event::Unmuted { .. }
             | Event::Kicked { .. }
+            | Event::ServerControl { .. }
             | Event::Reloaded { .. } => tracing::info!(event = ?stamped.event, "event"),
             _ => tracing::debug!(event = ?stamped.event, "event"),
         }

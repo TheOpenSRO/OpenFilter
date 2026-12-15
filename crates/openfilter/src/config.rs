@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::control::Control;
 use openfilter_core::accounts::{AccountsConfig, FailurePolicy, Restriction};
 use openfilter_core::bucket::Rate;
 use openfilter_core::chat::ChatConfig;
@@ -91,6 +92,8 @@ pub struct Config {
     /// Rules for the GM console.
     #[serde(default)]
     pub gm: GmSection,
+    /// The game server's control API (omit: the filter does not use it).
+    pub control: Option<ControlSection>,
     /// Per-opcode rules.
     #[serde(default, rename = "opcode")]
     pub opcodes: Vec<OpcodeSection>,
@@ -293,6 +296,18 @@ pub struct GmSection {
     /// Accounts that may send only the commands listed for them.
     #[serde(default)]
     pub limited: Vec<GmLimitedSection>,
+}
+
+/// `[control]`: the game server's control API, which the panel and the
+/// filter's API pass an operator's requests on to (see `control`).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ControlSection {
+    /// Where it listens: `http://host:port`, the server's `-control-addr`.
+    pub url: String,
+    /// The file holding the filter's token for it: the secret alone, on a
+    /// line of its own. Never the token itself in this file.
+    pub token_file: PathBuf,
 }
 
 /// One `[[gm.limited]]`.
@@ -652,6 +667,11 @@ impl Config {
                 packs.dir = base.join(&packs.dir);
             }
         }
+        if let Some(control) = &mut config.control {
+            if control.token_file.is_relative() {
+                control.token_file = base.join(&control.token_file);
+            }
+        }
         for log in [&mut config.log.events_file, &mut config.log.chat_file]
             .into_iter()
             .flatten()
@@ -708,6 +728,16 @@ impl Config {
         chat.validate()
             .map_err(|why| ConfigError(format!("[chat]: {why}")))?;
         Ok(chat)
+    }
+
+    /// The client for the game server's control API, when `[control]` is set.
+    pub fn control(&self) -> Result<Option<Control>, ConfigError> {
+        let Some(section) = &self.control else {
+            return Ok(None);
+        };
+        Control::new(&section.url, section.token_file.clone())
+            .map(Some)
+            .map_err(|why| ConfigError(format!("[control] url: {why}")))
     }
 
     /// The GM console rules of `[gm]`.
@@ -934,6 +964,16 @@ impl Config {
                 "[chat]: every listener is opaque, so no chat is read and no chat rule applies"
                     .to_string(),
             );
+        }
+        self.control()?;
+        if let Some(section) = &self.control {
+            let addr = crate::control::parse_url(&section.url).unwrap_or_default();
+            if !crate::control::is_loopback(&addr) {
+                warnings.push(format!(
+                    "[control]: {} is not this machine, and the control API has no TLS: the token crosses the network in the clear. Reach it through a tunnel instead",
+                    section.url
+                ));
+            }
         }
         let gm = self.gm()?;
         if gm != GmConfig::default() && self.listeners.iter().all(|l| l.mode == Mode::Opaque) {
@@ -1230,6 +1270,35 @@ ban_secs = 900
         assert!(
             invalid("[[opcode]]\nopcode = 0x7062\ncooldown_secs = 86401").contains("1 to 86400")
         );
+    }
+
+    #[test]
+    fn reads_where_the_control_api_is() {
+        assert!(with("").unwrap().control().unwrap().is_none());
+        let c = with(
+            "[control]\nurl = \"http://127.0.0.1:9470\"\ntoken_file = \"control-token.txt\"\n",
+        )
+        .unwrap();
+        assert!(c.validate().unwrap().is_empty());
+        assert!(c.control().unwrap().is_some());
+
+        let far =
+            with("[control]\nurl = \"http://203.0.113.9:9470\"\ntoken_file = \"t\"\n").unwrap();
+        let warnings = far.validate().unwrap();
+        assert!(
+            warnings.iter().any(|w| w.contains("no TLS")),
+            "{warnings:?}"
+        );
+
+        assert!(
+            invalid("[control]\nurl = \"https://127.0.0.1:9470\"\ntoken_file = \"t\"")
+                .contains("[control] url")
+        );
+        assert!(invalid("[control]\nurl = \"http://127.0.0.1:9470\"").contains("token_file"));
+        assert!(invalid(
+            "[control]\nurl = \"http://127.0.0.1:9470\"\ntoken_file = \"t\"\ntoken = \"x\""
+        )
+        .contains("token"));
     }
 
     #[test]

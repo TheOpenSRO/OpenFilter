@@ -237,6 +237,18 @@ allow = ["127.0.0.1", "::1"]
 # sha256 = "..."
 # role = "admin"       # or "read"
 
+# ------------------------------------------------------------------ control
+# The game server's control API. With it the panel's "Game server" page
+# changes the server's rules while it runs, sends and schedules notices, and
+# bans, mutes and kicks by character, account or PC. Turn the API on in the
+# server first (-control-addr, -control-token-file; OpenSRO's
+# docs/CONTROL_API.md), with a line `openfilter:<secret>` in its token file,
+# and put that secret alone in the file named here (chmod 600). The API has
+# no TLS: keep it on loopback. Changing this needs a restart of the filter.
+# [control]
+# url = "http://127.0.0.1:9470"
+# token_file = "control-token.txt"
+
 # -------------------------------------------------------------------- state
 [state]
 dir = "state"          # the bans file lives here

@@ -508,7 +508,156 @@ function banDialog(kind, target) {
   });
 }
 
-const CHANNEL_TONE = { global: 'warn', whisper: 'good', notice: 'bad' };
+// ---------------------------------------------------------- game server
+
+const PUNISHMENTS = { login: 'ban', login_inspection: 'inspection block', chat: 'mute', trade: 'trade ban' };
+
+// name: [label, kind]. Kinds: x (a rate), level, secs, n, yes, text, as.
+const RULES = {
+  exp_rate: ['Experience rate', 'x'],
+  party_exp_rate: ['Experience rate in a party', 'x'],
+  sp_rate: ['Skill point rate', 'x0'],
+  party_sp_rate: ['Skill point rate in a party', 'x0'],
+  drop_item_rate: ['Drop rate', 'x'],
+  gold_rate: ['Gold rate', 'x'],
+  hwan_gain_factor: ['Hwan gain', 'x'],
+  max_players: ['Capacity', 'n'],
+  inspection: ['Inspection (only GMs log in)', 'yes'],
+  max_users_per_ip: ['Accounts per address', 'n0'],
+  global_chat_min_level: ['Level for global chat', 'level'],
+  exchange_min_level: ['Level to exchange', 'level'],
+  stall_min_level: ['Level to open a stall', 'level'],
+  party_match_min_level: ['Level for party matching', 'level'],
+  party_create_min_level: ['Level to form a party', 'level'],
+  global_chat_delay_seconds: ['Wait between global messages', 'secs'],
+  exchange_delay_seconds: ['Wait between exchange requests', 'secs'],
+  stall_delay_seconds: ['Wait between stalls', 'secs'],
+  logout_seconds: ['Logout countdown', 'secs'],
+  logout_trade_seconds: ['Logout countdown with trade goods', 'secs'],
+  max_plus: ['Highest plus', 'n'],
+  level_cap: ['Level cap', 'level0'],
+  welcome_text: ['Welcome line', 'text'],
+  welcome_as: ['Welcome shown as', 'as'],
+};
+
+function ruleLabel(name) {
+  return RULES[name] ? RULES[name][0] : name.replace(/_/g, ' ');
+}
+
+function ruleValue(name, v) {
+  const kind = RULES[name] ? RULES[name][1] : '';
+  if (typeof v === 'boolean') return v ? 'on' : 'off';
+  if (kind === 'x0' && v === 0) return 'follows experience';
+  if (kind === 'x' || kind === 'x0') return v + 'x';
+  if (kind === 'secs') return v === 0 ? 'none' : span(v);
+  if (kind === 'level') return v === 0 ? 'none' : 'level ' + v;
+  if (kind === 'level0') return v === 0 ? 'the level table’s own' : 'level ' + v;
+  if (kind === 'n0') return v === 0 ? 'no limit' : num(v);
+  if (kind === 'n') return num(v);
+  if (v === '') return '(none)';
+  return String(v);
+}
+
+function isoUnix(text) {
+  const ms = text ? Date.parse(text) : NaN;
+  return Number.isNaN(ms) ? 0 : Math.floor(ms / 1000);
+}
+
+function ruleDialog(r) {
+  const kind = RULES[r.name] ? RULES[r.name][1] : '';
+  const hints = {
+    x: 'A multiplier: 1 is the game’s own rate, 3 is three times it. Up to 100.',
+    x0: 'A multiplier, or 0 to follow the experience rate.',
+    level: '0 for no minimum.',
+    level0: '0 for the level table’s own cap.',
+    secs: 'In seconds. 0 for none.',
+    n0: '0 for no limit.',
+    text: '{name} becomes the character’s name. Empty for none.',
+  };
+  let field;
+  if (typeof r.value === 'boolean') {
+    field = { name: 'value', label: ruleLabel(r.name), value: r.value ? 'true' : 'false', options: [['true', 'On'], ['false', 'Off']] };
+  } else if (kind === 'as') {
+    field = { name: 'value', label: ruleLabel(r.name), value: r.value, options: [['notice', 'A notice line and banner'], ['banner', 'The big banner']] };
+  } else {
+    field = { name: 'value', label: ruleLabel(r.name), value: String(r.value), hint: hints[kind], max: 512 };
+  }
+  ask({
+    title: 'Change a rule',
+    text: 'The game server applies it at once: to the next kill, the next request, the next login.',
+    ok: 'Change',
+    fields: [field],
+    run: async (v) => {
+      let value = v.value;
+      if (typeof r.value === 'boolean') value = v.value === 'true';
+      else if (typeof r.value === 'number') {
+        value = Number(v.value);
+        if (v.value === '' || Number.isNaN(value)) throw new Error('That is not a number.');
+      }
+      const body = {};
+      body[r.name] = value;
+      await api('/server/settings', { method: 'PATCH', body: body });
+      toast(ruleLabel(r.name) + ' changed.');
+    },
+  });
+}
+
+function noticeDialog(scheduled) {
+  const fields = [{ name: 'text', label: 'Text', required: true, max: 500, hint: 'Everyone in the world sees it as a notice.' }];
+  if (scheduled) {
+    fields.push({
+      name: 'every', label: 'Every', value: '60',
+      options: [['10', '10 minutes'], ['30', '30 minutes'], ['60', 'hour'], ['180', '3 hours'], ['360', '6 hours'], ['1440', 'day']],
+    });
+  }
+  ask({
+    title: scheduled ? 'Schedule a notice' : 'Send a notice',
+    ok: scheduled ? 'Schedule' : 'Send',
+    fields: fields,
+    run: async (v) => {
+      if (scheduled) {
+        await api('/server/notices/schedule', { method: 'POST', body: { text: v.text, every_minutes: parseInt(v.every, 10) } });
+        toast('Scheduled.');
+      } else {
+        const got = await api('/server/notice', { method: 'POST', body: { text: v.text } });
+        toast('Sent to ' + num(got.reached) + (got.reached === 1 ? ' character.' : ' characters.'));
+      }
+    },
+  });
+}
+
+function punishDialog(preset) {
+  preset = preset || {};
+  ask({
+    title: 'Ban, mute or kick in the game',
+    text: 'The game server does this itself, and the player is told. A PC ban keeps every account on that installed client out.',
+    ok: 'Do it',
+    danger: true,
+    fields: [
+      { name: 'action', label: 'Do', value: preset.action || 'ban', options: [['ban', 'Ban'], ['mute', 'Mute (chat)'], ['kick', 'Kick']] },
+      { name: 'kind', label: 'To', value: preset.kind || 'character', options: [['character', 'A character'], ['account', 'An account'], ['device', 'A PC (ban only)']] },
+      { name: 'name', label: 'Name', value: preset.name || '', required: true, max: 64, hint: 'For a PC: the device shown on the Players page.' },
+      {
+        name: 'length', label: 'For', value: '1440', showIf: (v) => v.action !== 'kick',
+        options: [['30', '30 minutes'], ['60', '1 hour'], ['1440', '1 day'], ['10080', '7 days'], ['43200', '30 days'], ['0', 'Forever']],
+      },
+      { name: 'reason', label: 'Reason', max: 200, showIf: (v) => v.action !== 'kick' },
+    ],
+    run: async (v) => {
+      const body = {};
+      body[v.kind] = v.name;
+      if (v.action !== 'kick') {
+        const minutes = parseInt(v.length, 10);
+        if (minutes > 0) body.minutes = minutes; else body.forever = true;
+        if (v.reason) body.reason = v.reason;
+      }
+      const got = await api('/server/' + v.action, { method: 'POST', body: body });
+      toast(got.message || 'Done.');
+    },
+  });
+}
+
+const CHANNEL_TONE ={ global: 'warn', whisper: 'good', notice: 'bad' };
 
 function muteDialog(kind, name) {
   ask({
@@ -763,6 +912,106 @@ const pages = {
     clear($('chat')).appendChild(feed);
   },
 
+  async server() {
+    const connected = state.status && state.status.control;
+    $('server-tools').hidden = !connected;
+    if (!connected) {
+      const box = el('div', null, 'block');
+      box.appendChild(el('h2', 'Not connected to the game server'));
+      box.appendChild(el('p', 'With the game server’s control API, this page changes its rules while it runs (rates, level minimums, delays, caps), sends notices, and bans, mutes and kicks by character or by PC.'));
+      box.appendChild(el('p', 'To connect it: turn the API on in the server (-control-addr and -control-token-file), put the filter’s token in a file, name both under [control] in the filter’s configuration, and restart the filter.', 'dim'));
+      fill('server', box);
+      return;
+    }
+    const [st, se, sc, bans] = await Promise.all([
+      api('/server/status'), api('/server/settings'), api('/server/notices/schedule'), api('/server/bans'),
+    ]);
+    const box = el('div');
+
+    const facts = el('div', null, 'kv');
+    [
+      ['Version', st.version],
+      ['Up', span(st.uptime_seconds)],
+      ['In the world', num(st.players_online) + ' characters, ' + num(st.accounts_online) + ' accounts logged in'],
+      ['Capacity', num(st.capacity)],
+      ['Inspection', st.inspection ? 'on: only GMs log in' : 'off'],
+    ].forEach((row) => {
+      facts.appendChild(el('div', row[0], 'k'));
+      facts.appendChild(el('div', row[1], 'v'));
+    });
+    box.appendChild(facts);
+
+    const rules = el('div', null, 'settings-group');
+    rules.appendChild(el('h2', 'Rules'));
+    rules.appendChild(el('p', se.persistent
+      ? 'A change takes effect at once and is kept across a server restart.'
+      : 'A change takes effect at once, and lasts until the server restarts: it has no state file to keep changes in.', 'dim'));
+    const changed = se.overrides || [];
+    const fields = Object.keys(se.settings).map((name) => ({ name: name, value: se.settings[name], changed: changed.indexOf(name) >= 0 }));
+    rules.appendChild(grid('server-rules', [
+      { label: 'Rule', get: (r) => ruleLabel(r.name), title: (r) => r.name },
+      { label: 'Now', show: (r) => ruleValue(r.name, r.value), cls: 'mono' },
+      { label: '', show: (r) => (r.changed ? el('span', 'changed here', 'tag warn') : '') },
+    ], fields, {
+      acts: role === 'admin' ? (r, td) => {
+        if (r.changed) {
+          td.appendChild(button('Reset', () => confirmThen(
+            'Put ' + ruleLabel(r.name).toLowerCase() + ' back?',
+            'It goes back to what the server was started with.', 'Reset',
+            async () => { const body = {}; body[r.name] = null; await api('/server/settings', { method: 'PATCH', body: body }); toast('Reset.'); }
+          ), 'small'));
+        }
+        td.appendChild(button('Change', () => ruleDialog(r), 'small'));
+      } : null,
+    }));
+    box.appendChild(rules);
+
+    const notices = el('div', null, 'settings-group');
+    notices.appendChild(el('h2', 'Scheduled notices'));
+    notices.appendChild(grid('server-schedule', [
+      { label: 'Text', get: (r) => r.text, cls: 'wrap' },
+      { label: 'Every', get: (r) => r.every_minutes, show: (r) => span(r.every_minutes * 60) },
+      { label: 'Next', show: (r) => (r.next ? until(isoUnix(r.next)) : 'ended'), title: (r) => stamp(isoUnix(r.next)) },
+    ], sc.schedule || [], {
+      none: 'No notice is scheduled.',
+      acts: role === 'admin' ? (r, td) => {
+        td.appendChild(button('Remove', () => confirmThen(
+          'Remove this notice?', r.text, 'Remove',
+          async () => { await api('/server/notices/schedule/' + r.id, { method: 'DELETE' }); toast('Removed.'); }
+        ), 'small'));
+      } : null,
+    }));
+    box.appendChild(notices);
+
+    const held = el('div', null, 'settings-group');
+    held.appendChild(el('h2', 'Bans and mutes in the game'));
+    held.appendChild(el('p', 'These are the game server’s own: they hold whichever way a player connects, and the player is told. The Bans page lists the filter’s.', 'dim'));
+    const rows = (bans.accounts || []).map((p) => ({
+      who: p.account, kind: PUNISHMENTS[p.type] || p.type, type: p.type, reason: p.reason, by: p.executor, end: p.end, target: { account: p.account },
+    })).concat((bans.devices || []).map((d) => ({
+      who: 'PC ' + d.device + (d.character ? ' (' + d.character + ')' : ''), kind: 'PC ban', type: 'device', reason: d.reason, by: d.executor, end: d.end, target: { device: d.device },
+    })));
+    held.appendChild(grid('server-bans', [
+      { label: 'Who', get: (r) => r.who },
+      { label: 'What', get: (r) => r.kind },
+      { label: 'Reason', get: (r) => r.reason || '', cls: 'wrap' },
+      { label: 'By', get: (r) => (r.by || '').replace(/^control:/, '') },
+      { label: 'Ends', get: (r) => (r.end ? isoUnix(r.end) : Number.MAX_SAFE_INTEGER), show: (r) => until(isoUnix(r.end)), title: (r) => stamp(isoUnix(r.end)) },
+    ], rows, {
+      none: 'Nobody is banned or muted in the game.',
+      acts: role === 'admin' ? (r, td) => {
+        const undo = r.type === 'chat' ? 'unmute' : (r.type === 'login' || r.type === 'device') ? 'unban' : null;
+        if (!undo) return;
+        td.appendChild(button('Lift', () => confirmThen(
+          'Lift the ' + r.kind + ' on ' + r.who + '?', '', 'Lift',
+          async () => { const got = await api('/server/' + undo, { method: 'POST', body: r.target }); toast(got.message || 'Lifted.'); }
+        ), 'small'));
+      } : null,
+    }));
+    box.appendChild(held);
+    fill('server', box);
+  },
+
   async activity() {
     if (!state.paused) {
       const got = state.lastSeq
@@ -966,6 +1215,11 @@ function describe(e) {
       bad = !!e.refused;
       parts = [who(e.character || e.username), (e.username ? ' (account ' + e.username + ')' : '') + ' typed ', { m: e.line },
         e.refused ? ' – dropped: ' + reason(e.refused) : ''];
+      break;
+    case 'server_control':
+      kind = 'staff'; tag = ['server', e.refused ? 'bad' : 'warn'];
+      bad = !!e.refused;
+      parts = [who(e.by), ' asked the game server: ', { m: e.detail }, e.refused ? ' – refused: ' + e.refused : ''];
       break;
     case 'muted':
       kind = 'ban'; tag = ['mute', 'bad'];
@@ -1183,6 +1437,10 @@ $('activity-pause').addEventListener('click', () => {
   $('activity-pause').textContent = state.paused ? 'Resume' : 'Pause';
   $('chat-pause').textContent = state.paused ? 'Resume' : 'Pause';
 });
+
+$('server-notice').addEventListener('click', () => noticeDialog(false));
+$('server-schedule').addEventListener('click', () => noticeDialog(true));
+$('server-punish').addEventListener('click', () => punishDialog());
 
 $('new-ban').addEventListener('click', () => banDialog(state.bansView === 'accounts' ? 'account' : 'address', ''));
 

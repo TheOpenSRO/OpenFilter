@@ -213,15 +213,50 @@ rules' in `server/cmd/server/serverrules.go` and
 `server/internal/settings/settings.go`, the device settings' in
 `server/cmd/server/device.go`.
 
-What that table cannot do today:
+The table takes effect when the server starts. To change a rule while the
+server runs, use the control API below; a change made there and kept in the
+server's state file wins over the table at the next start (OpenSRO's
+precedence, `docs/CONTROL_API.md`), until it is reset there.
 
-- **Taking effect without a restart.** See the control API below.
+## The server's control API
+
+OpenSRO's server has an HTTP API for an operator's tools
+(`docs/CONTROL_API.md` in OpenSRO; `server/internal/control`): its rules
+changed live, notices now and on a schedule, a welcome line, and kick, mute
+and ban by character, account or device. It is off unless the server is given
+`-control-addr` and `-control-token-file`.
+
+With `[control]` set, the filter passes requests on to it (BUILT):
+
+```toml
+[control]
+url = "http://127.0.0.1:9470"       # the server's -control-addr
+token_file = "control-token.txt"    # the filter's secret for it, alone in a file
+```
+
+- Give the filter its own line in the server's token file
+  (`openfilter:<secret>`), as OpenSRO's document advises: what it does is then
+  audited there as `who=openfilter`.
+- `GET|POST|PATCH|PUT|DELETE /api/v1/server/<path>` goes to the server's
+  `/v1/<path>`, for the routes that document lists and no others. Reading
+  takes any of the filter's tokens; changing takes an admin token and is
+  recorded as a `server_control` event with who asked.
+- The server's answer is the answer. A refusal from the game's rules (409)
+  reaches the operator in the server's words.
+- The filter keeps no copy of the server's rules, bans or schedule (DECIDED):
+  the server is the one place they live.
+- The token is read from its file at each request, sent in one header, and
+  never logged or returned. The API has no TLS: keep it on loopback, or reach
+  it through a tunnel.
+
+A mute or ban made here is the game's own: the player is told, and it holds
+however they connect. The filter's own mutes and bans (`/mutes`, `/bans`,
+`/account-bans`) are separate, act at the filter, and need no control API.
 
 ## What OpenSRO would need to change
 
 Nothing in OpenSRO is changed from this repository. These are what the filter
-needs from it, in the order they matter: the first is built, the rest are
-proposals.
+needs from it, in the order they matter.
 
 ### 1. Read PROXY protocol v2 on the gateway — BUILT (OpenSRO round 901)
 
@@ -255,27 +290,18 @@ so the server needs `-proxy-trusted=<the compose network's subnet>`.
 An `opaque` listener can send the header too, for a server listener that
 reads it.
 
-### 2. A device identity — PROPOSED
+### 2. A device identity — BUILT (OpenSRO round 905)
 
-"HWID limit" and "PC limit" need the client to report something that
-identifies a machine. Nothing on OpenSRO's wire does. It would be a new
-pre-login message (client → server: an opaque identifier), which the filter
-could then count and limit per device, per activity.
+The client sends a device id before its login (`0x000B`,
+`docs/protocol/device_id.md` in OpenSRO), and the server limits accounts per
+device and bans devices. The identifier is whatever the client says: an
+unmodified client reports it faithfully, a modified one reports anything. It
+raises the cost of multi-clienting; it does not prevent it. The filter shows
+only its 12-character tag.
 
-It must be described honestly: the identifier is whatever the client says. An
-unmodified client reports it faithfully; a modified one reports anything. It
-raises the cost of multi-clienting; it does not prevent it. It is also personal
-data, and should be hashed before it is stored or shown.
+### 3. A control API — BUILT (OpenSRO round 906)
 
-Until it exists, the limit available is per address (`[gate] max_per_ip`).
-
-### 3. A control API — PROPOSED
-
-To change rates, capacity or inspection mode without restarting, and to act on
-accounts and characters (kick by character, ban an account, send a notice),
-the server would need a small authenticated control interface on loopback. The
-filter's panel and API would then offer those actions and the `[server]` table
-could apply live.
+See "The server's control API" above.
 
 ### 4. Message documentation — ongoing
 

@@ -45,8 +45,8 @@ else is claimed. Each document marks its statements **BUILT**, **DECIDED**,
 | In-process extension point (`Inspector`) for other filters' rules | BUILT |
 | Opaque relay for a listener whose stream cannot be read (gate only) | BUILT |
 | The player's real address reaching the server (PROXY protocol v2) | BUILT (`proxy_header` here, `-proxy-trusted` in OpenSRO's server) |
-| HWID / PC limit | **needs an OpenSRO change** (no device identity exists on the wire) |
-| Changing server settings without a restart | **needs an OpenSRO change** (PROPOSED control API) |
+| HWID / PC limit, PC bans | in OpenSRO's server (`max_accounts_per_device`; a ban by PC from the panel); the filter shows each connection's device tag | 
+| The game server from the panel (`[control]`): change its rules while it runs, send and schedule notices, ban, mute and kick by character, account or PC | BUILT (passed on to OpenSRO's control API) |
 | Gameplay rules that need the game's meaning (job, fortress, trade, chat, ...) | PROPOSED, see [docs/FEATURES.md](docs/FEATURES.md) |
 | Built-in TLS for the panel | DECIDED: not built in; use a tunnel, VPN or reverse proxy |
 | Sandboxed (WASM) plugins | PROPOSED |

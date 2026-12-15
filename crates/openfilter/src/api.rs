@@ -27,14 +27,16 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use axum::body::Bytes;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
+use axum::http::Method;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{any, delete, get, post};
 use axum::{Extension, Json, Router};
 use futures_util::Stream;
 use openfilter_core::accounts::account_name_problem;
@@ -49,7 +51,9 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
 
 use crate::config::{Config, Role};
+use crate::control::{self, Access, Control, ControlError};
 use crate::packs::PackInfo;
+use openfilter_core::event::Event;
 
 /// The filter's version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -102,6 +106,8 @@ pub struct Admin {
     failures: Mutex<HashMap<IpAddr, TokenBucket>>,
     started: Instant,
     shutdown: watch::Receiver<bool>,
+    /// The game server's control API, when `[control]` names it.
+    control: Option<Control>,
 }
 
 fn sha256(bytes: &[u8]) -> [u8; 32] {
@@ -161,6 +167,8 @@ impl Admin {
             .collect();
         Arc::new(Admin {
             hub,
+            // Validated before this is called; a bad one means no client.
+            control: config.control().ok().flatten(),
             config_path,
             allow: config.admin.allow.clone(),
             tokens,
@@ -253,6 +261,7 @@ impl Admin {
             .route("/packs", get(packs))
             .route("/config", get(config))
             .route("/reload", post(reload))
+            .route("/server/{*path}", any(server_control))
             .fallback(|| async { error(StatusCode::NOT_FOUND, "no such route") });
         Router::new()
             .route(
@@ -372,6 +381,7 @@ async fn status(State(admin): State<Arc<Admin>>) -> Response {
         "mutes": admin.hub.mutes().len(),
         "maintenance": admin.hub.maintenance(),
         "packs": admin.packs.len(),
+        "control": admin.control.is_some(),
         "answers": {
             "theme": policy.edge_theme.is_some(),
             "packs": policy.edge_packs.is_some(),
@@ -659,6 +669,129 @@ async fn unmute(
     } else {
         error(StatusCode::NOT_FOUND, "no mute on that name")
     }
+}
+
+/// The message of a control API error body, `{"error":{"code","message"}}`.
+fn control_message(body: &[u8]) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let message = value.get("error")?.get("message")?.as_str()?;
+    Some(
+        message
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(500)
+            .collect(),
+    )
+}
+
+/// Passes a request on to the game server's control API and answers with
+/// what the server answered. Only that API's own routes are passed on; a
+/// request that changes something needs an admin token and is recorded as an
+/// event. An error is answered in this API's own shape, with the server's
+/// message.
+async fn server_control(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    method: Method,
+    Path(path): Path<String>,
+    body: Bytes,
+) -> Response {
+    let Some(access) = control::route(method.as_str(), &path) else {
+        return error(
+            StatusCode::NOT_FOUND,
+            "the game server's control API has no such route",
+        );
+    };
+    if let Access::Change(_) = access {
+        if let Err(refused) = admin_only(&identity) {
+            return refused;
+        }
+    }
+    let Some(client) = &admin.control else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the game server's control API is not set up: add [control] to the configuration and restart the filter",
+        );
+    };
+    let sent: Option<&[u8]> = match access {
+        Access::Read => None,
+        Access::Change(_) if body.is_empty() => None,
+        Access::Change(_) => {
+            let object = serde_json::from_slice::<serde_json::Value>(&body)
+                .is_ok_and(|value| value.is_object());
+            if !object {
+                return error(StatusCode::BAD_REQUEST, "the body must be one JSON object");
+            }
+            Some(&body)
+        }
+    };
+    let note = |refused: Option<String>| {
+        if let Access::Change(what) = access {
+            let mut detail = format!("{method} {path}");
+            if let Some(sent) = sent {
+                detail.push(' ');
+                detail.extend(
+                    String::from_utf8_lossy(sent)
+                        .chars()
+                        .filter(|c| !c.is_control()),
+                );
+            }
+            admin.hub.emit(Event::ServerControl {
+                by: identity.name.clone(),
+                what,
+                detail: detail.chars().take(300).collect(),
+                refused,
+            });
+        }
+    };
+    let answer = match client.call(method.as_str(), &path, sent).await {
+        Ok(answer) => answer,
+        Err(ControlError::Token(why)) => {
+            tracing::warn!(file = %client.token_file().display(), %why, "the control API token could not be read");
+            return error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the filter's token for the game server's control API could not be read ([control] token_file)",
+            );
+        }
+        Err(ControlError::Unreachable(why)) => {
+            return error(
+                StatusCode::BAD_GATEWAY,
+                &format!("the game server's control API did not answer: {why}"),
+            );
+        }
+        Err(ControlError::Answer(why)) => {
+            return error(
+                StatusCode::BAD_GATEWAY,
+                &format!("the game server's control API answered something else: {why}"),
+            );
+        }
+    };
+    if (200..300).contains(&answer.status) {
+        note(None);
+        let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::OK);
+        return (status, [(CONTENT_TYPE, "application/json")], answer.body).into_response();
+    }
+    // The server's 401 is about the filter's token for it, not the
+    // operator's: said so, and never passed on as a 401, which would tell
+    // the operator's own tool its token is wrong.
+    if answer.status == 401 {
+        return error(
+            StatusCode::BAD_GATEWAY,
+            "the game server did not accept the filter's control token ([control] token_file)",
+        );
+    }
+    let message = control_message(&answer.body)
+        .unwrap_or_else(|| format!("the game server answered {}", answer.status));
+    let status = match answer.status {
+        400 => StatusCode::BAD_REQUEST,
+        404 => StatusCode::NOT_FOUND,
+        409 => StatusCode::CONFLICT,
+        413 => StatusCode::PAYLOAD_TOO_LARGE,
+        503 => StatusCode::SERVICE_UNAVAILABLE,
+        _ => StatusCode::BAD_GATEWAY,
+    };
+    note(Some(message.clone()));
+    error(status, &message)
 }
 
 async fn accounts(State(admin): State<Arc<Admin>>) -> Response {
@@ -1088,6 +1221,9 @@ async fn reload(
         if differs(&running.log, &new.log) {
             restart.push("log");
         }
+        if differs(&running.control, &new.control) {
+            restart.push("control");
+        }
         // The parts that are in force now replace the running ones; the
         // rest stay as they are until the restart.
         running.gate = new.gate.clone();
@@ -1160,12 +1296,16 @@ role = "read"
     }
 
     fn rig(name: &str) -> Rig {
+        rig_with(name, "")
+    }
+
+    fn rig_with(name: &str, extra: &str) -> Rig {
         let dir =
             std::env::temp_dir().join(format!("openfilter-api-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("openfilter.toml");
-        std::fs::write(&path, config_text("")).unwrap();
+        std::fs::write(&path, config_text(extra)).unwrap();
         let config = Config::load(&path).unwrap();
         config.validate().unwrap();
         let hub = Hub::new(Policy::default(), GateConfig::default(), None).unwrap();
@@ -1527,6 +1667,194 @@ role = "read"
         assert_eq!(status, StatusCode::FORBIDDEN);
         let (status, _, _) = call(&rig, kick(ADMIN)).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    /// A stand-in for the game server's control API: answers each request
+    /// by its first line, and keeps what it was sent.
+    async fn control_stand_in() -> (String, Arc<Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&seen);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut got = Vec::new();
+                let mut buf = [0u8; 2048];
+                loop {
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    got.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&got).to_string();
+                    let Some(head_end) = text.find("\r\n\r\n") else {
+                        if n == 0 {
+                            break;
+                        }
+                        continue;
+                    };
+                    let length: usize = text[..head_end]
+                        .to_ascii_lowercase()
+                        .split("content-length: ")
+                        .nth(1)
+                        .and_then(|rest| rest.split("\r\n").next().map(str::to_string))
+                        .map_or(0, |n| n.parse().unwrap());
+                    if n == 0 || got.len() >= head_end + 4 + length {
+                        break;
+                    }
+                }
+                let text = String::from_utf8_lossy(&got).to_string();
+                let line = text.lines().next().unwrap_or("").to_string();
+                let authorized =
+                    text.contains("\r\nAuthorization: Bearer filter-control-secret\r\n");
+                let (status, body) = if !authorized {
+                    (
+                        "401 Unauthorized",
+                        r#"{"error":{"code":"unauthorized","message":"no"}}"#,
+                    )
+                } else if line.starts_with("GET /v1/status ") {
+                    ("200 OK", r#"{"api":"v1","players_online":3}"#)
+                } else if line.starts_with("POST /v1/notice ") {
+                    ("200 OK", r#"{"ok":true,"reached":3}"#)
+                } else if line.starts_with("POST /v1/kick ") {
+                    (
+                        "409 Conflict",
+                        r#"{"error":{"code":"refused","message":"no character named Bram is in the world"}}"#,
+                    )
+                } else {
+                    (
+                        "404 Not Found",
+                        r#"{"error":{"code":"not_found","message":"nothing here"}}"#,
+                    )
+                };
+                kept.lock().unwrap().push(text);
+                let answer = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(answer.as_bytes()).await;
+            }
+        });
+        (addr, seen)
+    }
+
+    #[tokio::test]
+    async fn requests_for_the_game_server_are_passed_on_under_the_filters_token() {
+        let (addr, seen) = control_stand_in().await;
+        let rig = rig_with(
+            "control",
+            &format!("[control]\nurl = \"http://{addr}\"\ntoken_file = \"control-token.txt\"\n"),
+        );
+        std::fs::write(rig.dir.join("control-token.txt"), "filter-control-secret\n").unwrap();
+        let send = |method, path, token, body| Call {
+            method,
+            path,
+            from: "127.0.0.1",
+            token: Some(token),
+            body,
+        };
+
+        let (_, _, status_body) = call(&rig, get_as("/api/v1/status", READER)).await;
+        assert_eq!(status_body["control"], true);
+
+        // A read: any token.
+        let (status, _, body) = call(&rig, get_as("/api/v1/server/status", READER)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["players_online"], 3);
+
+        // A change: an admin token, and an event.
+        let notice = r#"{"text":"restart at noon"}"#;
+        let (status, _, _) = call(
+            &rig,
+            send(Method::POST, "/api/v1/server/notice", READER, Some(notice)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _, body) = call(
+            &rig,
+            send(Method::POST, "/api/v1/server/notice", ADMIN, Some(notice)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["reached"], 3);
+
+        // The game's refusal, in the server's words and this API's shape.
+        let (status, _, body) = call(
+            &rig,
+            send(
+                Method::POST,
+                "/api/v1/server/kick",
+                ADMIN,
+                Some(r#"{"character":"Bram"}"#),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["error"], "no character named Bram is in the world");
+
+        // Not that API's route, or not a JSON object: nothing is sent.
+        let before = seen.lock().unwrap().len();
+        for (method, path, body) in [
+            (Method::GET, "/api/v1/server/secrets", None),
+            (Method::POST, "/api/v1/server/status", None),
+            (Method::POST, "/api/v1/server/notice", Some("[1]")),
+            (Method::POST, "/api/v1/server/notice", Some("not json")),
+        ] {
+            let (status, _, _) = call(&rig, send(method, path, ADMIN, body)).await;
+            assert!(status.is_client_error(), "{path}: {status}");
+        }
+        assert_eq!(seen.lock().unwrap().len(), before);
+
+        let sent = seen.lock().unwrap().clone();
+        assert_eq!(sent.len(), 3);
+        assert!(sent[1].starts_with("POST /v1/notice HTTP/1.1\r\n"));
+        assert!(sent[1].ends_with(notice));
+        // The operator's own token never goes on to the server.
+        assert!(sent.iter().all(|request| !request.contains(ADMIN)));
+
+        let events = serde_json::to_value(rig.hub.recent_events(10)).unwrap();
+        let control: Vec<&serde_json::Value> = events
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["type"] == "server_control")
+            .collect();
+        assert_eq!(control.len(), 2, "{events}");
+        assert_eq!(control[0]["what"], "notice");
+        assert_eq!(control[0]["by"], "owner");
+        assert_eq!(control[0]["refused"], serde_json::Value::Null);
+        assert!(control[0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("restart at noon"));
+        assert_eq!(control[1]["what"], "kick");
+        assert_eq!(
+            control[1]["refused"],
+            "no character named Bram is in the world"
+        );
+        assert!(!events.to_string().contains("filter-control-secret"));
+
+        // A token the server does not take is the filter's fault, and is not
+        // answered as if the operator's token were wrong.
+        std::fs::write(
+            rig.dir.join("control-token.txt"),
+            "another-secret-entirely\n",
+        )
+        .unwrap();
+        let (status, _, body) = call(&rig, get_as("/api/v1/server/status", READER)).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert!(body["error"].as_str().unwrap().contains("control token"));
+    }
+
+    #[tokio::test]
+    async fn without_a_control_section_nothing_is_passed_on() {
+        let rig = rig("nocontrol");
+        let (_, _, body) = call(&rig, get_as("/api/v1/status", READER)).await;
+        assert_eq!(body["control"], false);
+        let (status, _, body) = call(&rig, get_as("/api/v1/server/status", READER)).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(body["error"].as_str().unwrap().contains("[control]"));
     }
 
     #[tokio::test]
