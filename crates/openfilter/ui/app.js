@@ -127,6 +127,8 @@ const REASONS = {
   account_address: 'not an address this account may use',
   gm_account: 'the account may not use GM commands',
   gm_command: 'the command is not allowed',
+  skill_blocked: 'the skill is blocked',
+  job_blocked: 'the job is blocked',
   chat_muted: 'muted',
   chat_word: 'a blocked word',
   chat_length: 'too long',
@@ -1371,6 +1373,10 @@ const SETTINGS = [
     { name: 'chat.block_links', label: 'Drop lines with a web address', kind: 'yes' },
     { name: 'chat.allowed_links', label: 'Sites that may be named all the same', kind: 'list', hint: 'One site a line, like example.org. It covers what is under it too. No http://, no path.' },
   ] },
+  { title: 'Game rules', text: 'Rules the filter applies by itself, by number. A blocked request is dropped before the game server sees it, and the player is told nothing: the skill simply does not go off.', items: [
+    { name: 'game.blocked_skills', label: 'Skills nobody may use or learn', kind: 'numbers', hint: 'One skill id a line.' },
+    { name: 'game.blocked_jobs', label: 'Jobs nobody may join', kind: 'list', hint: 'One a line: trader, thief or hunter.' },
+  ] },
   { title: 'GM console', items: [
     { name: 'gm.log', label: 'Note every GM command in Activity', kind: 'yes' },
     { name: 'gm.accounts', label: 'The only accounts that may send GM commands', kind: 'list', hint: 'One account a line. Empty: the game server alone decides.' },
@@ -1389,6 +1395,7 @@ function settingValue(r) {
     case 'rate':
       return v ? num(v.burst) + ' at once, then ' + v.per_second + ' a second' : none('no limit');
     case 'list':
+    case 'numbers':
       return v && v.length ? v.join(', ') : none('none');
     case 'choice': {
       const picked = r.choices.filter((c) => c[0] === v)[0] || r.choices[0];
@@ -1441,6 +1448,10 @@ function settingDialog(r) {
     case 'list':
       fields = [{ name: 'value', label: r.label, value: (v || []).join('\n'), lines: 8, hint: r.hint }];
       run = (f) => send(one(f.value.split('\n').map((line) => line.trim()).filter((line) => line)));
+      break;
+    case 'numbers':
+      fields = [{ name: 'value', label: r.label, value: (v || []).join('\n'), lines: 8, hint: r.hint }];
+      run = (f) => send(one(f.value.split(/[\s,]+/).filter((line) => line).map((line) => whole(line, '"' + line + '"'))));
       break;
     case 'rate':
       fields = [
@@ -1611,6 +1622,12 @@ function describe(e) {
     case 'chat_refused':
       kind = 'trouble'; tag = ['chat', 'warn'];
       parts = ['A ' + e.channel + ' chat line from ', who(e.character || e.username || e.ip), ' was dropped: ' + reason(e.reason)];
+      break;
+    case 'game_refused':
+      kind = 'trouble'; tag = ['rule', 'warn'];
+      parts = [who(e.character || e.username), (e.character && e.username ? ' (account ' + e.username + ')' : '') + ' tried to ',
+        e.action === 'join_job' ? 'join the ' + e.subject + ' job' : (e.action === 'learn_skill' ? 'learn' : 'use') + ' skill ' + e.subject,
+        ' – dropped: ' + reason(e.reason)];
       break;
     case 'gm_command':
       kind = 'staff'; tag = ['gm', e.refused ? 'bad' : 'warn'];

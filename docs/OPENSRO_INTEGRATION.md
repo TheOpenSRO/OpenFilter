@@ -327,3 +327,44 @@ See "The server's control API" above.
 
 Every game message OpenSRO documents in `docs/protocol` is one the filter can
 then write an exact rule for (sizes, order, rate) instead of a generic one.
+
+### 5. Game rules that need the server's knowledge — PROPOSED
+
+Operators of private servers expect to block particular skills and items and
+to limit how many characters one household has in a job at once. The filter
+can only do the part a request answers on its own face, and does it badly:
+
+- **Skills.** `OpUseSkill` (`0x0072`) and `OpLearnSkill` (`0x0070`) carry the
+  skill's id after the character's name (`UseSkillRequest`,
+  `LearnSkillRequest`, `server/internal/session/skill.go`), so the filter can
+  drop a request for a listed skill (BUILT, `[game] blocked_skills`). But the
+  server answers every `OpUseSkill` with an `OpAttackResult`, and the filter
+  does not write the server's messages, so the client gets no answer at all.
+  What the client then shows is OPEN.
+- **Jobs.** `OpJoin` (`0x70E1`) carries the kind byte
+  (`server/internal/jobs/wire.go`), so joining a listed job can be dropped
+  (BUILT, `[game] blocked_jobs`), again without the `0xB0E1` answer.
+- **Items.** `OpUseItem` (`0x008A`) carries the bag slot, not the item
+  (`UseItemRequest`, `server/internal/session/useitem.go`). The filter cannot
+  know what is in the slot without following the whole inventory. Not built.
+- **Job limits.** Whether a character is in a job is the suit it wears
+  (`docs/protocol/jobs.md`: the job state is set by the suit in equipment
+  slot 8). The filter does not follow equipment. Not built.
+
+What would make each a first-class rule is a setting in the server's own
+registry, read at each use like the others, changeable through the control
+API, and refused with the server's own answer so the client shows the player
+why. The names are suggestions; OpenSRO chooses its own:
+
+| Setting | Meaning | Refused where |
+| --- | --- | --- |
+| `blocked_skills` | skill ids nobody may use or learn | `OpUseSkill`, `OpLearnSkill`, with the usual refusal |
+| `blocked_items` | item ids (or code names) nobody may use | `OpUseItem` |
+| `blocked_jobs` | job kinds nobody may join | `OpJoin` |
+| `max_jobs_per_ip`, `max_jobs_per_device` | characters in a job suit at once from one address, or one device (0: no limit) | putting the suit on |
+
+Each refusal as a `rule_refused` event (`docs/CONTROL_API.md`, "The kinds")
+with a code of its own, so the panel shows it beside the level and delay
+rules it already reads. When OpenSRO has them, the filter's `[game]` rules
+are withdrawn in their favour: the filter follows the server, it does not
+keep a second, worse copy of a rule the server enforces.

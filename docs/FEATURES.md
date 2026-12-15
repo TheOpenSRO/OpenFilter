@@ -54,6 +54,10 @@ do, not how; nothing here was taken from their code.
 | Delay between global messages, exchange requests, stalls | SERVER | `global_chat_delay_secs`, `exchange_delay_secs`, `stall_delay_secs` |
 | Logout countdown | SERVER | `logout_secs`, `logout_trade_secs` |
 | Cooldown on any other action | BUILT | `[[opcode]] cooldown_secs` on the action's opcode, per connection; what comes too soon is dropped and the player is not told. Fits actions with an opcode of their own (party create `0x7060`, party invite `0x7062`: `server/internal/session/party.go`). It cannot single out one kind of item operation: buying, selling and moving items share `0x7034` (`server/internal/session/itemop.go`), so an item-mall cooldown is NEEDS OPENSRO |
+| Block a skill | BUILT (a stopgap) | `[game] blocked_skills`, by id: a request to use (`0x0072`) or learn (`0x0070`) one is dropped before the server sees it. The filter does not answer for the server, so the player is told nothing: the skill simply does not go off. What the client shows while it waits for an answer that never comes is OPEN (not tried with a client). The proper form, with the server's own refusal, is PROPOSED to OpenSRO (`docs/OPENSRO_INTEGRATION.md`, 5) |
+| Block a job | BUILT (a stopgap) | `[game] blocked_jobs`: `trader`, `thief`, `hunter`. A request to join one (`0x70E1`) is dropped; the same caveat. It does not take the job from a character that already has it |
+| Block an item | PROPOSED (server) | a request to use an item names the bag slot, not the item, so only the server knows what is being used |
+| Job limit per address or device | PROPOSED (server) | who is in a job is the server's knowledge (the suit worn), not the wire's. Asked of OpenSRO with the two above |
 | Plus cap, level cap | SERVER | `max_plus` (0-250), `level_cap` |
 | Inventory size, starting silk, GM accounts, inspection mode, PK, free teleport | SERVER | |
 | Any other `OPENSRO_*` setting | SERVER | `[server.env]` |

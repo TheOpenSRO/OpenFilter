@@ -17,7 +17,7 @@ use openfilter_core::event::Event;
 use openfilter_core::guard::{Reason, SessionGuard, Verdict, Violation};
 use openfilter_core::net::Cidr;
 use openfilter_core::opensro::{
-    chat_sent, gm_command, login_refusal_answer, OP_GATEWAY_LOGIN, OP_LOGIN,
+    chat_sent, game_request, gm_command, login_refusal_answer, OP_GATEWAY_LOGIN, OP_LOGIN,
 };
 use openfilter_wire::{Frame, FrameReader};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -228,15 +228,18 @@ impl Framed<'_> {
     }
 
     /// For a frame the guard has let through: `false` when it is a chat line
-    /// the chat rules refuse, or a GM console line the GM rules refuse. Both
-    /// are read only once logged in, and only in the shape the server
-    /// accepts.
+    /// the chat rules refuse, a skill or job request the game rules refuse,
+    /// or a GM console line the GM rules refuse. All are read only once
+    /// logged in, and only in the shape the server accepts.
     fn chat_allowed(&mut self, frame: &Frame) -> bool {
         if !self.guard.authenticated() {
             return true;
         }
         if let Some(line) = chat_sent(frame.opcode(), frame.payload()) {
             return self.hub.chat(self.shared, &line);
+        }
+        if let Some(request) = game_request(frame.opcode(), frame.payload()) {
+            return self.hub.game_request(self.shared, &request);
         }
         match gm_command(frame.opcode(), frame.payload()) {
             Some(command) => self.hub.gm_command(self.shared, &command),

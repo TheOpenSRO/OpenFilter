@@ -25,6 +25,7 @@ pub mod accounts;
 pub mod bucket;
 pub mod chat;
 pub mod event;
+pub mod game;
 pub mod gate;
 pub mod gm;
 pub mod guard;

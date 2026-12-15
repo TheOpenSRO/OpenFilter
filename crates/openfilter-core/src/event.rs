@@ -164,6 +164,25 @@ pub enum Event {
         /// when it was sent on.
         refused: Option<&'static str>,
     },
+    /// A request the game rules refuse was dropped (see [`crate::game`]).
+    /// One event stands for a run of the same request from a connection:
+    /// a skill on a key is pressed many times.
+    GameRefused {
+        /// The connection.
+        session: u64,
+        /// The client's address.
+        ip: IpAddr,
+        /// The account.
+        username: Option<String>,
+        /// The character in the world, when the connection has entered.
+        character: Option<String>,
+        /// What was asked: `use_skill`, `learn_skill` or `join_job`.
+        action: &'static str,
+        /// The skill's id, or the job's name.
+        subject: String,
+        /// Why: `skill_blocked` or `job_blocked`.
+        reason: &'static str,
+    },
     /// A mute was placed.
     Muted {
         /// The mute.

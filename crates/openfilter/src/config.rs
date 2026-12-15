@@ -93,6 +93,9 @@ pub struct Config {
     /// Rules for the GM console.
     #[serde(default)]
     pub gm: GmSection,
+    /// Game rules the filter applies by itself.
+    #[serde(default)]
+    pub game: GameSection,
     /// The game server's control API (omit: the filter does not use it).
     pub control: Option<ControlSection>,
     /// Webhooks that chosen events are posted to.
@@ -301,6 +304,20 @@ pub struct RepeatSection {
     pub limit: u32,
     /// The window, in seconds.
     pub window_secs: u64,
+}
+
+/// `[game]`: game rules the filter can apply by itself, from what a request
+/// says on its face. A refused request is dropped; the client is told
+/// nothing.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GameSection {
+    /// Skills nobody may use or learn, by id.
+    #[serde(default)]
+    pub blocked_skills: Vec<i64>,
+    /// Jobs nobody may join: `trader`, `thief`, `hunter`.
+    #[serde(default)]
+    pub blocked_jobs: Vec<openfilter_core::game::JobKind>,
 }
 
 /// `[gm]`: a second lock on the GM console, in front of the server's own.
@@ -825,6 +842,17 @@ impl Config {
             alerts.push(alert);
         }
         Ok(alerts)
+    }
+
+    /// The game rules of `[game]`.
+    pub fn game(&self) -> Result<openfilter_core::game::GameConfig, ConfigError> {
+        let game = openfilter_core::game::GameConfig {
+            blocked_skills: self.game.blocked_skills.clone(),
+            blocked_jobs: self.game.blocked_jobs.clone(),
+        };
+        game.validate()
+            .map_err(|why| ConfigError(format!("[game]: {why}")))?;
+        Ok(game)
     }
 
     /// The GM console rules of `[gm]`.
