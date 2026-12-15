@@ -195,6 +195,24 @@ pub fn render(server: &ServerSection) -> Result<Vec<(String, String)>, ConfigErr
         "OPENSRO_REQUIRE_DEVICE_ID",
         server.require_device_id,
     );
+    // Round 907 (`server/cmd/server/bot.go`): a value the server does not
+    // know stops it at start, so it is refused here.
+    if let Some(policy) = &server.bot_policy {
+        if !["allowed", "builtin", "refused"].contains(&policy.as_str()) {
+            return fail(format!(
+                "bot_policy = {policy:?}: the server takes \"allowed\", \"builtin\" or \"refused\""
+            ));
+        }
+        out.push(("OPENSRO_BOT_POLICY".to_string(), policy.clone()));
+    }
+    ranged(
+        &mut out,
+        "max_bots_per_ip",
+        "OPENSRO_MAX_BOTS_PER_IP",
+        server.max_bots_per_ip,
+        0,
+        65_535,
+    )?;
     ranged(
         &mut out,
         "max_players",
@@ -427,6 +445,21 @@ OPENSRO_LOGIN_COPYRIGHT = "(c) My Server"
         assert!(refused("level_cap = 300").contains("0-255"));
         assert!(refused("max_users_per_ip = 65536").contains("0-65535"));
         assert_eq!(rendered("max_plus = 0")[0].1, "0");
+    }
+
+    #[test]
+    fn writes_the_bot_rules() {
+        let vars = rendered("bot_policy = \"builtin\"\nmax_bots_per_ip = 2\n");
+        let got: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                ("OPENSRO_BOT_POLICY", "builtin"),
+                ("OPENSRO_MAX_BOTS_PER_IP", "2")
+            ]
+        );
+        assert!(refused("bot_policy = \"none\"").contains("allowed"));
+        assert!(refused("max_bots_per_ip = 65536").contains("0-65535"));
     }
 
     #[test]

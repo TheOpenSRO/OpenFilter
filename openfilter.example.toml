@@ -277,6 +277,11 @@ max_users_per_ip = 0       # accounts logged in from one address (0: no limit)
 #                               # The id is the client's word: a modified
 #                               # client can change it.
 # require_device_id = false     # refuse clients that send no device id
+# Bots that say they are bots: "allowed", "builtin" (only the client's own
+# bot) or "refused". This is a policy for honest bots; it does not detect a
+# bot that hides.
+# bot_policy = "allowed"
+# max_bots_per_ip = 0           # declared bots from one address (0: no limit)
 # Levels a character needs (0: none), 0-255.
 # global_chat_min_level = 0
 # exchange_min_level = 0        # both sides of the exchange

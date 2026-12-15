@@ -201,6 +201,8 @@ rebuild clients (PROPOSED as tooling, OPEN where it should live).
 | `level_cap` | `OPENSRO_LEVEL_CAP` | 0-255; 0 = the level table's own |
 | `max_accounts_per_device` | `OPENSRO_MAX_ACCOUNTS_PER_DEVICE` | 0 = no limit |
 | `require_device_id` | `OPENSRO_REQUIRE_DEVICE_ID` | |
+| `bot_policy` | `OPENSRO_BOT_POLICY` | `allowed`, `builtin` or `refused`; for bots that declare themselves (round 907, `server/cmd/server/bot.go`) |
+| `max_bots_per_ip` | `OPENSRO_MAX_BOTS_PER_IP` | 0 = no limit |
 | `max_players` | `OPENSRO_MAX_PLAYERS` | 1-65535 |
 | `max_users_per_ip` | `OPENSRO_MAX_USERS_PER_IP` | 0-65535, 0 = no limit |
 | `login_failure_tolerance` | `OPENSRO_LOGIN_FAILURE_TOLERANCE` | 1-100 |

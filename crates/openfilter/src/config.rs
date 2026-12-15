@@ -560,6 +560,11 @@ pub struct ServerSection {
     pub max_accounts_per_device: Option<u32>,
     /// Refuse a login whose client sent no device id.
     pub require_device_id: Option<bool>,
+    /// Bots that declare themselves: `allowed`, `builtin` (only the
+    /// client's own) or `refused`. It does not detect a bot that hides.
+    pub bot_policy: Option<String>,
+    /// Declared bots playing from one address at once (0: no limit).
+    pub max_bots_per_ip: Option<u32>,
     /// Item drop chance, in percent.
     pub drop_item_ratio: Option<u32>,
     /// Gold dropped, in percent.
