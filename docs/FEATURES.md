@@ -38,7 +38,7 @@ do, not how; nothing here was taken from their code.
 | Accounts per address | BUILT / SERVER | `[accounts] max_per_ip` in the filter; `max_users_per_ip` in the server (needs `proxy_header` and the server's `-proxy-trusted`, or it sees only the filter's address) |
 | Logins per account | BUILT | `[accounts] max_sessions`; the player is shown "already connected" |
 | Server capacity | SERVER / BUILT | `max_players` in the server, `max_connections` in the filter |
-| HWID / PC limit | SERVER | OpenSRO's client sends a device id before login (`0x000B`, OpenSRO's `docs/protocol/device_id.md`) and the server limits accounts per device (`OPENSRO_MAX_ACCOUNTS_PER_DEVICE`) and bans devices itself. The id is made by the client, so a modified client can change it. The filter lets the message through; reading it for the panel is PROPOSED |
+| HWID / PC limit | SERVER | OpenSRO's client sends a device id before login (`0x000B`, OpenSRO's `docs/protocol/device_id.md`) and the server limits accounts per device (`OPENSRO_MAX_ACCOUNTS_PER_DEVICE`) and bans devices itself; `[server] max_accounts_per_device` and `require_device_id` set them. The id is made by the client, so a modified client can change it. The filter lets the message through; reading it for the panel is PROPOSED |
 | Per-activity limits (per address or device in a job, fortress war, arena) | PROPOSED | needs game meaning and, for devices, the above |
 | Login attempts before a block | SERVER / BUILT | per account in the server: `login_failure_tolerance`, `login_failure_block_min`. Per address in the filter: `[accounts.login_failures]` bans an address after repeated wrong passwords across any accounts; and a login `rate` |
 
@@ -46,14 +46,18 @@ do, not how; nothing here was taken from their code.
 
 | Feature | State | Notes |
 | --- | --- | --- |
-| Experience rate | SERVER | `exp_ratio`, `exp_ratio_party`; 100-250 |
-| Skill point rate | SERVER | follows `exp_ratio`; OpenSRO has no separate SP rate |
-| Drop rate, gold rate | SERVER | `drop_item_ratio` 100-300, `drop_gold_ratio` 100-250 |
-| Rates above those caps | NEEDS OPENSRO | the caps are the server's own |
+| Experience rate | SERVER | `exp_ratio`, `exp_ratio_party`; 100-10000 (1x to 100x) |
+| Skill point rate | SERVER | `sp_ratio`, `sp_ratio_party`; left out, they follow the experience rates |
+| Gold rate | SERVER | `drop_gold_ratio`, 100-10000 |
+| Drop rate | SERVER | `drop_item_ratio`, 100-10000. OpenSRO's server carries the setting and does not apply it yet |
+| Level needed for global chat, exchange, a stall, party matching, forming a party | SERVER | `global_chat_min_level`, `exchange_min_level`, `stall_min_level`, `party_match_min_level`, `party_create_min_level` |
+| Delay between global messages, exchange requests, stalls | SERVER | `global_chat_delay_secs`, `exchange_delay_secs`, `stall_delay_secs` |
+| Logout countdown | SERVER | `logout_secs`, `logout_trade_secs` |
+| Plus cap, level cap | SERVER | `max_plus` (0-250), `level_cap` |
 | Inventory size, starting silk, GM accounts, inspection mode, PK, free teleport | SERVER | |
 | Any other `OPENSRO_*` setting | SERVER | `[server.env]` |
 | Changing these without a restart | NEEDS OPENSRO | a control API |
-| Level caps, plus caps, guild and union limits, per-action delays and level minimums | PROPOSED | belong in the server's rules; the filter could only refuse messages |
+| Guild and union limits | PROPOSED | belong in the server's rules; the filter could only refuse messages |
 
 ## Management
 
@@ -84,7 +88,7 @@ do, not how; nothing here was taken from their code.
 | Chat word filter and length limit | BUILT | `[chat] blocked_words`, `max_chars`: a line that breaks them is dropped. Plain substring matching, so it is easily got around; OpenSRO's server has its own abuse filter for names (`OPENSRO_ABUSE_FILTER`) |
 | Mute by account or character | BUILT | timed or until lifted, kept across restarts. The line is dropped and the sender is not told (DECIDED: the filter does not write frames into a running game stream) |
 | Chat spam limit | BUILT | an `[[opcode]]` `rate` on `0x00A5` and `0x00A8` |
-| Level requirement and cooldown for global chat | NEEDS OPENSRO | the filter does not know a character's level; being built in the server as settings |
+| Level requirement and cooldown for global chat | SERVER | `[server] global_chat_min_level`, `global_chat_delay_secs` |
 
 ## Client and branding
 

@@ -498,11 +498,49 @@ impl Default for StateSection {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServerSection {
-    /// Experience and skill-point gain for a character not in a party, in
-    /// percent (100 is 1x).
+    /// Experience gain for a character not in a party, in percent (100 is
+    /// 1x). Skill points follow it unless `sp_ratio` is set.
     pub exp_ratio: Option<u32>,
     /// The same for a character in a party.
     pub exp_ratio_party: Option<u32>,
+    /// Skill-point gain for a character not in a party, in percent (omit:
+    /// it follows `exp_ratio`).
+    pub sp_ratio: Option<u32>,
+    /// The same for a character in a party (omit: it follows
+    /// `exp_ratio_party`).
+    pub sp_ratio_party: Option<u32>,
+    /// The level a character needs to use the global chatting item (0: none).
+    pub global_chat_min_level: Option<u32>,
+    /// The level both sides of an exchange need (0: none).
+    pub exchange_min_level: Option<u32>,
+    /// The level a character needs to open a stall (0: none).
+    pub stall_min_level: Option<u32>,
+    /// The level a character needs to register or join a party-matching
+    /// entry (0: none).
+    pub party_match_min_level: Option<u32>,
+    /// The level a character needs to form a party (the server's default: 5).
+    pub party_create_min_level: Option<u32>,
+    /// Seconds between two global messages of one character (0: none).
+    pub global_chat_delay_secs: Option<u32>,
+    /// Seconds between two exchange requests of one character (0: none).
+    pub exchange_delay_secs: Option<u32>,
+    /// Seconds between two stalls opened by one character (0: none).
+    pub stall_delay_secs: Option<u32>,
+    /// The logout countdown in seconds (the server's default: 5).
+    pub logout_secs: Option<u32>,
+    /// The logout countdown with trade goods on the transport (the server's
+    /// default: 60).
+    pub logout_trade_secs: Option<u32>,
+    /// The highest plus an elixir can reach (the server's default and
+    /// ceiling: 250).
+    pub max_plus: Option<u32>,
+    /// The level experience stops at (0: the level table's own).
+    pub level_cap: Option<u32>,
+    /// Accounts logged in from one device id at once (0: no limit). The id
+    /// is what the client says it is.
+    pub max_accounts_per_device: Option<u32>,
+    /// Refuse a login whose client sent no device id.
+    pub require_device_id: Option<bool>,
     /// Item drop chance, in percent.
     pub drop_item_ratio: Option<u32>,
     /// Gold dropped, in percent.

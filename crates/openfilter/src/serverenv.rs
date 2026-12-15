@@ -26,26 +26,84 @@ struct Ratio {
     cap: u32,
 }
 
+/// The ceiling of every rate, in percent: `rates.MaxRatio` is 100x
+/// (`server/internal/rates/rates.go`).
+const RATE_CAP: u32 = 10_000;
+
 const EXP: Ratio = Ratio {
     key: "exp_ratio",
     env: "OPENSRO_EXP_RATIO",
-    cap: 250,
+    cap: RATE_CAP,
 };
 const EXP_PARTY: Ratio = Ratio {
     key: "exp_ratio_party",
     env: "OPENSRO_EXP_RATIO_PARTY",
-    cap: 250,
+    cap: RATE_CAP,
+};
+const SP: Ratio = Ratio {
+    key: "sp_ratio",
+    env: "OPENSRO_SP_RATIO",
+    cap: RATE_CAP,
+};
+const SP_PARTY: Ratio = Ratio {
+    key: "sp_ratio_party",
+    env: "OPENSRO_SP_RATIO_PARTY",
+    cap: RATE_CAP,
 };
 const DROP_ITEM: Ratio = Ratio {
     key: "drop_item_ratio",
     env: "OPENSRO_DROP_ITEM_RATIO",
-    cap: 300,
+    cap: RATE_CAP,
 };
 const DROP_GOLD: Ratio = Ratio {
     key: "drop_gold_ratio",
     env: "OPENSRO_DROP_GOLD_AMOUNT_COEF",
-    cap: 250,
+    cap: RATE_CAP,
 };
+
+/// The server's rules that are a whole number in a range
+/// (`server/cmd/server/serverrules.go`, bounds in
+/// `server/internal/settings/settings.go`): the key, the variable, the
+/// lowest and the highest value.
+const RULES: [(&str, &str, u32, u32); 12] = [
+    (
+        "global_chat_min_level",
+        "OPENSRO_GLOBAL_CHAT_MIN_LEVEL",
+        0,
+        255,
+    ),
+    ("exchange_min_level", "OPENSRO_EXCHANGE_MIN_LEVEL", 0, 255),
+    ("stall_min_level", "OPENSRO_STALL_MIN_LEVEL", 0, 255),
+    (
+        "party_match_min_level",
+        "OPENSRO_PARTY_MATCH_MIN_LEVEL",
+        0,
+        255,
+    ),
+    (
+        "party_create_min_level",
+        "OPENSRO_PARTY_CREATE_MIN_LEVEL",
+        0,
+        255,
+    ),
+    (
+        "global_chat_delay_secs",
+        "OPENSRO_GLOBAL_CHAT_DELAY_SECONDS",
+        0,
+        86_400,
+    ),
+    (
+        "exchange_delay_secs",
+        "OPENSRO_EXCHANGE_DELAY_SECONDS",
+        0,
+        86_400,
+    ),
+    ("stall_delay_secs", "OPENSRO_STALL_DELAY_SECONDS", 0, 86_400),
+    ("logout_secs", "OPENSRO_LOGOUT_SECONDS", 0, 255),
+    ("logout_trade_secs", "OPENSRO_LOGOUT_TRADE_SECONDS", 0, 255),
+    ("max_plus", "OPENSRO_MAX_PLUS", 0, 250),
+    ("level_cap", "OPENSRO_LEVEL_CAP", 0, 255),
+];
 
 fn fail<T>(msg: String) -> Result<T, ConfigError> {
     Err(ConfigError(format!("[server]: {msg}")))
@@ -103,8 +161,40 @@ pub fn render(server: &ServerSection) -> Result<Vec<(String, String)>, ConfigErr
     let mut out: Vec<(String, String)> = Vec::new();
     ratio(&mut out, &EXP, server.exp_ratio)?;
     ratio(&mut out, &EXP_PARTY, server.exp_ratio_party)?;
+    ratio(&mut out, &SP, server.sp_ratio)?;
+    ratio(&mut out, &SP_PARTY, server.sp_ratio_party)?;
     ratio(&mut out, &DROP_ITEM, server.drop_item_ratio)?;
     ratio(&mut out, &DROP_GOLD, server.drop_gold_ratio)?;
+    let rules = [
+        server.global_chat_min_level,
+        server.exchange_min_level,
+        server.stall_min_level,
+        server.party_match_min_level,
+        server.party_create_min_level,
+        server.global_chat_delay_secs,
+        server.exchange_delay_secs,
+        server.stall_delay_secs,
+        server.logout_secs,
+        server.logout_trade_secs,
+        server.max_plus,
+        server.level_cap,
+    ];
+    for ((key, env, min, max), value) in RULES.into_iter().zip(rules) {
+        ranged(&mut out, key, env, value, min, max)?;
+    }
+    ranged(
+        &mut out,
+        "max_accounts_per_device",
+        "OPENSRO_MAX_ACCOUNTS_PER_DEVICE",
+        server.max_accounts_per_device,
+        0,
+        2_147_483_647,
+    )?;
+    flag(
+        &mut out,
+        "OPENSRO_REQUIRE_DEVICE_ID",
+        server.require_device_id,
+    );
     ranged(
         &mut out,
         "max_players",
@@ -119,7 +209,7 @@ pub fn render(server: &ServerSection) -> Result<Vec<(String, String)>, ConfigErr
         "OPENSRO_MAX_USERS_PER_IP",
         server.max_users_per_ip,
         0,
-        u32::MAX,
+        65_535,
     )?;
     ranged(
         &mut out,
@@ -239,7 +329,7 @@ mod tests {
     fn writes_the_servers_own_names() {
         let vars = rendered(
             r#"
-exp_ratio = 250
+exp_ratio = 2500
 exp_ratio_party = 200
 drop_item_ratio = 300
 drop_gold_ratio = 150
@@ -262,7 +352,7 @@ OPENSRO_LOGIN_COPYRIGHT = "(c) My Server"
         let want = [
             ("OPENSRO_DROP_GOLD_AMOUNT_COEF", "150"),
             ("OPENSRO_DROP_ITEM_RATIO", "300"),
-            ("OPENSRO_EXP_RATIO", "250"),
+            ("OPENSRO_EXP_RATIO", "2500"),
             ("OPENSRO_EXP_RATIO_PARTY", "200"),
             ("OPENSRO_GM_ACCOUNTS", "Pain,Konan"),
             ("OPENSRO_INSPECTION", "false"),
@@ -283,15 +373,60 @@ OPENSRO_LOGIN_COPYRIGHT = "(c) My Server"
 
     #[test]
     fn a_rate_the_server_would_clamp_is_refused_with_the_reason() {
-        assert!(refused("exp_ratio = 500").contains("caps it at 250 (2.5x)"));
-        assert!(refused("exp_ratio = 251").contains("250"));
+        assert!(refused("exp_ratio = 10001").contains("caps it at 10000 (100x)"));
         assert!(refused("exp_ratio = 99").contains("floor is 100"));
-        assert!(refused("exp_ratio_party = 300").contains("250"));
-        assert!(refused("drop_item_ratio = 301").contains("caps it at 300 (3x)"));
+        assert!(refused("exp_ratio_party = 20000").contains("10000"));
+        assert!(refused("sp_ratio = 50").contains("sp_ratio"));
+        assert!(refused("sp_ratio_party = 10001").contains("sp_ratio_party"));
+        assert!(refused("drop_item_ratio = 10001").contains("10000"));
         assert!(refused("drop_gold_ratio = 0").contains("floor"));
         // The bounds themselves are fine.
         assert_eq!(rendered("exp_ratio = 100")[0].1, "100");
-        assert_eq!(rendered("drop_item_ratio = 300")[0].1, "300");
+        assert_eq!(rendered("drop_item_ratio = 10000")[0].1, "10000");
+        assert_eq!(
+            rendered("sp_ratio = 300\nsp_ratio_party = 400"),
+            [
+                ("OPENSRO_SP_RATIO".to_string(), "300".to_string()),
+                ("OPENSRO_SP_RATIO_PARTY".to_string(), "400".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn writes_the_server_rules_and_holds_them_to_their_ranges() {
+        let vars = rendered(
+            "global_chat_min_level = 20\nexchange_min_level = 10\nstall_min_level = 15\n\
+             party_match_min_level = 5\nparty_create_min_level = 1\nglobal_chat_delay_secs = 30\n\
+             exchange_delay_secs = 5\nstall_delay_secs = 60\nlogout_secs = 10\n\
+             logout_trade_secs = 90\nmax_plus = 12\nlevel_cap = 110\n\
+             max_accounts_per_device = 2\nrequire_device_id = true\n",
+        );
+        let want = [
+            ("OPENSRO_EXCHANGE_DELAY_SECONDS", "5"),
+            ("OPENSRO_EXCHANGE_MIN_LEVEL", "10"),
+            ("OPENSRO_GLOBAL_CHAT_DELAY_SECONDS", "30"),
+            ("OPENSRO_GLOBAL_CHAT_MIN_LEVEL", "20"),
+            ("OPENSRO_LEVEL_CAP", "110"),
+            ("OPENSRO_LOGOUT_SECONDS", "10"),
+            ("OPENSRO_LOGOUT_TRADE_SECONDS", "90"),
+            ("OPENSRO_MAX_ACCOUNTS_PER_DEVICE", "2"),
+            ("OPENSRO_MAX_PLUS", "12"),
+            ("OPENSRO_PARTY_CREATE_MIN_LEVEL", "1"),
+            ("OPENSRO_PARTY_MATCH_MIN_LEVEL", "5"),
+            ("OPENSRO_REQUIRE_DEVICE_ID", "true"),
+            ("OPENSRO_STALL_DELAY_SECONDS", "60"),
+            ("OPENSRO_STALL_MIN_LEVEL", "15"),
+        ];
+        let got: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(got, want);
+
+        assert!(refused("global_chat_min_level = 256").contains("0-255"));
+        assert!(refused("stall_delay_secs = 86401").contains("0-86400"));
+        assert!(refused("logout_secs = 256").contains("0-255"));
+        assert!(refused("max_plus = 251").contains("0-250"));
+        assert!(refused("level_cap = 300").contains("0-255"));
+        assert!(refused("max_users_per_ip = 65536").contains("0-65535"));
+        assert_eq!(rendered("max_plus = 0")[0].1, "0");
     }
 
     #[test]

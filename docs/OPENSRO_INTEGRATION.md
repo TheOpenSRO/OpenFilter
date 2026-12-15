@@ -169,12 +169,28 @@ rebuild clients (PROPOSED as tooling, OPEN where it should live).
 
 | Key | Variable | Bounds (the server's own) |
 | --- | --- | --- |
-| `exp_ratio` | `OPENSRO_EXP_RATIO` | 100-250 (percent) |
-| `exp_ratio_party` | `OPENSRO_EXP_RATIO_PARTY` | 100-250 |
-| `drop_item_ratio` | `OPENSRO_DROP_ITEM_RATIO` | 100-300 |
-| `drop_gold_ratio` | `OPENSRO_DROP_GOLD_AMOUNT_COEF` | 100-250 |
+| `exp_ratio` | `OPENSRO_EXP_RATIO` | 100-10000 (percent: 1x to 100x) |
+| `exp_ratio_party` | `OPENSRO_EXP_RATIO_PARTY` | 100-10000 |
+| `sp_ratio` | `OPENSRO_SP_RATIO` | 100-10000; left out, it follows `exp_ratio` |
+| `sp_ratio_party` | `OPENSRO_SP_RATIO_PARTY` | 100-10000; left out, it follows `exp_ratio_party` |
+| `drop_item_ratio` | `OPENSRO_DROP_ITEM_RATIO` | 100-10000; the server carries it and nothing there applies it yet |
+| `drop_gold_ratio` | `OPENSRO_DROP_GOLD_AMOUNT_COEF` | 100-10000 |
+| `global_chat_min_level` | `OPENSRO_GLOBAL_CHAT_MIN_LEVEL` | 0-255, 0 = none |
+| `exchange_min_level` | `OPENSRO_EXCHANGE_MIN_LEVEL` | 0-255; both sides of the exchange |
+| `stall_min_level` | `OPENSRO_STALL_MIN_LEVEL` | 0-255 |
+| `party_match_min_level` | `OPENSRO_PARTY_MATCH_MIN_LEVEL` | 0-255 |
+| `party_create_min_level` | `OPENSRO_PARTY_CREATE_MIN_LEVEL` | 0-255; the server's default is 5 |
+| `global_chat_delay_secs` | `OPENSRO_GLOBAL_CHAT_DELAY_SECONDS` | 0-86400 |
+| `exchange_delay_secs` | `OPENSRO_EXCHANGE_DELAY_SECONDS` | 0-86400 |
+| `stall_delay_secs` | `OPENSRO_STALL_DELAY_SECONDS` | 0-86400 |
+| `logout_secs` | `OPENSRO_LOGOUT_SECONDS` | 0-255; default 5 |
+| `logout_trade_secs` | `OPENSRO_LOGOUT_TRADE_SECONDS` | 0-255; default 60 |
+| `max_plus` | `OPENSRO_MAX_PLUS` | 0-250; default 250 |
+| `level_cap` | `OPENSRO_LEVEL_CAP` | 0-255; 0 = the level table's own |
+| `max_accounts_per_device` | `OPENSRO_MAX_ACCOUNTS_PER_DEVICE` | 0 = no limit |
+| `require_device_id` | `OPENSRO_REQUIRE_DEVICE_ID` | |
 | `max_players` | `OPENSRO_MAX_PLAYERS` | 1-65535 |
-| `max_users_per_ip` | `OPENSRO_MAX_USERS_PER_IP` | 0 = no limit |
+| `max_users_per_ip` | `OPENSRO_MAX_USERS_PER_IP` | 0-65535, 0 = no limit |
 | `login_failure_tolerance` | `OPENSRO_LOGIN_FAILURE_TOLERANCE` | 1-100 |
 | `login_failure_block_min` | `OPENSRO_LOGIN_FAILURE_BLOCK_MIN` | 0-525600 |
 | `inventory_size` | `OPENSRO_INVENTORY_SIZE` | 1-96 |
@@ -185,15 +201,15 @@ rebuild clients (PROPOSED as tooling, OPEN where it should live).
 | `teleport_free` | `OPENSRO_TELEPORT_FREE` | |
 | `[server.env]` | any `OPENSRO_*` | not checked beyond the name |
 
-A value the server would clamp is refused by `openfilter check` with the
-reason, rather than written and silently changed.
+A value the server would clamp or refuse is refused by `openfilter check` with
+the reason, rather than written and silently changed. The bounds are the
+server's: the rates' in `server/internal/rates/rates.go` (`MaxRatio`), the
+rules' in `server/cmd/server/serverrules.go` and
+`server/internal/settings/settings.go`, the device settings' in
+`server/cmd/server/device.go`.
 
 What that table cannot do today:
 
-- **Experience above 2.5x, drops above 3x.** The caps are in OpenSRO's rates
-  code. Higher rates are a decision for OpenSRO.
-- **A separate skill-point rate.** OpenSRO applies the experience ratio to
-  both.
 - **Taking effect without a restart.** See the control API below.
 
 ## What OpenSRO would need to change
