@@ -22,7 +22,7 @@ jobs:
     name: fmt, clippy, doc
     runs-on: [self-hosted, openfilter]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # The toolchain and its components come from rust-toolchain.toml.
       - run: rustup show active-toolchain || rustup toolchain install
       - run: cargo fmt --all -- --check
@@ -45,13 +45,13 @@ jobs:
           - name: macos-arm64
             os: macos-latest
           - name: macos-x64
-            os: macos-13
+            os: macos-15-intel
           - name: windows-x64
             os: windows-latest
           - name: windows-arm64
             os: windows-11-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: rustup show active-toolchain || rustup toolchain install
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked -p openfilter
