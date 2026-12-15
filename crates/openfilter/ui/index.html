@@ -30,6 +30,7 @@
       <button type="button" data-page="bans">Bans <span id="nav-bans" class="count"></span></button>
       <button type="button" data-page="chat">Chat <span id="nav-chat" class="count"></span></button>
       <button type="button" data-page="activity">Activity</button>
+      <button type="button" data-page="audit">Audit trail</button>
       <button type="button" data-page="server">Game server</button>
       <button type="button" data-page="traffic">Traffic</button>
       <button type="button" data-page="packs">Client packs</button>
@@ -157,6 +158,15 @@
         <button id="server-punish" type="button" class="admin-only">Ban, mute or kick</button>
       </div>
       <div id="server"></div>
+    </section>
+
+    <section id="page-audit" class="page" hidden>
+      <p class="dim">What operators did, newest first: bans, mutes and kicks placed or lifted by hand, maintenance, reloads and requests to the game server. Kept apart from Activity, so a busy day does not push it out, and across a restart.</p>
+      <div class="toolbar">
+        <input id="audit-filter" type="search" placeholder="Filter by operator, player or word">
+        <span id="audit-count" class="dim"></span>
+      </div>
+      <div id="audit"></div>
     </section>
 
     <section id="page-activity" class="page" hidden>

@@ -21,7 +21,7 @@ use openfilter_core::inspect::{Inspector, InspectorFactory};
 use openfilter_core::net::{any_contains, canonical, Cidr};
 use openfilter_core::opensro::{BotKind, ChatSent, GmCommand};
 use openfilter_core::policy::Policy;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, Notify};
 
 use crate::history::{History, Sample};
@@ -177,6 +177,25 @@ pub struct Hub {
     chat_tx: broadcast::Sender<ChatEntry>,
     mutes_path: Option<PathBuf>,
     mutes_dirty: AtomicBool,
+    audit: Mutex<VecDeque<AuditEntry>>,
+    audit_path: Option<PathBuf>,
+    audit_dirty: AtomicBool,
+}
+
+/// The audit trail's file: beside the bans'.
+const AUDIT_FILE: &str = "audit.json";
+/// How many operator actions the audit trail keeps: the newest.
+const AUDIT_RING: usize = 1_000;
+
+/// One thing an operator did, as the audit trail keeps it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AuditEntry {
+    /// When, in Unix seconds.
+    pub unix: u64,
+    /// Who: the name of the operator's token.
+    pub by: String,
+    /// What, as the event list writes that event.
+    pub event: serde_json::Value,
 }
 
 /// The mutes' file: beside the bans'.
@@ -296,6 +315,13 @@ impl Hub {
                 }
             }
         }
+        let audit_path = bans_path.as_ref().map(|p| p.with_file_name(AUDIT_FILE));
+        let audit: VecDeque<AuditEntry> = match &audit_path {
+            Some(path) => store::load_value::<Vec<AuditEntry>>(path)?
+                .unwrap_or_default()
+                .into(),
+            None => VecDeque::new(),
+        };
         let (event_tx, _) = broadcast::channel(EVENT_CHANNEL);
         let (chat_tx, _) = broadcast::channel(EVENT_CHANNEL);
         Ok(Arc::new(Hub {
@@ -329,6 +355,9 @@ impl Hub {
             chat_tx,
             mutes_path,
             mutes_dirty: AtomicBool::new(false),
+            audit: Mutex::new(audit),
+            audit_path,
+            audit_dirty: AtomicBool::new(false),
         }))
     }
 
@@ -1065,7 +1094,27 @@ impl Hub {
             }
             _ => Ok(()),
         };
-        addresses.and(accounts).and(mutes)
+        let audit = match &self.audit_path {
+            Some(path) if self.audit_dirty.swap(false, Ordering::AcqRel) => {
+                let entries: Vec<AuditEntry> = lock(&self.audit).iter().cloned().collect();
+                store::save_value(path, Some(&entries)).inspect_err(|_| {
+                    self.audit_dirty.store(true, Ordering::Release);
+                })
+            }
+            _ => Ok(()),
+        };
+        addresses.and(accounts).and(mutes).and(audit)
+    }
+
+    /// The newest `limit` things operators did, oldest first: every ban,
+    /// mute and kick placed or lifted by hand, maintenance, reloads and
+    /// requests to the game server, each with who did it. Kept apart from
+    /// the event list, so a busy day does not push it out, and (with a bans
+    /// file) across a restart in `audit.json` beside it.
+    pub fn audit(&self, limit: usize) -> Vec<AuditEntry> {
+        let audit = lock(&self.audit);
+        let skip = audit.len().saturating_sub(limit);
+        audit.iter().skip(skip).cloned().collect()
     }
 
     // --- counters and events ---
@@ -1122,6 +1171,20 @@ impl Hub {
             log.ring.push_back(stamped.clone());
             stamped
         };
+        if let Some(by) = stamped.event.operator() {
+            if let Ok(event) = serde_json::to_value(&stamped.event) {
+                let mut audit = lock(&self.audit);
+                if audit.len() == AUDIT_RING {
+                    audit.pop_front();
+                }
+                audit.push_back(AuditEntry {
+                    unix: stamped.unix,
+                    by: by.to_string(),
+                    event,
+                });
+                self.audit_dirty.store(true, Ordering::Release);
+            }
+        }
         match &stamped.event {
             Event::Banned { .. }
             | Event::Unbanned { .. }

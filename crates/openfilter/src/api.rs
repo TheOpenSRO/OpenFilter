@@ -259,6 +259,7 @@ impl Admin {
             .route("/opcodes", get(opcodes))
             .route("/opcodes/names", get(opcode_names))
             .route("/events", get(events))
+            .route("/audit", get(audit))
             .route("/events/stream", get(events_stream))
             .route("/packs", get(packs))
             .route("/config", get(config))
@@ -1249,6 +1250,14 @@ async fn events(State(admin): State<Arc<Admin>>, Query(query): Query<EventsQuery
     Json(json!({ "events": list })).into_response()
 }
 
+/// The most audit entries one request lists: all the trail keeps.
+const MAX_AUDIT: usize = 1_000;
+
+async fn audit(State(admin): State<Arc<Admin>>, Query(query): Query<EventsQuery>) -> Response {
+    let limit = query.limit.unwrap_or(200).clamp(1, MAX_AUDIT);
+    Json(json!({ "audit": admin.hub.audit(limit) })).into_response()
+}
+
 async fn stopped(shutdown: &mut watch::Receiver<bool>) {
     loop {
         if *shutdown.borrow() {
@@ -2125,6 +2134,64 @@ role = "read"
         assert_eq!(body["logging"]["public"], false);
         let (status, _, _) = call(&rig, lift(ADMIN, "/api/v1/characters/Tobi/sessions")).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn what_operators_do_is_kept_in_the_audit_trail() {
+        let rig = rig("audit");
+        let (_, _, body) = call(&rig, get_as("/api/v1/audit", READER)).await;
+        assert_eq!(body["audit"], json!([]));
+        let (status, _, _) = call(
+            &rig,
+            Call {
+                method: Method::POST,
+                path: "/api/v1/bans",
+                from: "127.0.0.1",
+                token: Some(ADMIN),
+                body: Some(r#"{"target": "203.0.113.7", "reason": "flood"}"#),
+            },
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        // What the rules do themselves, and what players do, is not an
+        // operator's.
+        rig.hub.ban(
+            "203.0.113.8".parse().unwrap(),
+            "wrong passwords",
+            "auto",
+            Some(60),
+        );
+        rig.hub.emit(Event::Login {
+            session: 1,
+            ip: "198.51.100.4".parse().unwrap(),
+            username: Some("Pain".into()),
+            device: None,
+        });
+        let (status, _, _) = call(
+            &rig,
+            Call {
+                method: Method::DELETE,
+                path: "/api/v1/bans?target=203.0.113.7",
+                from: "127.0.0.1",
+                token: Some(ADMIN),
+                body: None,
+            },
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (status, _, body) = call(&rig, get_as("/api/v1/audit", READER)).await;
+        assert_eq!(status, StatusCode::OK);
+        let trail = body["audit"].as_array().unwrap();
+        assert_eq!(trail.len(), 2, "{trail:?}");
+        assert_eq!(trail[0]["by"], "owner");
+        assert_eq!(trail[0]["event"]["type"], "banned");
+        assert_eq!(trail[0]["event"]["ban"]["reason"], "flood");
+        assert_eq!(trail[1]["event"]["type"], "unbanned");
+        assert!(trail[1]["unix"].as_u64().unwrap() > 0);
+        let (_, _, body) = call(&rig, get_as("/api/v1/audit?limit=1", READER)).await;
+        assert_eq!(body["audit"].as_array().unwrap().len(), 1);
+        assert_eq!(body["audit"][0]["event"]["type"], "unbanned");
     }
 
     #[tokio::test]

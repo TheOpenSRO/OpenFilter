@@ -1262,6 +1262,32 @@ async fn a_connection_is_a_bot_once_the_server_accepts_it() {
     assert_eq!(rig.hub.stats().refused_frames, 0);
 }
 
+#[test]
+fn the_audit_trail_outlives_a_restart() {
+    let dir = std::env::temp_dir().join(format!("openfilter-audit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let bans = dir.join("bans.json");
+    let open = || Hub::new(Policy::default(), GateConfig::default(), Some(bans.clone())).unwrap();
+    {
+        let hub = open();
+        assert!(hub.audit(10).is_empty());
+        hub.ban("203.0.113.7".parse().unwrap(), "flood", "owner", None);
+        hub.ban("203.0.113.8".parse().unwrap(), "strikes", "auto", Some(60));
+        assert!(hub.unban(&"203.0.113.7".parse().unwrap(), "helper"));
+        hub.persist().unwrap();
+    }
+    let hub = open();
+    let trail = hub.audit(10);
+    assert_eq!(trail.len(), 2);
+    assert_eq!(trail[0].by, "owner");
+    assert_eq!(trail[0].event["type"], "banned");
+    assert_eq!(trail[1].by, "helper");
+    assert_eq!(trail[1].event["type"], "unbanned");
+    // The newest are the ones listed.
+    assert_eq!(hub.audit(1)[0].by, "helper");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A GM console line as a client sends it.
 fn gm_payload(character: &str, line: &str) -> Vec<u8> {
     let mut p = one_string(character);

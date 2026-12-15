@@ -289,9 +289,57 @@ pub enum Event {
     },
 }
 
+impl Event {
+    /// The operator who did this, when it is something an operator did: a
+    /// ban, a mute or a kick placed or lifted by hand, maintenance, a
+    /// reload, a request to the game server. `None` for what players and
+    /// the filter's own rules do (an automatic ban is the rules').
+    pub fn operator(&self) -> Option<&str> {
+        let by = match self {
+            Event::Banned { ban } => &ban.by,
+            Event::AccountBanned { ban } => &ban.by,
+            Event::Muted { mute } => &mute.by,
+            Event::Unbanned { by, .. }
+            | Event::AccountUnbanned { by, .. }
+            | Event::Unmuted { by, .. }
+            | Event::Kicked { by, .. }
+            | Event::Maintenance { by, .. }
+            | Event::Reloaded { by }
+            | Event::ServerControl { by, .. } => by,
+            _ => return None,
+        };
+        (by != "auto").then_some(by.as_str())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_the_operator_of_what_an_operator_did() {
+        let kicked = Event::Kicked {
+            session: 7,
+            by: "owner".into(),
+        };
+        assert_eq!(kicked.operator(), Some("owner"));
+        let ban = |by: &str| Event::Banned {
+            ban: Ban {
+                target: "203.0.113.7".parse().unwrap(),
+                reason: "flood".into(),
+                by: by.into(),
+                created_unix: 1,
+                expires_unix: None,
+            },
+        };
+        assert_eq!(ban("helper").operator(), Some("helper"));
+        // The rules' own bans and what players do are nobody's.
+        assert_eq!(ban("auto").operator(), None);
+        let expired = Event::BanExpired {
+            target: "203.0.113.7".into(),
+        };
+        assert_eq!(expired.operator(), None);
+    }
 
     #[test]
     fn events_are_tagged_objects() {

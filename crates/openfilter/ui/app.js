@@ -1202,6 +1202,32 @@ const pages = {
     clear($('activity')).appendChild(feed);
   },
 
+  async audit() {
+    const got = await api('/audit?limit=1000');
+    const needle = $('audit-filter').value.trim();
+    const days = el('div');
+    let day = '';
+    let feed = null;
+    let shown = 0;
+    for (let i = got.audit.length - 1; i >= 0; i -= 1) {
+      const a = got.audit[i];
+      const line = describe(Object.assign({}, a.event, { unix: a.unix }));
+      if (!matches(needle, [a.by, line.text])) continue;
+      const date = new Date(a.unix * 1000).toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+      if (date !== day) {
+        day = date;
+        days.appendChild(el('h2', date));
+        feed = el('div', null, 'feed');
+        days.appendChild(feed);
+      }
+      feed.appendChild(line.node);
+      shown += 1;
+    }
+    $('audit-count').textContent = shown + ' of ' + got.audit.length;
+    if (!shown) days.appendChild(el('p', got.audit.length ? 'Nothing matches.' : 'No operator has done anything yet.', 'none'));
+    fill('audit', days);
+  },
+
   async traffic() {
     await loadNames();
 
@@ -1417,7 +1443,7 @@ function describe(e) {
     case 'muted':
       kind = 'ban'; tag = ['mute', 'bad'];
       parts = [(e.mute.kind === 'account' ? 'Account ' : 'Character '), who(e.mute.name), ' muted by ' + e.mute.by + ' '
-        + until(e.mute.expires_unix).replace(/^in /, 'for ') + (e.mute.reason ? ': ' + e.mute.reason : '')];
+        + lasting(e.mute) + (e.mute.reason ? ': ' + e.mute.reason : '')];
       break;
     case 'unmuted':
       kind = 'ban'; tag = ['lifted', 'good'];
@@ -1429,12 +1455,12 @@ function describe(e) {
       break;
     case 'banned':
       kind = 'ban'; tag = ['ban', 'bad'];
-      parts = [from(e.ban.target), ' banned by ' + e.ban.by + ' ' + until(e.ban.expires_unix).replace(/^in /, 'for ')
+      parts = [from(e.ban.target), ' banned by ' + e.ban.by + ' ' + lasting(e.ban)
         + (e.ban.reason ? ': ' + e.ban.reason : '')];
       break;
     case 'account_banned':
       kind = 'ban'; tag = ['ban', 'bad'];
-      parts = ['Account ', who(e.ban.account), ' banned by ' + e.ban.by + ' ' + until(e.ban.expires_unix).replace(/^in /, 'for ')
+      parts = ['Account ', who(e.ban.account), ' banned by ' + e.ban.by + ' ' + lasting(e.ban)
         + (e.ban.reason ? ': ' + e.ban.reason : '')];
       break;
     case 'unbanned':
@@ -1504,6 +1530,11 @@ async function loadNames() {
     });
   } catch (e) { /* the names are a nicety */ }
   state.names = names;
+}
+
+// How long a ban or a mute was placed for, whenever it is read.
+function lasting(p) {
+  return p.expires_unix ? 'for ' + span(Math.max(0, p.expires_unix - p.created_unix)) : 'until lifted';
 }
 
 // An opcode as a sentence shows it: its number, and its name when it has one.
@@ -1706,7 +1737,7 @@ document.querySelectorAll('#activity-kinds button').forEach((b) => {
   });
 });
 
-['players-filter', 'bans-filter', 'chat-filter', 'activity-filter', 'traffic-filter'].forEach((id) => {
+['players-filter', 'bans-filter', 'chat-filter', 'activity-filter', 'audit-filter', 'traffic-filter'].forEach((id) => {
   $(id).addEventListener('input', refresh);
 });
 $('traffic-refused').addEventListener('change', refresh);

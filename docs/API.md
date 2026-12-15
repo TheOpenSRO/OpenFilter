@@ -46,6 +46,7 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | PUT | `/maintenance` | admin | turn maintenance on or off |
 | GET | `/metrics` | read | the counters in Prometheus' text format |
 | GET | `/history?minutes=<n>` | read | the last minutes, one sample each (at most a day) |
+| GET | `/audit` | read | what operators did, oldest first: `{"audit": [{"unix": 1797297000, "by": "owner", "event": {"type": "banned", ...}}]}`. The newest 1,000 (`?limit=`, default 200): bans, mutes and kicks placed or lifted by hand, maintenance, reloads, requests to the game server. Kept apart from `/events` and, in `audit.json` in the state folder, across a restart |
 | GET | `/opcodes` | read | per-opcode counts since start |
 | GET | `/opcodes/names` | read | OpenSRO's name for each opcode its server code names: `{"names": [{"opcode": 24834, "hex": "0x6102", "name": "gateway login"}]}`. For showing to people; no rule goes by a name |
 | GET | `/events` | read | event history (`?after=<seq>&limit=<n>`, at most 1000) |
