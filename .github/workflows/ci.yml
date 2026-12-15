@@ -40,22 +40,48 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo build --release --locked -p openfilter
 
-  # The other targets are type-checked from Linux: this proves the code
-  # compiles for them, not that its tests pass there.
+  # The other targets are built from Linux: this proves the code compiles and
+  # links for them, not that its tests pass there. The TLS library the alerts
+  # use (rustls with ring) has C and assembly in it, so a C compiler for each
+  # target is needed: zig is one for all of them. With zig the Windows
+  # targets are the GNU ones; the MSVC ones cannot be built from Linux.
   cross:
-    name: check (other targets)
+    name: build (other targets)
     runs-on: [self-hosted, openfilter]
+    env:
+      ZIG_VERSION: 0.13.0
+      # Of zig-linux-x86_64-0.13.0.tar.xz, as ziglang.org/download/index.json
+      # gives it.
+      ZIG_SHA256: d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea
+      ZIGBUILD_VERSION: 0.23.4
     steps:
       - uses: actions/checkout@v5
       - run: rustup show active-toolchain || rustup toolchain install
-      - name: cargo check for Windows, macOS and Linux arm64
+      - name: zig and cargo-zigbuild
+        run: |
+          set -e
+          zig_dir="$HOME/.cache/openfilter-ci/zig-$ZIG_VERSION"
+          if [ ! -x "$zig_dir/zig" ]; then
+            tmp="$(mktemp -d)"
+            curl -fsSL -o "$tmp/zig.tar.xz" \
+              "https://ziglang.org/download/$ZIG_VERSION/zig-linux-x86_64-$ZIG_VERSION.tar.xz"
+            echo "$ZIG_SHA256  $tmp/zig.tar.xz" | sha256sum -c -
+            mkdir -p "$zig_dir"
+            tar -xJf "$tmp/zig.tar.xz" --strip-components=1 -C "$zig_dir"
+            rm -rf "$tmp"
+          fi
+          echo "$zig_dir" >> "$GITHUB_PATH"
+          if ! cargo zigbuild --help >/dev/null 2>&1; then
+            cargo install --locked cargo-zigbuild --version "$ZIGBUILD_VERSION"
+          fi
+      - name: cargo zigbuild for Windows, macOS and Linux arm64
         run: |
           set -e
           for target in \
-            x86_64-pc-windows-msvc aarch64-pc-windows-msvc \
+            x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm \
             x86_64-apple-darwin aarch64-apple-darwin \
             aarch64-unknown-linux-gnu
           do
             rustup target add "$target"
-            cargo check --workspace --all-targets --locked --target "$target"
+            cargo zigbuild --workspace --all-targets --locked --target "$target"
           done
