@@ -8,9 +8,12 @@
 //! The header is sent once, before anything else, on the connection to the
 //! server.
 //!
-//! OpenSRO's gateway does not read this header today: it must be taught to
-//! (from trusted addresses only) before a listener turns `proxy_header` on.
-//! Until then the server sees every player at the filter's address.
+//! OpenSRO's gateway reads this header from the addresses named in its
+//! `-proxy-trusted` setting (OpenSRO round 901), and from those addresses it
+//! requires it. So a listener's `proxy_header` and the server's
+//! `-proxy-trusted` are switched on together: a server that does not expect
+//! the header waits on its bytes as a frame that never completes, and a
+//! server that expects it refuses a connection without one.
 
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 

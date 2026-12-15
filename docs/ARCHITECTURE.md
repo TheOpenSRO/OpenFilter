@@ -101,7 +101,9 @@ changes nothing.
 
 Behind any proxy, the server sees the proxy's address for every player. The
 server's own per-address features (accounts per address, address in its logs)
-then see one address. The filter can send a PROXY protocol v2 header carrying
-the player's address (BUILT, off by default), but OpenSRO's gateway does not
-read one yet. See `OPENSRO_INTEGRATION.md`. Until it does, apply per-address
-limits in the filter (`[gate] max_per_ip`), which sees the real address.
+then see one address. To prevent that the filter sends a PROXY protocol v2
+header carrying the player's address (BUILT, `proxy_header`, off by default),
+and OpenSRO's gateway reads it from the addresses its `-proxy-trusted` setting
+names (BUILT in OpenSRO, round 901). The two are switched on together; see
+`OPENSRO_INTEGRATION.md`. Without them, apply per-address limits in the filter
+(`[gate] max_per_ip`), which always sees the real address.

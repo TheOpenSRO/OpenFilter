@@ -736,7 +736,7 @@ impl Config {
         for l in &self.listeners {
             if l.proxy_header {
                 warnings.push(format!(
-                    "[[listener]] {}: proxy_header is on; the server must read a PROXY protocol v2 header or it will refuse every connection",
+                    "[[listener]] {}: proxy_header is on; start the server with -proxy-trusted=<this filter's address> at the same time. A server that does not read the PROXY protocol v2 header stalls on every connection",
                     l.name
                 ));
             }

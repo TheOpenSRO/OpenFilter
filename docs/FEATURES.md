@@ -34,7 +34,7 @@ do, not how; nothing here was taken from their code.
 | Feature | State | Notes |
 | --- | --- | --- |
 | Connections per address | BUILT | `[gate] max_per_ip` |
-| Accounts per address | SERVER | `max_users_per_ip` (sees the filter's address until PROXY v2 is read) |
+| Accounts per address | SERVER | `max_users_per_ip` (needs `proxy_header` and the server's `-proxy-trusted`, or it sees only the filter's address) |
 | Server capacity | SERVER / BUILT | `max_players` in the server, `max_connections` in the filter |
 | HWID / PC limit | NEEDS OPENSRO | no device identity exists on the wire |
 | Per-activity limits (per address or device in a job, fortress war, arena) | PROPOSED | needs game meaning and, for devices, the above |

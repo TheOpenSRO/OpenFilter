@@ -126,18 +126,41 @@ What that table cannot do today:
 
 ## What OpenSRO would need to change
 
-Nothing in OpenSRO is changed from this repository. These are proposals to it,
-in the order they matter.
+Nothing in OpenSRO is changed from this repository. These are what the filter
+needs from it, in the order they matter: the first is built, the rest are
+proposals.
 
-### 1. Read PROXY protocol v2 on the gateway — PROPOSED
+### 1. Read PROXY protocol v2 on the gateway — BUILT (OpenSRO round 901)
 
 Behind the filter the server sees the filter's address for every player, so
-`max_users_per_ip`, address-based login blocking and the addresses in its logs
-stop meaning anything. The filter can already send a PROXY v2 header
-(`proxy_header = true`). The gateway would need to accept one, **only from
-addresses the operator names as trusted**, and use the address in it as the
-client's. Until then keep `proxy_header` off (a server that does not expect the
-header would read it as a broken frame) and use the filter's `max_per_ip`.
+`max_users_per_ip` and the addresses in its logs stop meaning anything. The
+filter sends a PROXY v2 header (`proxy_header = true` on the listener), and
+OpenSRO's gateway reads it from the addresses named in `-proxy-trusted`
+(env `OPENSRO_PROXY_TRUSTED`; addresses or CIDR ranges; empty, the default,
+is off). What OpenSRO's server does with it (`server/README.md`):
+
+- From a trusted address the header is **required**. Its source becomes the
+  player's address everywhere: logs, login lines, the per-address limit.
+- From any other address nothing is parsed: a player cannot claim an address.
+
+**Switch both on in one step.** Either half alone locks every player out: a
+trusted filter that sends no header is refused, and a server without the
+setting waits on the header's bytes as a frame that never completes.
+
+1. Stop the filter.
+2. Add `-proxy-trusted=<the filter's address>` to the server (for a filter on
+   the same host, `127.0.0.1/32`) and restart it.
+3. Set `proxy_header = true` on the listener and start the filter.
+
+To go back, remove both and restart both. Once it is on, anything that
+connects to the server's port directly from a trusted address without the
+header is refused, so local tools should connect through the filter.
+
+In the compose sketch above the filter connects from its container's address,
+so the server needs `-proxy-trusted=<the compose network's subnet>`.
+
+An `opaque` listener can send the header too, for a server listener that
+reads it.
 
 ### 2. A device identity — PROPOSED
 

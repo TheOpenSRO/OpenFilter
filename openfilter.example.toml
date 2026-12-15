@@ -24,7 +24,9 @@ upstream = "127.0.0.1:15778"
 # mode = "opaque"       # bytes are relayed unread; only [gate] applies. For a
 #                       # listener whose stream the filter cannot read.
 # proxy_header = true   # send a PROXY protocol v2 header so the server sees the
-#                       # player's address. Only for a server that reads it.
+#                       # player's address. Turn it on together with the
+#                       # server's -proxy-trusted=<the filter's address>:
+#                       # either one alone locks every player out.
 # connect_timeout_secs = 5
 # write_timeout_secs = 10
 

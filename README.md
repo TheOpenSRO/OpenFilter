@@ -38,7 +38,7 @@ else is claimed. Each document marks its statements **BUILT**, **DECIDED**,
 | Server settings in one file (`[server]`: rates, capacity, per-address accounts, ...) written out for the server | BUILT (applied at server start) |
 | In-process extension point (`Inspector`) for other filters' rules | BUILT |
 | Opaque relay for a listener whose stream cannot be read (gate only) | BUILT |
-| The player's real address reaching the server (PROXY protocol v2) | filter side BUILT; **needs an OpenSRO change** |
+| The player's real address reaching the server (PROXY protocol v2) | BUILT (`proxy_header` here, `-proxy-trusted` in OpenSRO's server) |
 | HWID / PC limit | **needs an OpenSRO change** (no device identity exists on the wire) |
 | Changing server settings without a restart | **needs an OpenSRO change** (PROPOSED control API) |
 | Gameplay rules that need the game's meaning (job, fortress, trade, chat, ...) | PROPOSED, see [docs/FEATURES.md](docs/FEATURES.md) |
