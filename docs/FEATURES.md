@@ -46,10 +46,10 @@ do, not how; nothing here was taken from their code.
 
 | Feature | State | Notes |
 | --- | --- | --- |
-| Experience rate | SERVER | `exp_ratio`, `exp_ratio_party`; 100-10000 (1x to 100x) |
+| Experience rate | SERVER | `exp_ratio`, `exp_ratio_party`; 100-100000 (1x to 1000x) |
 | Skill point rate | SERVER | `sp_ratio`, `sp_ratio_party`; left out, they follow the experience rates |
-| Gold rate | SERVER | `drop_gold_ratio`, 100-10000 |
-| Drop rate | SERVER | `drop_item_ratio`, 100-10000. OpenSRO's server carries the setting and does not apply it yet |
+| Gold rate | SERVER | `drop_gold_ratio`, 100-100000 |
+| Drop rate | SERVER | `drop_item_ratio`, 100-100000. OpenSRO's server carries the setting and does not apply it yet |
 | Level needed for global chat, exchange, a stall, party matching, forming a party | SERVER | `global_chat_min_level`, `exchange_min_level`, `stall_min_level`, `party_match_min_level`, `party_create_min_level` |
 | Delay between global messages, exchange requests, stalls | SERVER | `global_chat_delay_secs`, `exchange_delay_secs`, `stall_delay_secs` |
 | Logout countdown | SERVER | `logout_secs`, `logout_trade_secs` |

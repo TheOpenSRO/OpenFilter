@@ -265,11 +265,11 @@ dir = "state"          # the bans file lives here
 # file, and the server reads them when it next starts. Each value is held to
 # the bounds OpenSRO's server applies.
 [server]
-exp_ratio = 100            # experience, percent: 100 is 1x (100-10000)
+exp_ratio = 100            # experience, percent: 100 is 1x (100-100000, up to 1000x)
 exp_ratio_party = 100      # the same for a character in a party
 # sp_ratio = 100           # skill points; left out, they follow exp_ratio
 # sp_ratio_party = 100     # left out, they follow exp_ratio_party
-drop_gold_ratio = 100      # gold, percent (100-10000)
+drop_gold_ratio = 100      # gold, percent (100-100000)
 drop_item_ratio = 100      # drops, percent; the server does not apply it yet
 max_players = 1000         # capacity (1-65535)
 max_users_per_ip = 0       # accounts logged in from one address (0: no limit)

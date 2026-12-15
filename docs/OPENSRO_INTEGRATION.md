@@ -181,12 +181,12 @@ rebuild clients (PROPOSED as tooling, OPEN where it should live).
 
 | Key | Variable | Bounds (the server's own) |
 | --- | --- | --- |
-| `exp_ratio` | `OPENSRO_EXP_RATIO` | 100-10000 (percent: 1x to 100x) |
-| `exp_ratio_party` | `OPENSRO_EXP_RATIO_PARTY` | 100-10000 |
-| `sp_ratio` | `OPENSRO_SP_RATIO` | 100-10000; left out, it follows `exp_ratio` |
-| `sp_ratio_party` | `OPENSRO_SP_RATIO_PARTY` | 100-10000; left out, it follows `exp_ratio_party` |
-| `drop_item_ratio` | `OPENSRO_DROP_ITEM_RATIO` | 100-10000; the server carries it and nothing there applies it yet |
-| `drop_gold_ratio` | `OPENSRO_DROP_GOLD_AMOUNT_COEF` | 100-10000 |
+| `exp_ratio` | `OPENSRO_EXP_RATIO` | 100-1000000 (percent: 1x to 1000x) |
+| `exp_ratio_party` | `OPENSRO_EXP_RATIO_PARTY` | 100-100000 |
+| `sp_ratio` | `OPENSRO_SP_RATIO` | 100-100000; left out, it follows `exp_ratio` |
+| `sp_ratio_party` | `OPENSRO_SP_RATIO_PARTY` | 100-100000; left out, it follows `exp_ratio_party` |
+| `drop_item_ratio` | `OPENSRO_DROP_ITEM_RATIO` | 100-100000; the server carries it and nothing there applies it yet |
+| `drop_gold_ratio` | `OPENSRO_DROP_GOLD_AMOUNT_COEF` | 100-100000 |
 | `global_chat_min_level` | `OPENSRO_GLOBAL_CHAT_MIN_LEVEL` | 0-255, 0 = none |
 | `exchange_min_level` | `OPENSRO_EXCHANGE_MIN_LEVEL` | 0-255; both sides of the exchange |
 | `stall_min_level` | `OPENSRO_STALL_MIN_LEVEL` | 0-255 |

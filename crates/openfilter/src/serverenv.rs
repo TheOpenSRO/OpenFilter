@@ -26,9 +26,9 @@ struct Ratio {
     cap: u32,
 }
 
-/// The ceiling of every rate, in percent: `rates.MaxRatio` is 100x
+/// The ceiling of every rate, in percent: `rates.MaxRatio` is 1000x
 /// (`server/internal/rates/rates.go`).
-const RATE_CAP: u32 = 10_000;
+const RATE_CAP: u32 = 100_000;
 
 const EXP: Ratio = Ratio {
     key: "exp_ratio",
@@ -391,16 +391,16 @@ OPENSRO_LOGIN_COPYRIGHT = "(c) My Server"
 
     #[test]
     fn a_rate_the_server_would_clamp_is_refused_with_the_reason() {
-        assert!(refused("exp_ratio = 10001").contains("caps it at 10000 (100x)"));
+        assert!(refused("exp_ratio = 100001").contains("caps it at 100000 (1000x)"));
         assert!(refused("exp_ratio = 99").contains("floor is 100"));
-        assert!(refused("exp_ratio_party = 20000").contains("10000"));
+        assert!(refused("exp_ratio_party = 200000").contains("100000"));
         assert!(refused("sp_ratio = 50").contains("sp_ratio"));
-        assert!(refused("sp_ratio_party = 10001").contains("sp_ratio_party"));
-        assert!(refused("drop_item_ratio = 10001").contains("10000"));
+        assert!(refused("sp_ratio_party = 100001").contains("sp_ratio_party"));
+        assert!(refused("drop_item_ratio = 100001").contains("100000"));
         assert!(refused("drop_gold_ratio = 0").contains("floor"));
         // The bounds themselves are fine.
         assert_eq!(rendered("exp_ratio = 100")[0].1, "100");
-        assert_eq!(rendered("drop_item_ratio = 10000")[0].1, "10000");
+        assert_eq!(rendered("drop_item_ratio = 100000")[0].1, "100000");
         assert_eq!(
             rendered("sp_ratio = 300\nsp_ratio_party = 400"),
             [

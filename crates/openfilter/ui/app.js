@@ -592,7 +592,7 @@ function isoUnix(text) {
 function ruleDialog(r) {
   const kind = RULES[r.name] ? RULES[r.name][1] : '';
   const hints = {
-    x: 'A multiplier: 1 is the game’s own rate, 3 is three times it. Up to 100.',
+    x: 'A multiplier: 1 is the game’s own rate, 3 is three times it. Up to 1000.',
     x0: 'A multiplier, or 0 to follow the experience rate.',
     level: '0 for no minimum.',
     level0: '0 for the level table’s own cap.',
