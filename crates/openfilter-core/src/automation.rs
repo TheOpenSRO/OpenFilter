@@ -962,6 +962,50 @@ mod tests {
     }
 
     #[test]
+    fn the_game_servers_rule_refusals_can_be_counted() {
+        // The panel's recipe for someone pushing against a rule by place
+        // (OpenSRO round 934's `scoped_rule` refusals).
+        let mut a = Automations::default();
+        a.add(
+            rule(
+                r#"{"name": "Pushing", "when": {"event": "server",
+                     "match": {"kind": "rule_refused", "code": "scoped_rule"},
+                     "count": {"at_least": 3, "within_secs": 600, "per": "character"}},
+                     "then": [{"kind": "alert", "text": "{character} was refused {count} times (last: rule {rule}, {action})"}],
+                     "cooldown_secs": 1800}"#,
+            ),
+            "owner",
+            KNOWN,
+            0,
+        )
+        .unwrap();
+        let refused = |code: &str, rule: &str| {
+            json!({"type": "server", "kind": "rule_refused", "code": code, "rule": rule,
+                   "action": "teleport_gate", "character": "Bram", "account": "bram1"})
+        };
+        assert!(a
+            .on_event(&refused("scoped_rule", "no-gates"), &nobody, 10)
+            .is_empty());
+        assert!(
+            a.on_event(&refused("blocked_skill", ""), &nobody, 11)
+                .is_empty(),
+            "another code is not counted"
+        );
+        assert!(a
+            .on_event(&refused("scoped_rule", "no-gates"), &nobody, 12)
+            .is_empty());
+        assert_eq!(
+            fired(&a.on_event(&refused("scoped_rule", "safe-towns"), &nobody, 13)),
+            [(
+                "Pushing".to_string(),
+                vec![Do::Alert {
+                    text: "Bram was refused 3 times (last: rule safe-towns, teleport_gate)".into()
+                }]
+            )]
+        );
+    }
+
+    #[test]
     fn events_outside_the_window_do_not_count() {
         let mut a = Automations::default();
         a.add(mute_spammers(), "owner", KNOWN, 0).unwrap();

@@ -1317,6 +1317,12 @@ const RECIPES = {
     then: [{ kind: 'notice', text: '{character} reached level {to}!' }, { kind: 'silk', amount: 100, balance: 'gift', reason: 'reached level {to}' }],
     cooldown_secs: 0,
   },
+  pushing: {
+    name: 'Tell staff who keeps pushing against a rule by place',
+    when: { event: 'server', match: { kind: 'rule_refused', code: 'scoped_rule' }, count: { at_least: 10, within_secs: 600, per: 'character' } },
+    then: [{ kind: 'alert', text: '{character} was refused {count} times in ten minutes (last: rule {rule}, {action})' }],
+    cooldown_secs: 1800,
+  },
   greet: {
     name: 'Greet each character once a day',
     when: { event: 'character_entered', count: { at_least: 1, within_secs: 60, per: 'character' } },
@@ -1553,7 +1559,8 @@ function newAutomation() {
         ['spam', RECIPES.spam.name], ['guessers', RECIPES.guessers.name], ['gm', RECIPES.gm.name],
         ['greet', RECIPES.greet.name + ' (needs [control])'],
         ['unique', RECIPES.unique.name + ' (needs [control])'], ['plus', RECIPES.plus.name + ' (needs [control])'],
-        ['levels', RECIPES.levels.name + ' (needs [control])'], ['', 'Nothing'],
+        ['levels', RECIPES.levels.name + ' (needs [control])'],
+        ['pushing', RECIPES.pushing.name + ' (needs [control])'], ['', 'Nothing'],
       ],
     }],
     run: async (v) => {

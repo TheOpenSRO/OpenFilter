@@ -315,7 +315,10 @@ mute, kick, ban, send a notice, or tell staff; or, from what happens in the
 game (a unique killed, a level reached, a high plus), reward the player with
 silk or an item, message them, or announce it. **New automation** starts from
 a recipe you can change. **Only when** narrows it to events with certain
-details: the names are the ones Activity shows when you open an event.
+details: the names are the ones Activity shows when you open an event. One
+recipe tells staff about a character refused ten times in ten minutes by the
+rules by place (someone pushing at a closed gate, say), naming the last rule;
+match `rule=` to watch one rule only.
 
 Each automation waits a while (**Then wait**) before acting again for the
 same person, leaves staff alone unless told otherwise, and never reacts to
