@@ -63,14 +63,21 @@ pub fn wire_path(path: &str) -> String {
     out
 }
 
-/// The query a list route may carry, as the browser encoded it: only `q`,
-/// `limit` and `offset` (OpenSRO answers 400 to any other), printable ASCII
-/// without spaces, at most 400 bytes. `None` when it is anything else.
-pub fn wire_query(query: &str) -> Option<&str> {
+/// The query a request may carry, as the browser encoded it: a read only
+/// `q`, `limit` and `offset` (OpenSRO answers 400 to any other), a `DELETE`
+/// only `request_id` and `count` (round 924's takes), and nothing else
+/// may; printable ASCII without spaces, at most 400 bytes. `None` when it is
+/// anything else.
+pub fn wire_query<'a>(method: &str, access: Access, query: &'a str) -> Option<&'a str> {
+    let allowed: &[&str] = match (method, access) {
+        ("GET", Access::Read) => &["q", "limit", "offset"],
+        ("DELETE", Access::Change(_)) => &["request_id", "count"],
+        _ => &[],
+    };
     let printable = query.len() <= 400 && query.bytes().all(|b| b.is_ascii_graphic() && b != b'#');
     let known = query
         .split('&')
-        .all(|pair| matches!(pair.split('=').next(), Some("q" | "limit" | "offset")));
+        .all(|pair| pair.split('=').next().is_some_and(|k| allowed.contains(&k)));
     (printable && known).then_some(query)
 }
 
@@ -94,24 +101,49 @@ pub fn route(method: &str, path: &str) -> Option<Access> {
         ("POST", "unban") | ("DELETE", "ban") => Change("unban"),
         // Round 923's reads (OpenSRO docs/CONTROL_API.md, "Reads").
         ("GET", "capabilities" | "characters" | "guilds" | "unions") => Read,
-        ("GET", _) => {
-            let parts: Vec<&str> = path.split('/').collect();
-            return match parts.as_slice() {
-                ["characters" | "guilds" | "unions", name]
-                | ["characters", name, "items"]
-                | ["accounts" | "guilds", name, "storage"]
-                    if named(name) =>
-                {
-                    Some(Read)
-                }
-                _ => None,
-            };
+        _ => return named_route(method, path),
+    };
+    Some(access)
+}
+
+fn digits(segment: &str, most: usize) -> bool {
+    !segment.is_empty() && segment.len() <= most && segment.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The routes that name something in their path: round 923's reads and
+/// round 924's writes (OpenSRO `docs/CONTROL_API.md`, "Reads" and
+/// "Writes"), and a scheduled notice.
+fn named_route(method: &str, path: &str) -> Option<Access> {
+    use Access::{Change, Read};
+    let parts: Vec<&str> = path.split('/').collect();
+    if !parts.iter().all(|p| named(p)) {
+        return None;
+    }
+    let access = match (method, parts.as_slice()) {
+        ("GET", ["characters" | "guilds" | "unions", _])
+        | ("GET", ["characters", _, "items"])
+        | ("GET", ["accounts" | "guilds", _, "storage"]) => Read,
+        ("PATCH", ["characters", _]) => Change("character"),
+        ("POST", ["accounts" | "guilds", _, "storage", "items"]) => Change("storage"),
+        ("PATCH", ["guilds", _]) => Change("guild"),
+        ("DELETE", ["characters", _, "items", bag, slot])
+            if matches!(
+                *bag,
+                "inventory" | "bag" | "equipment" | "job_slot" | "avatar"
+            ) && digits(slot, 3) =>
+        {
+            Change("take")
         }
-        ("DELETE", _) => {
-            let id = path.strip_prefix("notices/schedule/")?;
-            let digits = !id.is_empty() && id.len() <= 10 && id.bytes().all(|b| b.is_ascii_digit());
-            return digits.then_some(Change("schedule"));
+        ("DELETE", ["accounts" | "guilds", _, "storage", "items", slot]) if digits(slot, 3) => {
+            Change("take")
         }
+        ("DELETE", ["guilds", _, "members", _]) => Change("guild_kick"),
+        ("POST", ["guilds", _, "master"]) => Change("guild_master"),
+        ("DELETE", ["guilds", _]) => Change("guild_disband"),
+        ("DELETE", ["unions", id, "guilds", _]) if digits(id, 10) => Change("union_expel"),
+        ("POST", ["unions", id, "leader"]) if digits(id, 10) => Change("union_leader"),
+        ("DELETE", ["unions", id]) if digits(id, 10) => Change("union_break"),
+        ("DELETE", ["notices", "schedule", id]) if digits(id, 10) => Change("schedule"),
         _ => return None,
     };
     Some(access)
@@ -299,7 +331,7 @@ fn feed_text(event: &serde_json::Value, key: &str) -> Option<String> {
 /// docs/CONTROL_API.md "The kinds"): each becomes a `game` event rather than
 /// a `server` one, so that what follows the server's refusals and
 /// punishments is not handed every level gained.
-pub const GAME_KINDS: [&str; 10] = [
+pub const GAME_KINDS: [&str; 18] = [
     "unique_spawned",
     "unique_killed",
     "pvp_kill",
@@ -310,6 +342,15 @@ pub const GAME_KINDS: [&str; 10] = [
     "message_sent",
     "silk_granted",
     "item_granted",
+    // Round 924's writes.
+    "character_changed",
+    "item_taken",
+    "storage_changed",
+    "guild_changed",
+    "guild_member_kicked",
+    "guild_master_changed",
+    "guild_disbanded",
+    "union_changed",
 ];
 
 /// The most fields of a game event kept, and of each object in it.
@@ -673,19 +714,66 @@ mod tests {
             None
         );
         assert_eq!(route("POST", "characters/Aria"), None);
+        for (method, path, what) in [
+            ("PATCH", "characters/Aria", "character"),
+            ("POST", "accounts/alice/storage/items", "storage"),
+            ("POST", "guilds/Lions/storage/items", "storage"),
+            ("PATCH", "guilds/7", "guild"),
+            ("DELETE", "characters/Aria/items/inventory/12", "take"),
+            ("DELETE", "characters/Aria/items/job_slot/8", "take"),
+            ("DELETE", "characters/Aria/items/avatar/2", "take"),
+            ("DELETE", "accounts/alice/storage/items/0", "take"),
+            ("DELETE", "guilds/Lions/storage/items/3", "take"),
+            ("DELETE", "guilds/Lions/members/Bram", "guild_kick"),
+            ("POST", "guilds/Lions/master", "guild_master"),
+            ("DELETE", "guilds/Lions", "guild_disband"),
+            ("DELETE", "unions/3/guilds/Tigers", "union_expel"),
+            ("POST", "unions/3/leader", "union_leader"),
+            ("DELETE", "unions/3", "union_break"),
+            ("DELETE", "notices/schedule/12", "schedule"),
+        ] {
+            assert_eq!(
+                route(method, path),
+                Some(Access::Change(what)),
+                "{method} {path}"
+            );
+        }
+        for (method, path) in [
+            ("DELETE", "characters/Aria/items/pets/1"),
+            ("DELETE", "characters/Aria/items/inventory/x"),
+            ("DELETE", "unions/three"),
+            ("DELETE", "characters/Aria"),
+            ("PATCH", "accounts/alice"),
+            ("DELETE", "notices/schedule/"),
+        ] {
+            assert_eq!(route(method, path), None, "{method} {path}");
+        }
+        let take = Access::Change("take");
+        assert_eq!(
+            wire_query("DELETE", take, "request_id=a-1&count=2"),
+            Some("request_id=a-1&count=2")
+        );
+        assert_eq!(wire_query("DELETE", take, "q=a"), None);
+        assert_eq!(
+            wire_query("PATCH", Access::Change("guild"), "request_id=a"),
+            None
+        );
         assert_eq!(
             wire_path("characters/Ária Ü/items"),
             "characters/%C3%81ria%20%C3%9C/items"
         );
         assert_eq!(wire_path("guilds/Lions"), "guilds/Lions");
         assert_eq!(
-            wire_query("q=ar&limit=50&offset=0"),
+            wire_query("GET", Access::Read, "q=ar&limit=50&offset=0"),
             Some("q=ar&limit=50&offset=0")
         );
-        assert_eq!(wire_query("q=%C3%81r"), Some("q=%C3%81r"));
-        assert_eq!(wire_query("q=a b"), None);
-        assert_eq!(wire_query("q=a&sort=name"), None);
-        assert_eq!(wire_query(&"q=a".repeat(200)), None);
+        assert_eq!(
+            wire_query("GET", Access::Read, "q=%C3%81r"),
+            Some("q=%C3%81r")
+        );
+        assert_eq!(wire_query("GET", Access::Read, "q=a b"), None);
+        assert_eq!(wire_query("GET", Access::Read, "q=a&sort=name"), None);
+        assert_eq!(wire_query("GET", Access::Read, &"q=a".repeat(200)), None);
         assert_eq!(route("POST", "items"), Some(Access::Change("items")));
         assert_eq!(route("POST", "message"), Some(Access::Change("message")));
         assert_eq!(

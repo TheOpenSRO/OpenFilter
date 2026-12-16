@@ -36,6 +36,7 @@ const state = {
   guildsView: 'guilds',
   board: 'tracker',
   caps: null,
+  groups: {},
   capsAt: 0,
   cache: {},
 };
@@ -174,6 +175,7 @@ async function api(path, options) {
   if (!response.ok) {
     throw new Error((data && data.error) || ('HTTP ' + response.status));
   }
+  if (opts.method && opts.method !== 'GET') state.cache = {};
   return data;
 }
 
@@ -1306,6 +1308,10 @@ const pages = {
     if (admin && can('silk')) acts.appendChild(button('Silk…', () => silkDialog(c.account)));
     if (admin && c.online && can('items')) acts.appendChild(button('Item…', () => itemDialog([c.name])));
     if (admin && c.online && can('message')) acts.appendChild(button('Message…', () => messageDialog([c.name])));
+    if (admin && can('characters.write')) {
+      acts.appendChild(button('Change…', () => characterDialog(c)));
+      acts.appendChild(button('To town', () => townDialog(c)));
+    }
     if (admin) acts.appendChild(button('Mute…', () => muteDialog('character', c.name)));
     head.appendChild(acts);
     box.appendChild(head);
@@ -1343,15 +1349,16 @@ const pages = {
     box.appendChild(f.box);
 
     if (items) {
-      box.appendChild(titled('Equipment', itemGrid('char-equipment', items.equipment.concat(items.job_slot || []), { named: true, none: 'Nothing worn.' })));
-      box.appendChild(titled('Bag', itemGrid('char-bag', items.inventory, { none: 'The bag is empty.' })));
-      if (items.avatar && items.avatar.length) box.appendChild(titled('Avatar', itemGrid('char-avatar', items.avatar, { named: true })));
+      const from = (bag) => (s) => 'characters/' + enc + '/items/' + (bag === 'equipment' && s.slot === 8 ? 'job_slot' : bag) + '/' + s.slot;
+      box.appendChild(titled('Equipment', itemGrid('char-equipment', items.equipment.concat(items.job_slot || []), { named: true, none: 'Nothing worn.', take: from('equipment'), from: c.name + '\u2019s equipment' })));
+      box.appendChild(titled('Bag', itemGrid('char-bag', items.inventory, { none: 'The bag is empty.', take: from('inventory'), from: c.name + '\u2019s bag' })));
+      if (items.avatar && items.avatar.length) box.appendChild(titled('Avatar', itemGrid('char-avatar', items.avatar, { named: true, take: from('avatar'), from: c.name + '\u2019s avatar' })));
       (items.pets || []).forEach((p, i) => {
         box.appendChild(titled('Pet: ' + (p.name || 'unnamed') + ', level ' + p.level + (p.summoned ? ', out' : '') + (p.alive ? '' : ', dead'),
           p.items && p.items.length ? itemGrid('char-pet-' + i, p.items) : el('p', p.bag_size ? 'Its bag is empty.' : 'It has no bag.', 'none')));
       });
     }
-    box.appendChild(storageGroup('char-storage', 'Storage (every character of ' + c.account + ' shares it)', storage));
+    box.appendChild(storageGroup('char-storage', 'Storage (every character of ' + c.account + ' shares it)', storage, 'accounts/' + encodeURIComponent(c.account) + '/storage', c.account));
     fill('character', box);
   },
 
@@ -1472,6 +1479,17 @@ const pages = {
     const head = el('div', null, 'player-head');
     head.appendChild(el('h1', g.name));
     head.appendChild(el('span', 'level ' + g.level, 'tag dim'));
+    if (role === 'admin') {
+      const acts = el('span', null, 'acts');
+      if (can('guilds.write')) acts.appendChild(button('Change…', () => guildDialog(g)));
+      if (can('guilds.manage')) {
+        acts.appendChild(button('Disband…', () => dangerDialog('Disband ' + g.name + '?',
+          'The guild ends: it leaves its union, its storage and what is in it are gone, and its master takes the game\u2019s penalty. Nothing brings it back.',
+          g.name, 'Disband',
+          async (id) => { await api('/server/guilds/' + g.id + '?request_id=' + id, { method: 'DELETE' }); toast(g.name + ' was disbanded.'); go('guilds'); }), 'danger'));
+      }
+      head.appendChild(acts);
+    }
     box.appendChild(head);
     const f = factList();
     f.add('Master', g.master ? charLink(g.master.name) : el('span', 'none', 'dim'));
@@ -1480,7 +1498,30 @@ const pages = {
     if (g.union) {
       const cell = el('span', 'union #' + g.union.id + ': ');
       g.union.guilds.forEach((u, i) => { if (i) cell.appendChild(document.createTextNode(', ')); cell.appendChild(guildLink(u)); });
-      cell.appendChild(document.createTextNode(' (led by ' + (g.union.leader ? g.union.leader.name : '?') + ')'));
+      cell.appendChild(document.createTextNode(' (led by ' + (g.union.leader ? g.union.leader.name : '?') + ') '));
+      if (role === 'admin' && can('unions.manage')) {
+        const u = g.union;
+        const leads = u.leader && u.leader.id === g.id;
+        if (!leads) {
+          cell.appendChild(button('make it the leader', () => {
+            const id = requestId();
+            confirmThen('Make ' + g.name + ' lead union #' + u.id + '?', (u.leader ? u.leader.name : 'The leader') + ' takes its place.', 'Make leader',
+              async () => { await api('/server/unions/' + u.id + '/leader', { method: 'POST', body: { guild: g.id, request_id: id } }); toast(g.name + ' leads the union.'); });
+          }, 'link'));
+          cell.appendChild(document.createTextNode(' · '));
+          cell.appendChild(button('take it out', () => {
+            const id = requestId();
+            confirmThen('Take ' + g.name + ' out of union #' + u.id + '?', u.guilds.length <= 2 ? 'Only one guild would be left, so the union ends.' : '', 'Take out',
+              async () => { await api('/server/unions/' + u.id + '/guilds/' + g.id + '?request_id=' + id, { method: 'DELETE' }); toast(g.name + ' left the union.'); });
+          }, 'link'));
+          cell.appendChild(document.createTextNode(' · '));
+        }
+        cell.appendChild(button('end the union', () => {
+          const id = requestId();
+          confirmThen('End union #' + u.id + '?', 'Every guild in it leaves it.', 'End it',
+            async () => { await api('/server/unions/' + u.id + '?request_id=' + id, { method: 'DELETE' }); toast('The union ended.'); });
+        }, 'link'));
+      }
       f.add('Union', cell);
     } else {
       f.add('Union', el('span', 'none', 'dim'));
@@ -1502,8 +1543,23 @@ const pages = {
       { label: 'GP given', get: (m) => m.gp_donated, show: (m) => num(m.gp_donated), cls: 'num' },
       { label: 'May', get: (m) => m.permission_names.length, show: (m) => (m.role === 'master' ? 'everything' : m.permission_names.join(', ') || el('span', '–', 'dim')) },
       { label: 'War', get: (m) => m.war_kills - m.war_deaths, show: (m) => m.war_kills + ' kills, ' + m.war_deaths + ' deaths', cls: 'num' },
-    ], g.members, { sort: { i: 1, down: false } })));
-    box.appendChild(storageGroup('guild-storage', 'Guild storage', storage));
+    ], g.members, {
+      sort: { i: 1, down: false },
+      acts: role === 'admin' && can('guilds.manage') ? (m, td) => {
+        if (m.role === 'master') return;
+        td.appendChild(button('Make master', () => {
+          const id = requestId();
+          confirmThen('Make ' + m.name + ' the master of ' + g.name + '?', g.master ? g.master.name + ' becomes a member.' : '', 'Make master',
+            async () => { await api('/server/guilds/' + g.id + '/master', { method: 'POST', body: { character: m.name, request_id: id } }); toast(m.name + ' leads ' + g.name + '.'); });
+        }, 'small'));
+        td.appendChild(button('Expel', () => {
+          const id = requestId();
+          confirmThen('Expel ' + m.name + ' from ' + g.name + '?', 'As the master\u2019s expel: the game\u2019s guild penalty applies.', 'Expel',
+            async () => { await api('/server/guilds/' + g.id + '/members/' + encodeURIComponent(m.name) + '?request_id=' + id, { method: 'DELETE' }); toast(m.name + ' is out of ' + g.name + '.'); });
+        }, 'small danger'));
+      } : null,
+    })));
+    box.appendChild(storageGroup('guild-storage', 'Guild storage', storage, 'guilds/' + g.id + '/storage', g.name));
     fill('guild', box);
   },
   async overview() {
@@ -1928,7 +1984,7 @@ const pages = {
     if (can('storage.read')) {
       const storage = await cachedApi('/server/accounts/' + encodeURIComponent(p.account) + '/storage')
         .catch((e) => { if (e.message === 'signed out') throw e; return null; });
-      if (storage) box.appendChild(storageGroup('player-storage', 'Storage', storage));
+      if (storage) box.appendChild(storageGroup('player-storage', 'Storage', storage, 'accounts/' + encodeURIComponent(p.account) + '/storage', p.account));
     }
 
     const activity = el('div', null, 'settings-group');
@@ -1958,7 +2014,8 @@ const pages = {
     fill('player', box);
   },
 
-  async server() {    const connected = state.status && state.status.control;
+  async server() {
+    const connected = state.status && state.status.control;
     $('server-tools').hidden = !connected;
     if (!connected) {
       const box = el('div', null, 'block');
@@ -1994,7 +2051,7 @@ const pages = {
       ? 'A change takes effect at once and is kept across a server restart.'
       : 'A change takes effect at once, and lasts until the server restarts: it has no state file to keep changes in.', 'dim'));
     const changed = se.overrides || [];
-    const fields = Object.keys(se.settings).map((name) => ({ name: name, value: se.settings[name], changed: changed.indexOf(name) >= 0 }));
+    const fields = Object.keys(se.settings).filter((name) => name !== 'control_enabled_routes' && name !== 'control_disabled_routes').map((name) => ({ name: name, value: se.settings[name], changed: changed.indexOf(name) >= 0 }));
     rules.appendChild(grid('server-rules', [
       { label: 'Rule', get: (r) => ruleLabel(r.name), title: (r) => r.name },
       { label: 'Now', show: (r) => ruleValue(r.name, r.value), cls: 'mono' },
@@ -2012,6 +2069,45 @@ const pages = {
       } : null,
     }));
     box.appendChild(rules);
+
+    const groups = state.groups || {};
+    if (Object.keys(groups).length) {
+      const enabled = (se.settings.control_enabled_routes || []).slice();
+      const disabled = (se.settings.control_disabled_routes || []).slice();
+      const reach = el('div', null, 'settings-group');
+      reach.appendChild(el('h2', 'What the panel may do in the game'));
+      reach.appendChild(el('p', 'The game server decides which of its routes answer. Those that destroy (taking items and gold, expelling, disbanding) are off until turned on here.', 'dim'));
+      const rows = Object.keys(GROUPS).filter((k) => groups[k]).map((k) => ({ key: k, g: groups[k] }));
+      reach.appendChild(grid('server-groups', [
+        { label: 'What', get: (r) => GROUPS[r.key][0], title: (r) => r.key },
+        { label: 'State', get: (r) => r.g.state, show: (r) => el('span', GROUP_STATES[r.g.state] || r.g.state, 'tag ' + (r.g.on ? 'good' : r.g.state === 'unavailable' ? 'bad' : 'dim')) },
+        { label: '', show: (r) => GROUPS[r.key][1], cls: 'dim wrap' },
+      ], rows, {
+        acts: role === 'admin' ? (r, td) => {
+          if (r.g.state === 'unavailable') return;
+          const save = async (body, what) => {
+            await api('/server/settings', { method: 'PATCH', body: body });
+            state.capsAt = 0;
+            toast(what);
+          };
+          if (r.g.on) {
+            td.appendChild(button('Turn off', () => confirmThen('Turn off ' + GROUPS[r.key][0].toLowerCase() + '?', 'The game server refuses it until it is turned on again; the panel hides it.', 'Turn off',
+              () => (r.g.default === 'off'
+                ? save({ control_enabled_routes: enabled.filter((x) => x !== r.key) }, 'Turned off.')
+                : save({ control_disabled_routes: disabled.concat([r.key]) }, 'Turned off.'))), 'small'));
+          } else {
+            td.appendChild(button('Turn on', () => confirmThen('Turn on ' + GROUPS[r.key][0].toLowerCase() + '?', r.g.default === 'off' ? 'This can destroy what players own. Every use is in the audit trail.' : '', 'Turn on',
+              () => {
+                const body = {};
+                if (disabled.indexOf(r.key) >= 0) body.control_disabled_routes = disabled.filter((x) => x !== r.key);
+                if (r.g.default === 'off' && enabled.indexOf(r.key) < 0) body.control_enabled_routes = enabled.concat([r.key]);
+                return save(body, 'Turned on.');
+              }), r.g.default === 'off' ? 'small danger' : 'small'));
+          }
+        } : null,
+      }));
+      box.appendChild(reach);
+    }
 
     const notices = el('div', null, 'settings-group');
     notices.appendChild(el('h2', 'Scheduled notices'));
@@ -2501,8 +2597,20 @@ const GAME_EVENTS = {
   message_sent: ['message', 'dim', 'staff'],
   silk_granted: ['silk', 'warn', 'staff'],
   item_granted: ['item', 'warn', 'staff'],
+  character_changed: ['change', 'warn', 'staff'],
+  item_taken: ['take', 'bad', 'staff'],
+  storage_changed: ['storage', 'warn', 'staff'],
+  guild_changed: ['guild', 'warn', 'staff'],
+  guild_member_kicked: ['guild', 'bad', 'staff'],
+  guild_master_changed: ['guild', 'warn', 'staff'],
+  guild_disbanded: ['guild', 'bad', 'staff'],
+  union_changed: ['union', 'warn', 'staff'],
 };
 const PVP_KINDS = { free_pvp: 'free PvP', job: 'job', guild_war: 'guild war', murder: 'murder' };
+
+function changesText(changes) {
+  return (changes || []).map((c) => String(c.field).replace(/_/g, ' ') + ' ' + c.from + ' \u2192 ' + c.to).join(', ') || 'nothing';
+}
 
 function gameParts(e, who) {
   const p = (x) => who(x && x.character);
@@ -2539,6 +2647,27 @@ function gameParts(e, who) {
         who(e.account), ', now ' + num(e.balance) + (e.reason ? ': ' + e.reason : '')];
     case 'item_granted':
       return [who(by), ' gave ', who(e.character), ' ' + thing(e.item)];
+    case 'character_changed':
+      return [who(by), ' changed ', who(e.character), ': ' + changesText(e.changes) + (e.source === 'stored' ? ' (offline)' : '')];
+    case 'item_taken':
+      return [who(by), ' took ' + thing(e.item) + ' from ', who(e.character), '\u2019s ' + String(e.container || 'bag').replace(/_/g, ' ')];
+    case 'storage_changed': {
+      const whose = e.guild ? 'guild ' + e.guild.name : e.account;
+      const what = e.item ? thing(e.item) : num(Math.abs(e.gold || 0)) + ' gold';
+      return [who(by), (e.action === 'take' ? ' took ' + what + ' from ' : ' put ' + what + ' in '), who(whose), '\u2019s storage'];
+    }
+    case 'guild_changed':
+      return [who(by), ' changed the guild ', who(e.guild && e.guild.name), ': ' + changesText(e.changes)];
+    case 'guild_member_kicked':
+      return [who(by), ' expelled ', who(e.character), ' from ', who(e.guild && e.guild.name)];
+    case 'guild_master_changed':
+      return [who(by), ' handed ', who(e.guild && e.guild.name), ' over: ' + changesText(e.changes)];
+    case 'guild_disbanded':
+      return [who(by), ' disbanded ', who(e.guild && e.guild.name)];
+    case 'union_changed':
+      return [who(by), (e.code === 'guild_removed' ? ' took ' : e.code === 'leader_changed' ? ' made ' : ' ended union #' + e.union_id + ' (')
+        , who(e.guild && e.guild.name),
+        e.code === 'guild_removed' ? ' out of union #' + e.union_id : e.code === 'leader_changed' ? ' lead union #' + e.union_id : ')'];
     default:
       return ['The game reported ' + e.kind.replace(/_/g, ' ')];
   }
@@ -2838,7 +2967,9 @@ async function loadCaps() {
     state.caps = {};
   } else if (!state.caps || Date.now() - state.capsAt > 60000) {
     try {
-      state.caps = (await api('/server/capabilities')).routes || {};
+      const got = await api('/server/capabilities');
+      state.caps = got.routes || {};
+      state.groups = got.groups || {};
     } catch (e) {
       if (e.message === 'signed out') throw e;
       state.caps = {};
@@ -2881,6 +3012,27 @@ function itemName(s) {
   return s.code + (s.plus ? ' +' + s.plus : '') + (s.adv_plus ? ' (adv. +' + s.adv_plus + ')' : '');
 }
 
+// The game server's optional route groups (OpenSRO's GET /v1/capabilities),
+// in words.
+const GROUPS = {
+  'characters.read': ['Look at characters', 'stats, gold, silk, where they are'],
+  'items.read': ['Look at items', 'what a character wears and carries, its pets'],
+  'storage.read': ['Look at storage', 'an account\u2019s and a guild\u2019s'],
+  'guilds.read': ['Look at guilds', 'members, notice, union'],
+  'unions.read': ['Look at unions', ''],
+  message: ['Message a player', 'a notice line, a whisper or a banner'],
+  silk: ['Give and take silk', ''],
+  items: ['Give items', 'into a character\u2019s bag'],
+  'characters.write': ['Change characters', 'level, experience, skill points, gold, stat points, send to town'],
+  'storage.write': ['Put into storage', 'items and gold'],
+  'guilds.write': ['Change guilds', 'name, level, points, notice, stored gold'],
+  'items.take': ['Take items and gold', 'out of bags, equipment and storage; lower gold'],
+  'guilds.manage': ['Manage guilds', 'expel members, hand over, disband'],
+  'unions.manage': ['Manage unions', 'take guilds out, change the leader, end unions'],
+};
+
+const GROUP_STATES = { on: 'on', disabled: 'turned off', off_by_default: 'off until turned on', unavailable: 'not available' };
+
 // The rankings' boards: what each counts, its column, and the details beside.
 const BOARDS = {
   uniques: { label: 'Unique kills', column: 'Uniques', value: (r) => r.uniques },
@@ -2908,7 +3060,7 @@ function itemGrid(id, slots, opts) {
       show: (s) => ((s.magic_options || []).length ? s.magic_options.map((o) => (o.code || 'option ' + o.id) + ' ' + o.value).join(', ') : el('span', '–', 'dim')),
     }
   );
-  return grid(id, columns, slots, { sort: { i: 0, down: false }, none: opts.none || 'Empty.' });
+  return grid(id, columns, slots, { sort: { i: 0, down: false }, none: opts.none || 'Empty.', acts: opts.take && role === 'admin' && can('items.take') ? (s, td) => { td.appendChild(button('Take…', () => takeDialog(opts.take(s), s, opts.from), 'small danger')); } : null });
 }
 
 function factList() {
@@ -2931,11 +3083,178 @@ function titled(title, ...nodes) {
   return g;
 }
 
-function storageGroup(id, title, s) {
+// `base` is the storage's path below /server/ (accounts/{name}/storage or
+// guilds/{id}/storage), for giving and taking.
+function storageGroup(id, title, s, base, whose) {
   if (!s) return null;
-  return titled(title,
-    el('p', num(s.gold) + ' gold stored; ' + num(s.items.length) + ' of ' + num(s.size) + ' slots used.', 'dim'),
-    itemGrid(id, s.items, { none: 'Nothing stored.' }));
+  const line = el('p', num(s.gold) + ' gold stored; ' + num(s.items.length) + ' of ' + num(s.size) + ' slots used. ', 'dim');
+  if (base && role === 'admin' && can('storage.write')) {
+    line.appendChild(button('Put in…', () => storageDialog(base, whose), 'link'));
+  }
+  return titled(title, line,
+    itemGrid(id, s.items, { none: 'Nothing stored.', take: base ? (slot) => base + '/items/' + slot.slot : null, from: whose + '\u2019s storage' }));
+}
+
+// ------------------------------------------------------- game changes
+
+// What a change answered as having moved.
+function patchText(r) {
+  return r.changes && r.changes.length ? changesText(r.changes) : 'nothing changed';
+}
+
+function characterDialog(c) {
+  const id = requestId();
+  const taking = can('items.take');
+  ask({
+    title: 'Change ' + c.name,
+    text: (c.online ? 'It is in the world: the player sees each change at once, as the game shows it.' : 'It is offline: the change is waiting for it when it enters.')
+      + ' Leave a box as it is to leave that alone.' + (taking ? '' : ' Taking gold away is off on the game server (items.take).'),
+    ok: 'Change',
+    fields: [
+      { name: 'level', label: 'Level', value: String(c.level), hint: 'raising it gives the stat points of each new level' },
+      { name: 'exp', label: 'Add experience', value: '0', hint: 'it levels up as a kill would' },
+      { name: 'sp', label: 'Add skill points', value: '0' },
+      { name: 'gold', label: 'Add gold', value: '0', hint: taking ? 'negative takes away' : '' },
+      { name: 'stat_points', label: 'Stat points to spend', value: String(c.stat_points) },
+    ],
+    run: async (v) => {
+      const whole = (x, what) => {
+        const n = Number(x);
+        if (!Number.isInteger(n)) throw new Error(what + ': a whole number.');
+        return n;
+      };
+      const body = { request_id: id };
+      const level = whole(v.level, 'Level');
+      if (level !== c.level) body.level = { set: level };
+      ['exp', 'sp', 'gold'].forEach((k) => { const n = whole(v[k], k === 'sp' ? 'Skill points' : k[0].toUpperCase() + k.slice(1)); if (n) body[k] = { add: n }; });
+      const points = whole(v.stat_points, 'Stat points');
+      if (points !== c.stat_points) body.stat_points = { set: points };
+      if (Object.keys(body).length === 1) throw new Error('Nothing to change.');
+      const r = await api('/server/characters/' + encodeURIComponent(c.name), { method: 'PATCH', body: body });
+      toast(r.duplicate ? 'Already done; nothing changed.' : c.name + ': ' + patchText(r) + '.');
+    },
+  });
+}
+
+function townDialog(c) {
+  const id = requestId();
+  confirmThen('Send ' + c.name + ' to town?', c.online
+    ? 'It is taken to its return point at once, as a return scroll does.'
+    : 'It will be at its return point when it next enters.', 'Send',
+  async () => {
+    await api('/server/characters/' + encodeURIComponent(c.name), { method: 'PATCH', body: { position: 'town', request_id: id } });
+    toast(c.name + ' is in town.');
+  });
+}
+
+function storageDialog(base, whose) {
+  const id = requestId();
+  const taking = can('items.take');
+  ask({
+    title: 'Put in ' + whose + '\u2019s storage',
+    text: 'An item, or gold. An item the storage has no room for is not given.' + (taking ? ' Negative gold takes it out.' : ''),
+    ok: 'Put in',
+    fields: [
+      { name: 'what', label: 'What', value: 'item', options: [['item', 'An item'], ['gold', 'Gold']] },
+      { name: 'item', label: 'Item (its id or code name)', max: 64, showIf: (v) => v.what === 'item' },
+      { name: 'count', label: 'How many', value: '1', showIf: (v) => v.what === 'item' },
+      { name: 'plus', label: 'Plus (equipment)', value: '0', showIf: (v) => v.what === 'item' },
+      { name: 'gold', label: 'Gold', value: '0', showIf: (v) => v.what === 'gold' },
+    ],
+    run: async (v) => {
+      const body = { request_id: id };
+      if (v.what === 'gold') {
+        const gold = Number(v.gold);
+        if (!Number.isInteger(gold) || !gold) throw new Error('Gold: a whole number, not 0.');
+        body.gold = gold;
+      } else {
+        if (!v.item) throw new Error('Name the item.');
+        body.item = v.item;
+        body.count = Math.max(1, Math.round(Number(v.count) || 1));
+        const plus = Math.round(Number(v.plus) || 0);
+        if (plus > 0) body.plus = plus;
+      }
+      const r = await api('/server/' + base + '/items', { method: 'POST', body: body });
+      toast(r.duplicate ? 'Already done; nothing changed.' : (body.gold ? num(r.gold_after) + ' gold stored now.' : 'Put in ' + whose + '\u2019s storage.'));
+    },
+  });
+}
+
+// Takes an item out of a bag, equipment or storage: `path` below /server/.
+function takeDialog(path, s, from) {
+  const id = requestId();
+  const fields = s.count > 1 ? [{ name: 'count', label: 'How many (of ' + s.count + ')', value: String(s.count) }] : [];
+  ask({
+    title: 'Take ' + itemName(s) + '?',
+    text: 'It is taken out of ' + from + ' and is gone: nothing gives it back.',
+    ok: 'Take',
+    danger: true,
+    fields: fields,
+    run: async (v) => {
+      let query = '?request_id=' + id;
+      if (s.count > 1) {
+        const count = Number(v.count);
+        if (!Number.isInteger(count) || count < 1 || count > s.count) throw new Error('How many: 1 to ' + s.count + '.');
+        if (count < s.count) query += '&count=' + count;
+      }
+      const r = await api('/server/' + path + query, { method: 'DELETE' });
+      toast(r.duplicate ? 'Already done; nothing changed.' : 'Took ' + (r.removed ? r.removed.count + ' \u00d7 ' + r.removed.code : 'it') + '.');
+    },
+  });
+}
+
+function guildDialog(g) {
+  const id = requestId();
+  const taking = can('items.take');
+  ask({
+    title: 'Change the guild ' + g.name,
+    text: 'Its members in the world see the change at once. Leave a box as it is to leave that alone.'
+      + (taking ? '' : ' Lowering the stored gold is off on the game server (items.take).'),
+    ok: 'Change',
+    fields: [
+      { name: 'name', label: 'Name', value: g.name, max: 12, hint: 'the game\u2019s rules: 2 to 12 letters, not another guild\u2019s' },
+      { name: 'level', label: 'Level (1 to 5)', value: String(g.level) },
+      { name: 'gp', label: 'Guild points', value: String(g.gp) },
+      { name: 'storage_gold', label: 'Gold in the guild storage', value: String(g.storage_gold) },
+      { name: 'title', label: 'Notice title', value: g.notice ? g.notice.title : '', max: 128 },
+      { name: 'body', label: 'Notice', value: g.notice ? g.notice.body : '', lines: 3 },
+    ],
+    run: async (v) => {
+      const body = { request_id: id };
+      if (v.name !== g.name) body.name = v.name;
+      [['level', g.level], ['gp', g.gp], ['storage_gold', g.storage_gold]].forEach((p) => {
+        const n = Number(v[p[0]]);
+        if (!Number.isInteger(n) || n < 0) throw new Error(p[0].replace(/_/g, ' ') + ': a whole number, 0 or more.');
+        if (n !== p[1]) body[p[0]] = { set: n };
+      });
+      const notice = g.notice || { title: '', body: '' };
+      if (v.title !== notice.title || v.body !== notice.body) {
+        if (!v.title || !v.body) throw new Error('A notice needs a title and a text.');
+        if (/['"]/.test(v.title + v.body)) throw new Error('The game drops a notice with \' or ".');
+        body.notice = { title: v.title, body: v.body };
+      }
+      if (Object.keys(body).length === 1) throw new Error('Nothing to change.');
+      const r = await api('/server/guilds/' + g.id, { method: 'PATCH', body: body });
+      toast(r.duplicate ? 'Already done; nothing changed.' : g.name + ': ' + patchText(r) + '.');
+      if (body.name) { history.replaceState(null, '', '#/guild/' + encodeURIComponent(body.name)); state.guild = body.name; }
+    },
+  });
+}
+
+// A removal that cannot be undone, confirmed by typing the name.
+function dangerDialog(title, text, name, ok, run) {
+  const id = requestId();
+  ask({
+    title: title,
+    text: text,
+    ok: ok,
+    danger: true,
+    fields: [{ name: 'name', label: 'Type ' + name + ' to confirm', required: true }],
+    run: async (v) => {
+      if (v.name.toLowerCase() !== name.toLowerCase()) throw new Error('That is not ' + name + '.');
+      await run(id);
+    },
+  });
 }
 
 function silkText(silk) {

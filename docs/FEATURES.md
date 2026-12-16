@@ -81,6 +81,7 @@ do, not how; nothing here was taken from their code.
 | Opcodes shown by name in the traffic list and in violations | BUILT | the names OpenSRO's server code gives them, 540 of them (`tools/opcode_names.py` writes the table from its `Op` constants; the table's head says from which commit). An opcode OpenSRO does not name is shown by number |
 | A page per account: its connections, characters, addresses, devices, ban and mutes, recent activity and chat, with kick, mute and ban on it | BUILT | `GET /api/v1/accounts/{name}`; activity and chat from the lists in memory, so only as far back as they reach; where it played from from the players' records |
 | Characters, their items and storage; guilds, their members and storage; unions; online or offline, searchable | BUILT | the Characters and Guilds pages, from OpenSRO's round 923 reads (v0.1.692, its `docs/CONTROL_API.md` "Reads"), shown only when `GET /v1/capabilities` says the server offers them |
+| Change a character (level, experience, skill points, gold, stat points, send to town), give into and take out of bags and storage, change, hand over and disband guilds, manage unions | BUILT | from the panel's character and guild pages, through OpenSRO's round 924 writes (v0.1.694, its `docs/CONTROL_API.md` "Writes"); the destructive groups are the server's to turn on, and the Game server page has the switches |
 | Player records: every account's addresses, PCs and characters with first and last seen, kept across restarts; search everyone who has played, online or not, by name, character, address or PC | BUILT | `[state] remember_players`, `remember_days` (180 by default); `players.json`; `GET /api/v1/records` and the Players page's *Everyone* view. Only what passes through the filter: logins and characters entering the world |
 | Alt detection: the other accounts that used the same PC or address | BUILT | on each account's page, a shared PC first. The filter shows; a person decides. A shared address may be a household, a cafe or a changed address |
 | Kick | BUILT | one connection, or every connection of an account |
@@ -236,7 +237,8 @@ server or this filter (the events and the API); drawing it is the client's.
 | Highest character level | SERVER | `level_cap` |
 | Highest pet level, Chinese and European mastery level, grab pet inventory size, astral stone item levels, PK level minimum, job NPCs on or off, quest event messages | NEEDS OPENSRO | hook: settings |
 | A crash fix for null object instances | not needed | a fix for another server's bug, not OpenSRO's |
-| Instant changes to a character: items, gold, skill points, experience, stat points, hwan level, teleport, reload, PvP state, buffs, berserk gauge, damage | NEEDS OPENSRO | hook: the character routes proposed with round 921 and after (items, silk in progress) |
+| Instant changes to a character: items, gold, skill points, experience, stat points, level, send to town | BUILT | OpenSRO rounds 921 and 924 (`/v1/items`, `/v1/silk`, `PATCH /v1/characters/{name}`); the character page |
+| Instant changes to a character: hwan level, teleport to a place, reload, PvP state, buffs, berserk gauge, damage | NEEDS OPENSRO | hook: more fields on `PATCH /v1/characters/{name}`; a teleport by position waits for the reads to give region-local points (OPEN there) |
 | Monsters spawned near players or at a position | NEEDS OPENSRO | hook: a spawn route |
 
 ## What is deliberately different

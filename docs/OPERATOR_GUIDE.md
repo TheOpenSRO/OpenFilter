@@ -172,6 +172,24 @@ union; **Unions** lists the unions and their guilds. A guild's page shows its
 notice, its members (role, level, points given, what each may do, war kills
 and deaths) and the guild storage.
 
+With the game server's writes (OpenSRO v0.1.694 or later), admins can also
+change things from these pages. Each change goes the game's own way: a player
+in the world sees it at once, and an offline one finds it when they enter.
+Each is in the audit trail and in Activity.
+
+- A character: **Change…** (level, experience, skill points, gold, stat
+  points) and **To town**.
+- Storage, an account's or a guild's: **Put in…** an item or gold.
+- **Take…** beside an item in a bag, equipment or storage removes it, or part
+  of a stack.
+- A guild: **Change…** (name, level, points, stored gold, notice),
+  **Make master**, **Expel** and **Disband…**; on its union, make it the
+  leader, take it out, or end the union.
+
+Taking items or gold away, managing guilds and managing unions destroy what
+players own, so the game server keeps them off until you turn them on: on the
+**Game server** page, under **What the panel may do in the game**. The
+buttons appear only for what is on.
 ### Rankings
 
 Who leads in unique kills, player kills (all of them, the job war's and guild

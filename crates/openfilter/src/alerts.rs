@@ -344,6 +344,25 @@ fn game_sentence(e: &Value) -> String {
         }
     };
     let by = s(&e["by"]).replace("control:", "");
+    let guild = || s(&e["guild"]["name"]);
+    let changes = || {
+        e["changes"]
+            .as_array()
+            .map(|l| {
+                l.iter()
+                    .map(|c| {
+                        let v = |x: &Value| match x {
+                            Value::String(t) => t.clone(),
+                            Value::Null => "nothing".to_string(),
+                            other => other.to_string(),
+                        };
+                        format!("{} {} to {}", s(&c["field"]), v(&c["from"]), v(&c["to"]))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default()
+    };
     match s(&e["kind"]).as_str() {
         "unique_spawned" => format!("{} appeared in {}", monster(), s(&e["zone"])),
         "unique_killed" if e["killer"].is_object() => {
@@ -381,6 +400,39 @@ fn game_sentence(e: &Value) -> String {
             n(&e["balance"])
         ),
         "item_granted" => format!("{by} gave {} {}", s(&e["character"]), item(&e["item"])),
+        "character_changed" => format!("{by} changed {}: {}", s(&e["character"]), changes()),
+        "item_taken" => format!("{by} took {} from {}", item(&e["item"]), s(&e["character"])),
+        "storage_changed" => {
+            let whose = if e["guild"].is_object() {
+                format!("guild {}", s(&e["guild"]["name"]))
+            } else {
+                s(&e["account"])
+            };
+            let what = if e["item"].is_object() {
+                item(&e["item"])
+            } else {
+                format!("{} gold", n(&e["gold"]).trim_start_matches('-'))
+            };
+            if s(&e["action"]) == "take" {
+                format!("{by} took {what} from {whose}'s storage")
+            } else {
+                format!("{by} put {what} in {whose}'s storage")
+            }
+        }
+        "guild_changed" => format!("{by} changed guild {}: {}", guild(), changes()),
+        "guild_member_kicked" => format!(
+            "{by} expelled {} from guild {}",
+            s(&e["character"]),
+            guild()
+        ),
+        "guild_master_changed" => format!("{by} changed guild {}'s master: {}", guild(), changes()),
+        "guild_disbanded" => format!("{by} disbanded guild {}", guild()),
+        "union_changed" => format!(
+            "{by} changed union {} ({}): {}",
+            n(&e["union_id"]),
+            s(&e["code"]).replace('_', " "),
+            guild()
+        ),
         other => format!("Game: {}", other.replace('_', " ")),
     }
 }
@@ -726,6 +778,27 @@ mod tests {
         Alert::new("ops", file, Some(format), None, Some(2)).unwrap()
     }
 
+    #[test]
+    fn the_operators_game_changes_read_as_sentences() {
+        let changed = json!({"type": "game", "kind": "character_changed", "code": "api", "by": "control:openfilter",
+            "character": "Aria", "changes": [{"field": "level", "from": 30, "to": 40}]});
+        assert_eq!(
+            sentence(&changed),
+            "openfilter changed Aria: level 30 to 40"
+        );
+        let took = json!({"type": "game", "kind": "storage_changed", "by": "control:openfilter", "action": "take",
+            "container": "guild_storage", "guild": {"id": 7, "name": "Lions"}, "gold": -500});
+        assert_eq!(
+            sentence(&took),
+            "openfilter took 500 gold from guild Lions's storage"
+        );
+        let kicked = json!({"type": "game", "kind": "guild_member_kicked", "by": "control:openfilter",
+            "guild": {"id": 7, "name": "Lions"}, "character": "Bram"});
+        assert_eq!(
+            sentence(&kicked),
+            "openfilter expelled Bram from guild Lions"
+        );
+    }
     #[test]
     fn checks_its_settings() {
         let new = |format: Option<&str>, events: Option<&[String]>, secs| {

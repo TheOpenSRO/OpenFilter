@@ -752,15 +752,15 @@ async fn server_control(
     };
     let mut target = control::wire_path(&path);
     if let Some(query) = query.as_deref().filter(|q| !q.is_empty()) {
-        match (access, control::wire_query(query)) {
-            (Access::Read, Some(query)) => {
+        match control::wire_query(method.as_str(), access, query) {
+            Some(query) => {
                 target.push('?');
                 target.push_str(query);
             }
             _ => {
                 return error(
                     StatusCode::BAD_REQUEST,
-                    "only q, limit and offset may be asked for, on a list",
+                    "a list takes only q, limit and offset, a removal only request_id and count",
                 )
             }
         }
@@ -2699,6 +2699,32 @@ role = "read"
             sent[4]
         );
 
+        // Round 924's take: an admin's, with its request_id and count as the
+        // query, and an event that names the path.
+        let take = "/api/v1/server/characters/Aria/items/inventory/3?request_id=t-1&count=2";
+        let (status, _, _) = call(&rig, send(Method::DELETE, take, READER, None)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        call(&rig, send(Method::DELETE, take, ADMIN, None)).await;
+        let last = seen.lock().unwrap().last().cloned().unwrap();
+        assert!(
+            last.starts_with(
+                "DELETE /v1/characters/Aria/items/inventory/3?request_id=t-1&count=2 HTTP/1.1\r\n"
+            ),
+            "{last}"
+        );
+        let events = serde_json::to_value(rig.hub.recent_events(3)).unwrap();
+        assert!(
+            events
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["what"] == "take"
+                    && e["detail"]
+                        .as_str()
+                        .unwrap()
+                        .contains("characters/Aria/items/inventory/3")),
+            "{events}"
+        );
         // A token the server does not take is the filter's fault, and is not
         // answered as if the operator's token were wrong.
         std::fs::write(

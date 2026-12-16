@@ -258,7 +258,22 @@ optional groups the server offers now), `characters` and
 `guilds`, `guilds/{guild}`, `guilds/{guild}/storage`, `unions` and
 `unions/{id}`. A name in the path is sent percent-encoded, 1 to 64 bytes. A
 list takes `q`, `limit` and `offset`, and no other query: anything else is
-refused here with `400` and not sent. Nothing else is passed on. A grant
+refused here with `400` and not sent. Round 924's writes (OpenSRO v0.1.694,
+its "Writes") are passed on with an admin token: `PATCH characters/{name}`
+(`character`), `POST accounts/{name}/storage/items` and
+`guilds/{guild}/storage/items` (`storage`), `PATCH guilds/{guild}`
+(`guild`), the takes `DELETE characters/{name}/items/{bag}/{slot}` (`bag`
+one of `inventory`, `bag`, `equipment`, `job_slot`, `avatar`),
+`accounts/{name}/storage/items/{slot}` and `guilds/{guild}/storage/items/{slot}`
+(`take`), `DELETE guilds/{guild}/members/{character}` (`guild_kick`),
+`POST guilds/{guild}/master` (`guild_master`), `DELETE guilds/{guild}`
+(`guild_disband`), `DELETE unions/{id}/guilds/{guild}` (`union_expel`),
+`POST unions/{id}/leader` (`union_leader`) and `DELETE unions/{id}`
+(`union_break`); the word in brackets is the `server_control` event's
+`what`. A `DELETE` takes only `request_id` and `count` as its query. Whether
+the server answers each is its own setting (`control_disabled_routes`,
+`control_enabled_routes`; the destructive groups are off until turned on),
+shown by `GET capabilities`. Nothing else is passed on. A grant
 takes a `request_id`: sent again, it is given once. The panel makes one per
 dialog.
 
