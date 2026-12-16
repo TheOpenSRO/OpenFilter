@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::account_key;
-use crate::automation::{Balance, SILK_MAX};
+use crate::automation::{Balance, ITEM_COUNT_MAX, PLUS_MAX, SILK_MAX};
 
 /// The longest wait between two payments, in minutes: a day.
 pub const EVERY_MAX_MINUTES: u32 = 1_440;
@@ -90,6 +90,8 @@ impl SilkPerHour {
 pub struct Online {
     /// Its account.
     pub account: String,
+    /// The character's name, when listed.
+    pub character: Option<String>,
     /// Its level.
     pub level: u32,
     /// The player's address, when known.
@@ -178,6 +180,156 @@ impl Earnings {
     }
 }
 
+/// The most players one hand-out reaches. A starting point, not measured:
+/// each is one request to the game server.
+pub const HANDOUT_MAX: usize = 5_000;
+
+/// Silk in a hand-out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SilkGift {
+    /// How much, 1 to [`SILK_MAX`].
+    pub amount: i64,
+    /// To which balance.
+    #[serde(default)]
+    pub balance: Balance,
+}
+
+/// An item in a hand-out, into each character's bag.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemGift {
+    /// The item, by its id or code name.
+    pub item: String,
+    /// How many.
+    #[serde(default = "one")]
+    pub count: u32,
+    /// Its plus, for equipment.
+    #[serde(default)]
+    pub plus: u8,
+}
+
+fn one() -> u32 {
+    1
+}
+
+/// Something given at once to everyone in the world: silk to each account
+/// or an item to each character, perhaps only from a level, and one per
+/// account, address or PC.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Handout {
+    /// Silk, or ...
+    #[serde(default)]
+    pub silk: Option<SilkGift>,
+    /// ... an item: one of the two.
+    #[serde(default)]
+    pub item: Option<ItemGift>,
+    /// The lowest level given to (0: any).
+    #[serde(default)]
+    pub min_level: u32,
+    /// One per account, address or PC.
+    #[serde(default)]
+    pub one_per: OnePer,
+    /// Whether characters with a declared bot get it too.
+    #[serde(default)]
+    pub bots: bool,
+    /// Why, kept with each silk grant (at most 256 bytes).
+    #[serde(default)]
+    pub reason: String,
+    /// The hand-out's own id: sent again, each player still gets it once.
+    /// 1 to 64 of `A-Za-z0-9._:-`, as the game server takes.
+    pub request_id: String,
+    /// Only say who would get it.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+impl Handout {
+    /// Why it cannot be given (`Ok` when it can).
+    pub fn validate(&self) -> Result<(), String> {
+        match (&self.silk, &self.item) {
+            (Some(silk), None) => {
+                if !(1..=SILK_MAX).contains(&silk.amount) {
+                    return Err(format!("silk: amount 1 to {SILK_MAX}"));
+                }
+            }
+            (None, Some(item)) => {
+                let name = item.item.trim();
+                if name.is_empty() || name.len() > 64 || name.chars().any(char::is_control) {
+                    return Err("item: its id or code name, 1 to 64 characters".to_string());
+                }
+                if item.count == 0 || item.count > ITEM_COUNT_MAX {
+                    return Err(format!("item: count 1 to {ITEM_COUNT_MAX}"));
+                }
+                if item.plus > PLUS_MAX {
+                    return Err(format!("item: plus 0 to {PLUS_MAX}"));
+                }
+            }
+            _ => return Err("give silk or an item: one of the two".to_string()),
+        }
+        if self.reason.len() > 256 {
+            return Err("reason: at most 256 bytes".to_string());
+        }
+        let id_ok = (1..=64).contains(&self.request_id.len())
+            && self
+                .request_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'));
+        if !id_ok {
+            return Err("request_id: 1 to 64 of A-Z a-z 0-9 . _ : -".to_string());
+        }
+        Ok(())
+    }
+
+    /// Who gets it, from `online`: each account once, at the level asked
+    /// for and without a bot unless asked; with `one_per` at `address` or
+    /// `device`, one account per place, the highest level and then the first
+    /// account by name. In the order of the accounts' names. An item goes to
+    /// a character, so one listed without its name is left out.
+    pub fn who<'a>(&self, online: &'a [Online]) -> Vec<&'a Online> {
+        let known = |v: &Option<String>| v.clone().filter(|s| !s.is_empty() && s != "-");
+        let mut accounts: BTreeMap<String, &Online> = BTreeMap::new();
+        for p in online {
+            if p.account.is_empty()
+                || p.level < self.min_level
+                || (p.bot && !self.bots)
+                || (self.item.is_some() && known(&p.character).is_none())
+            {
+                continue;
+            }
+            accounts
+                .entry(account_key(&p.account))
+                .and_modify(|had| {
+                    if p.level > had.level {
+                        *had = p;
+                    }
+                })
+                .or_insert(p);
+        }
+        let mut places: BTreeMap<String, (String, &Online)> = BTreeMap::new();
+        for (key, p) in accounts {
+            let place = match self.one_per {
+                OnePer::Account => None,
+                OnePer::Address => known(&p.ip).map(|ip| format!("ip {ip}")),
+                OnePer::Device => known(&p.device)
+                    .map(|d| format!("pc {d}"))
+                    .or_else(|| known(&p.ip).map(|ip| format!("ip {ip}"))),
+            }
+            .unwrap_or_else(|| format!("account {key}"));
+            let better = places.get(&place).is_none_or(|(k, best)| {
+                p.level > best.level || (p.level == best.level && key < *k)
+            });
+            if better {
+                places.insert(place, (key, p));
+            }
+        }
+        let mut chosen: Vec<(String, &Online)> = places.into_values().collect();
+        chosen.sort_by(|a, b| a.0.cmp(&b.0));
+        chosen.into_iter().map(|(_, p)| p).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,6 +337,7 @@ mod tests {
     fn player(account: &str, level: u32, ip: &str, device: &str) -> Online {
         Online {
             account: account.into(),
+            character: Some(format!("{account}'s")),
             level,
             ip: Some(ip.into()),
             device: Some(device.into()),
@@ -290,5 +443,72 @@ mod tests {
             ..cfg(60)
         };
         assert!(negative.validate().is_err());
+    }
+
+    fn handout(json: &str) -> Handout {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn a_handout_is_one_of_silk_or_an_item_and_is_checked() {
+        let ok =
+            handout(r#"{"silk": {"amount": 100, "balance": "gift"}, "request_id": "panel-1"}"#);
+        assert!(ok.validate().is_ok());
+        assert_eq!(ok.one_per, OnePer::Device);
+        for bad in [
+            r#"{"request_id": "x"}"#,
+            r#"{"silk": {"amount": 0}, "request_id": "x"}"#,
+            r#"{"silk": {"amount": 1000001}, "request_id": "x"}"#,
+            r#"{"silk": {"amount": 5}, "item": {"item": "A"}, "request_id": "x"}"#,
+            r#"{"item": {"item": " "}, "request_id": "x"}"#,
+            r#"{"item": {"item": "A", "count": 0}, "request_id": "x"}"#,
+            r#"{"item": {"item": "A"}, "request_id": "has space"}"#,
+            r#"{"item": {"item": "A"}, "request_id": ""}"#,
+        ] {
+            assert!(handout(bad).validate().is_err(), "{bad}");
+        }
+        assert!(serde_json::from_str::<Handout>(r#"{"gold": 5, "request_id": "x"}"#).is_err());
+        assert_eq!(
+            handout(r#"{"item": {"item": "A"}, "request_id": "x"}"#)
+                .item
+                .unwrap()
+                .count,
+            1
+        );
+    }
+
+    #[test]
+    fn a_handout_goes_once_per_account_and_per_place() {
+        let mut online = vec![
+            player("cara", 50, "198.51.100.1", "pc1"),
+            player("bob", 80, "198.51.100.1", "pc1"),
+            player("amy", 10, "198.51.100.2", "pc2"),
+            player("dan", 30, "198.51.100.3", "-"),
+            player("eve", 30, "198.51.100.3", "-"),
+        ];
+        online.push(Online {
+            bot: true,
+            ..player("fay", 99, "198.51.100.9", "pc9")
+        });
+        let names = |h: &Handout| {
+            h.who(&online)
+                .iter()
+                .map(|p| p.account.clone())
+                .collect::<Vec<_>>()
+        };
+        let mut h = handout(r#"{"silk": {"amount": 1}, "request_id": "x"}"#);
+        // One per PC: bob (the higher level) for pc1; dan and eve share an
+        // address and no PC, so dan, the first by name.
+        assert_eq!(names(&h), ["amy", "bob", "dan"]);
+        h.one_per = OnePer::Account;
+        assert_eq!(names(&h), ["amy", "bob", "cara", "dan", "eve"]);
+        h.bots = true;
+        assert_eq!(names(&h).len(), 6);
+        h.min_level = 40;
+        assert_eq!(names(&h), ["bob", "cara", "fay"]);
+        // An item needs a character's name.
+        online[1].character = None;
+        let item = handout(r#"{"item": {"item": "A"}, "one_per": "account", "request_id": "x"}"#);
+        assert!(!item.who(&online).iter().any(|p| p.account == "bob"));
     }
 }

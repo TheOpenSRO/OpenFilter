@@ -50,6 +50,7 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | DELETE | `/schedule/{id}` | admin | remove a plan; one that is running is ended first |
 | GET | `/rankings` | read | a ranking board, or one character's standing (see below) |
 | DELETE | `/rankings` | admin | start the rankings over |
+| POST | `/handout` | admin | give silk or an item to everyone in the world (see below) |
 | GET | `/uniques` | read | every unique monster seen: standing or not, where, who last killed it |
 | GET | `/automations` | read | the automations (see below) |
 | POST | `/automations` | admin | add one |
@@ -409,6 +410,29 @@ at most 2,000 monsters, and is not cleared when the rankings start over. A
 unique that leaves the world without dying (the server stopping) stays
 standing until it appears or dies again.
 
+### `/handout`: reward everyone online
+
+Gives silk to each account in the world, or an item into each character's
+bag, through the game server's grants (OpenSRO round 921). Admin only.
+
+```json
+{"silk": {"amount": 100, "balance": "gift"}, "min_level": 30, "one_per": "device",
+ "bots": false, "reason": "weekend event", "request_id": "panel-x1", "dry_run": true}
+```
+
+`silk` (`amount` 1 to 1,000,000; `balance` `silk`, `gift` or `point`) or
+`item` (`item` by id or code name, `count`, `plus`): one of the two.
+`one_per` is `device` (the default: one account per PC, or per address
+without one), `address` or `account`; where several share one, the highest
+level gets it, then the first account by name. `request_id` (as the game
+server takes them) makes each player's grant id, so the same hand-out sent
+again gives nobody anything twice. With `dry_run` the answer is who would get
+it, `{"would", "online", "accounts"}` (at most 100 named), and nothing is
+given. Otherwise `{"what", "given", "already", "failures", "failed",
+"accounts"}`, and a `handout` event (`by`, `what`, `given`, `already`,
+`accounts`, `failed`). At most 5,000 players a hand-out (a starting point,
+not measured). `503` when the game server cannot be asked.
+
 ### `/automations`: when this happens, do that
 
 BUILT. A rule names a kind of event, the fields it must have, how many it
@@ -568,7 +592,7 @@ or removed one: `by`, `change`, `id`, `name`), `automation` and
 `automation_changed` (see `/automations`), `silk_per_hour` (a round of
 payments: `accounts` paid, at most 100 named, `paid` counting them all,
 `amount`, `balance`, and `failed`, each with why), `rankings_reset` (`by`,
-`characters`: how many were counted). `seq` rises by one
+`characters`: how many were counted), `handout` (see `/handout`). `seq` rises by one
 per event; pass the last one seen as `after` to continue. The history keeps the
 most recent 2,000. An event never carries a password or a token, and no payload but one: the
 line of a `gm_command`.

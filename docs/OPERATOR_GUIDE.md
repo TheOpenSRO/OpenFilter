@@ -255,8 +255,13 @@ player is told properly and they hold even if the filter is taken away.
 
 The page is empty unless `[control]` is set.
 
-### Schedule
+**Reward everyone online** (admins) gives silk to every account in the world,
+or an item to every character, for an event or an apology. Choose the
+lowest level, whether one per PC, per address or every account, and whether
+declared bots get it. The next step says how many would get it before
+anything is given, and a second click gives nobody anything twice.
 
+### Schedule
 Things to happen at a set time, and to undo themselves: a rate event (the
 experience, skill point, gold or drop rate for a weekend), maintenance, or a
 notice. Each can happen once or every day or week, and warn players a few

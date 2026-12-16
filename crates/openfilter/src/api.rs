@@ -301,6 +301,7 @@ impl Admin {
             .route("/schedule/{id}/stop", post(schedule_stop))
             .route("/rankings", get(rankings).delete(rankings_reset))
             .route("/uniques", get(uniques))
+            .route("/handout", post(handout))
             .route("/automations", get(automations_list).post(automation_add))
             .route(
                 "/automations/{id}",
@@ -1196,6 +1197,27 @@ async fn rankings(
     Json(admin.ranker.board(board, limit)).into_response()
 }
 
+async fn handout(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    body: Result<Json<openfilter_core::reward::Handout>, JsonRejection>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    let Json(handout) = match body {
+        Ok(body) => body,
+        Err(e) => return error(e.status(), &e.body_text()),
+    };
+    if let Err(why) = handout.validate() {
+        return error(StatusCode::UNPROCESSABLE_ENTITY, &why);
+    }
+    match admin.rewarder.hand_out(&handout, &identity.name).await {
+        Ok(answer) => Json(answer).into_response(),
+        Err(why) => error(StatusCode::SERVICE_UNAVAILABLE, &why),
+    }
+}
+
 async fn uniques(State(admin): State<Arc<Admin>>) -> Response {
     Json(admin.ranker.uniques()).into_response()
 }
@@ -1989,6 +2011,7 @@ role = "read"
             None,
         )
         .unwrap();
+        let control = config.control().ok().flatten();
         let admin = Admin::new(
             Arc::clone(&hub),
             path,
@@ -1999,7 +2022,11 @@ role = "read"
             Workers {
                 scheduler,
                 automator,
-                rewarder: crate::rewards::Rewarder::new(Arc::clone(&hub), None, Default::default()),
+                rewarder: crate::rewards::Rewarder::new(
+                    Arc::clone(&hub),
+                    control,
+                    Default::default(),
+                ),
                 ranker: crate::rankings::Ranker::load(None, Arc::clone(&hub)).unwrap(),
             },
         );
@@ -2472,6 +2499,19 @@ role = "read"
                     )
                 } else if line.starts_with("GET /v1/status ") {
                     ("200 OK", r#"{"api":"v1","players_online":3}"#)
+                } else if line.starts_with("GET /v1/players ") {
+                    (
+                        "200 OK",
+                        r#"{"count":3,"players":[{"name":"Aria","account":"alice","account_id":4,"level":40,"ip":"198.51.100.1","device":"aaaaaaaaaaaa"},{"name":"Alt","account":"alt","level":20,"ip":"198.51.100.1","device":"aaaaaaaaaaaa"},{"name":"Bram","account":"full","level":30,"ip":"198.51.100.2","device":"bbbbbbbbbbbb"}]}"#,
+                    )
+                } else if line.starts_with("POST /v1/silk ") && text.contains(r#""account":"full""#)
+                {
+                    (
+                        "409 Conflict",
+                        r#"{"error":{"code":"refused","message":"no such account"}}"#,
+                    )
+                } else if line.starts_with("POST /v1/silk ") {
+                    ("200 OK", r#"{"ok":true,"changed":100,"balance":100}"#)
                 } else if line.starts_with("POST /v1/notice ") {
                     ("200 OK", r#"{"ok":true,"reached":3}"#)
                 } else if line.starts_with("POST /v1/kick ") {
@@ -2494,6 +2534,80 @@ role = "read"
             }
         });
         (addr, seen)
+    }
+
+    #[tokio::test]
+    async fn a_handout_reaches_one_account_per_pc_and_says_who_did_not_get_it() {
+        let (addr, seen) = control_stand_in().await;
+        let rig = rig_with(
+            "handout",
+            &format!("[control]\nurl = \"http://{addr}\"\ntoken_file = \"control-token.txt\"\n"),
+        );
+        std::fs::write(rig.dir.join("control-token.txt"), "filter-control-secret\n").unwrap();
+        let post = |token, body: &'static str| Call {
+            method: Method::POST,
+            path: "/api/v1/handout",
+            from: "127.0.0.1",
+            token: Some(token),
+            body: Some(body),
+        };
+        let silk = r#"{"silk": {"amount": 100, "balance": "gift"}, "request_id": "panel-h1"}"#;
+        let (status, _, _) = call(&rig, post(READER, silk)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _, _) = call(
+            &rig,
+            post(ADMIN, r#"{"silk": {"amount": 0}, "request_id": "x"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let (status, _, body) = call(
+            &rig,
+            post(
+                ADMIN,
+                r#"{"silk": {"amount": 100}, "request_id": "panel-h1", "dry_run": true}"#,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        // alice and alt share a PC: alice, the higher level.
+        assert_eq!(body["would"], 2);
+        assert_eq!(body["accounts"], json!(["alice", "full"]));
+        let before = seen.lock().unwrap().len();
+
+        let (status, _, body) = call(&rig, post(ADMIN, silk)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["given"], 1);
+        assert_eq!(body["failures"], 1);
+        assert_eq!(body["failed"][0], "full: no such account");
+        let sent = seen.lock().unwrap().clone();
+        let grants: Vec<&String> = sent[before..]
+            .iter()
+            .filter(|r| r.starts_with("POST /v1/silk "))
+            .collect();
+        assert_eq!(grants.len(), 2);
+        assert!(grants[0].contains(r#""kind":"gift""#), "{}", grants[0]);
+        assert!(
+            grants[0].contains(r#""request_id":"of-all-"#),
+            "{}",
+            grants[0]
+        );
+        assert!(
+            grants[0].contains("-4\""),
+            "by the account's id: {}",
+            grants[0]
+        );
+
+        let events = serde_json::to_value(rig.hub.recent_events(5)).unwrap();
+        let handout = events
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["type"] == "handout")
+            .unwrap();
+        assert_eq!(handout["by"], "owner");
+        assert_eq!(handout["what"], "100 gift");
+        assert_eq!(handout["accounts"], json!(["alice"]));
     }
 
     #[tokio::test]

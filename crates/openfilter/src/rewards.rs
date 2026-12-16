@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use openfilter_core::event::Event;
-use openfilter_core::reward::{Earnings, Online, SilkPerHour};
+use openfilter_core::reward::{Earnings, Handout, Online, SilkPerHour, HANDOUT_MAX};
 use openfilter_proxy::Hub;
 use serde_json::{json, Value};
 
@@ -50,6 +50,7 @@ fn read_players(body: &[u8]) -> Option<(Vec<Online>, HashMap<String, u64>)> {
         }
         online.push(Online {
             account: account.to_string(),
+            character: text("name"),
             level: p["level"]
                 .as_u64()
                 .map_or(0, |l| u32::try_from(l).unwrap_or(u32::MAX)),
@@ -199,6 +200,150 @@ impl Rewarder {
     }
 }
 
+/// A hand-out's id for one account: the hand-out's own id, shortened to a
+/// hash so the whole fits in 64 bytes, and the account.
+fn handout_id(batch: &str, account: &str, id: Option<u64>) -> String {
+    // FNV-1a: stable, and only to tell hand-outs apart.
+    let hash = batch.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    });
+    let who = request_id(account, id, 0);
+    let who = who.trim_start_matches("of-sph-").trim_end_matches("-0");
+    format!("of-all-{:012x}-{who}", hash & 0xffff_ffff_ffff)
+}
+
+impl Rewarder {
+    /// Gives `handout` to everyone in the world now, for `by`; or, with
+    /// `dry_run`, says who would get it. `Err` when the game server cannot
+    /// be asked.
+    pub async fn hand_out(&self, handout: &Handout, by: &str) -> Result<Value, String> {
+        let Some(control) = &self.control else {
+            return Err("the game server's control API is not set up ([control])".to_string());
+        };
+        let answer = match control.call("GET", "players", None).await {
+            Ok(answer) if answer.status == 200 => answer,
+            Ok(answer) => return Err(format!("the player list answered {}", answer.status)),
+            Err(e) => {
+                return Err(format!(
+                    "the player list could not be read: {}",
+                    trouble(&e)
+                ))
+            }
+        };
+        let Some((online, ids)) = read_players(&answer.body) else {
+            return Err("the player list is not what was expected".to_string());
+        };
+        let chosen = handout.who(&online);
+        if handout.dry_run {
+            let names: Vec<&str> = chosen
+                .iter()
+                .take(NAMED_MAX)
+                .map(|p| p.account.as_str())
+                .collect();
+            return Ok(json!({ "would": chosen.len(), "online": online.len(), "accounts": names }));
+        }
+        if chosen.len() > HANDOUT_MAX {
+            return Err(format!(
+                "{} players: one hand-out reaches at most {HANDOUT_MAX}",
+                chosen.len()
+            ));
+        }
+        let what = match (&handout.silk, &handout.item) {
+            (Some(silk), _) => format!("{} {}", silk.amount, silk.balance.as_str()),
+            (_, Some(item)) => format!(
+                "{}{}{}",
+                if item.count > 1 {
+                    format!("{} x ", item.count)
+                } else {
+                    String::new()
+                },
+                item.item.trim(),
+                if item.plus > 0 {
+                    format!(" +{}", item.plus)
+                } else {
+                    String::new()
+                }
+            ),
+            _ => return Err("give silk or an item".to_string()),
+        };
+        let reason = if handout.reason.trim().is_empty() {
+            "for everyone online".to_string()
+        } else {
+            handout.reason.trim().to_string()
+        };
+        let (mut given, mut already, mut failed, mut failures) =
+            (Vec::new(), 0u32, Vec::new(), 0u32);
+        for p in chosen {
+            let id = handout_id(
+                &handout.request_id,
+                &p.account,
+                ids.get(&p.account).copied(),
+            );
+            let (route, body) = match (&handout.silk, &handout.item) {
+                (Some(silk), _) => (
+                    "silk",
+                    json!({ "account": p.account, "amount": silk.amount, "kind": silk.balance.as_str(),
+                            "reason": reason, "request_id": id }),
+                ),
+                (_, Some(item)) => {
+                    let mut body = json!({ "character": p.character, "item": item.item.trim(),
+                                           "count": item.count, "request_id": id });
+                    if item.plus > 0 {
+                        body["plus"] = json!(item.plus);
+                    }
+                    ("items", body)
+                }
+                _ => unreachable!("checked above"),
+            };
+            match control
+                .call("POST", route, Some(body.to_string().as_bytes()))
+                .await
+            {
+                Ok(answer) if (200..300).contains(&answer.status) => {
+                    let duplicate = serde_json::from_slice::<Value>(&answer.body)
+                        .is_ok_and(|v| v["duplicate"] == true);
+                    if duplicate {
+                        already += 1;
+                    } else {
+                        given.push(p.account.clone());
+                    }
+                }
+                Ok(answer) => {
+                    failures += 1;
+                    failed.push(format!(
+                        "{}: {}",
+                        p.account,
+                        crate::api::control_message(&answer.body).unwrap_or_else(|| format!(
+                            "the game server answered {}",
+                            answer.status
+                        ))
+                    ));
+                }
+                Err(e) => {
+                    failures += 1;
+                    failed.push(format!("{}: {}", p.account, trouble(&e)));
+                }
+            }
+        }
+        let count = u32::try_from(given.len()).unwrap_or(u32::MAX);
+        let mut named = given;
+        named.truncate(NAMED_MAX);
+        failed.truncate(FAILED_MAX);
+        self.hub.emit(Event::Handout {
+            by: by.to_string(),
+            what: what.clone(),
+            given: count,
+            already,
+            accounts: named.clone(),
+            failed: failed.clone(),
+        });
+        Ok(
+            json!({ "what": what, "given": count, "already": already, "failures": failures,
+                   "failed": failed, "accounts": named }),
+        )
+    }
+}
+
 /// Counts a minute every minute until `until` completes. The first comes a
 /// minute after the start.
 pub async fn run(rewarder: Arc<Rewarder>, until: impl std::future::Future<Output = ()>) {
@@ -238,6 +383,19 @@ mod tests {
         assert_eq!(online[1].device.as_deref(), Some("-"));
         assert_eq!(ids.get("bob"), Some(&7));
         assert!(read_players(b"[]").is_none());
+    }
+
+    #[test]
+    fn handout_ids_are_by_handout_and_account() {
+        let a = handout_id("panel-abc", "bob", Some(7));
+        assert!(a.starts_with("of-all-") && a.ends_with("-7"), "{a}");
+        assert_eq!(a, handout_id("panel-abc", "bob", Some(7)));
+        assert_ne!(a, handout_id("panel-abd", "bob", Some(7)));
+        let long = handout_id(&"x".repeat(64), &"y".repeat(200), None);
+        assert!(long.len() <= 64, "{long}");
+        assert!(long
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-')));
     }
 
     #[test]

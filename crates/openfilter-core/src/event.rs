@@ -377,6 +377,21 @@ pub enum Event {
         /// Its name.
         name: String,
     },
+    /// An operator gave something to everyone in the world.
+    Handout {
+        /// Who.
+        by: String,
+        /// What each got, in words (`100 gift`, `5 x ITEM_CODE +3`).
+        what: String,
+        /// How many got it now.
+        given: u32,
+        /// How many had it already (the same hand-out sent again).
+        already: u32,
+        /// The accounts given to (at most 100 named; `given` counts them).
+        accounts: Vec<String>,
+        /// Those it could not be given to, each with why (at most 10).
+        failed: Vec<String>,
+    },
     /// An operator started the rankings over.
     RankingsReset {
         /// Who.
@@ -430,6 +445,7 @@ impl Event {
             | Event::ScheduleChanged { by, .. }
             | Event::AutomationChanged { by, .. }
             | Event::RankingsReset { by, .. }
+            | Event::Handout { by, .. }
             | Event::ServerControl { by, .. } => by,
             _ => return None,
         };

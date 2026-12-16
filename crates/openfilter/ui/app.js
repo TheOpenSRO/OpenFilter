@@ -2798,6 +2798,13 @@ function describe(e) {
         + (e.accounts.length ? ': ' + e.accounts.slice(0, 8).join(', ') + (e.paid > 8 ? ' and ' + num(e.paid - 8) + ' more' : '') : '')
         + (e.failed.length ? '; not paid: ' + e.failed.join('; ') : '')];
       break;
+    case 'handout':
+      kind = 'staff'; tag = ['reward', e.failed.length ? 'warn' : 'good'];
+      parts = [who(e.by), ' gave ' + e.what + ' to everyone online: ' + num(e.given) + (e.given === 1 ? ' player' : ' players')
+        + (e.accounts.length ? ' (' + e.accounts.slice(0, 8).join(', ') + (e.given > 8 ? ' and ' + num(e.given - 8) + ' more' : '') + ')' : '')
+        + (e.already ? '; ' + num(e.already) + ' had it already' : '')
+        + (e.failed.length ? '; not given: ' + e.failed.join('; ') : '')];
+      break;
     case 'rankings_reset':
       kind = 'staff'; tag = ['ranks', 'warn'];
       parts = [who(e.by), ' started the rankings over (' + num(e.characters) + (e.characters === 1 ? ' character was' : ' characters were') + ' counted)'];
@@ -3288,6 +3295,58 @@ function guildDialog(g) {
   });
 }
 
+// Silk or an item for everyone in the world at once: first who would get
+// it, then the giving, under one request_id so a second click gives nothing
+// more.
+function handoutDialog() {
+  const id = requestId();
+  ask({
+    title: 'Reward everyone online',
+    text: 'Silk goes to each account, an item into each character\u2019s bag. The next step says how many would get it before anything is given.',
+    ok: 'Next',
+    fields: [
+      { name: 'what', label: 'Give', value: 'silk', options: [['silk', 'Silk'], ['item', 'An item']] },
+      { name: 'amount', label: 'How much silk', value: '100', showIf: (v) => v.what === 'silk' },
+      { name: 'balance', label: 'Which', value: 'gift', options: Object.keys(SILK_KINDS).map((k) => [k, SILK_KINDS[k]]), showIf: (v) => v.what === 'silk' },
+      { name: 'item', label: 'Item (its id or code name)', max: 64, showIf: (v) => v.what === 'item' },
+      { name: 'count', label: 'How many', value: '1', showIf: (v) => v.what === 'item' },
+      { name: 'plus', label: 'Plus (equipment)', value: '0', showIf: (v) => v.what === 'item' },
+      { name: 'min_level', label: 'From level', value: '0', hint: '0 for everyone' },
+      { name: 'one_per', label: 'One per', value: 'device', options: [['device', 'PC (or address without one)'], ['address', 'address'], ['account', 'account: everyone']] },
+      { name: 'bots', label: 'Declared bots', value: 'no', options: [['no', 'left out'], ['yes', 'get it too']] },
+      { name: 'reason', label: 'Why', max: 256, placeholder: 'kept with each silk grant', showIf: (v) => v.what === 'silk' },
+    ],
+    run: async (v) => {
+      const body = { min_level: Math.max(0, Math.round(Number(v.min_level) || 0)), one_per: v.one_per, bots: v.bots === 'yes', request_id: id };
+      let what;
+      if (v.what === 'silk') {
+        const amount = Math.round(Number(v.amount));
+        if (!(amount >= 1 && amount <= 1000000)) throw new Error('How much: 1 to 1,000,000.');
+        body.silk = { amount: amount, balance: v.balance };
+        body.reason = v.reason;
+        what = num(amount) + ' ' + SILK_KINDS[v.balance];
+      } else {
+        if (!v.item) throw new Error('Name the item.');
+        const count = Math.max(1, Math.round(Number(v.count) || 1));
+        const plus = Math.max(0, Math.round(Number(v.plus) || 0));
+        body.item = { item: v.item, count: count, plus: plus };
+        what = (count > 1 ? count + ' \u00d7 ' : '') + v.item + (plus ? ' +' + plus : '');
+      }
+      const preview = await api('/handout', { method: 'POST', body: Object.assign({ dry_run: true }, body) });
+      if (!preview.would) throw new Error('Nobody in the world gets it with these choices (' + num(preview.online) + ' online).');
+      setTimeout(() => confirmThen(
+        'Give ' + what + ' to ' + num(preview.would) + (preview.would === 1 ? ' player?' : ' players?'),
+        num(preview.online) + ' characters are in the world. ' + preview.accounts.slice(0, 12).join(', ') + (preview.would > 12 ? ' and ' + num(preview.would - 12) + ' more.' : '.'),
+        'Give',
+        async () => {
+          const r = await api('/handout', { method: 'POST', body: body });
+          toast(num(r.given) + ' got ' + r.what + (r.already ? '; ' + num(r.already) + ' had it already' : '') + (r.failures ? '; ' + num(r.failures) + ' could not: ' + r.failed.join('; ') : '') + '.', r.failures > 0);
+        }
+      ), 0);
+    },
+  });
+}
+
 // A removal that cannot be undone, confirmed by typing the name.
 function dangerDialog(title, text, name, ok, run) {
   const id = requestId();
@@ -3515,6 +3574,7 @@ $('player-find').addEventListener('submit', (e) => {
 });
 segment('bans-view', 'view', state.bansView, (v) => { state.bansView = v; });
 segment('guilds-view', 'view', state.guildsView, (v) => { state.guildsView = v; });
+$('server-handout').addEventListener('click', handoutDialog);
 ['tracker'].concat(Object.keys(BOARDS)).forEach((k) => {
   const b = el('button', k === 'tracker' ? 'Uniques now' : BOARDS[k].label);
   b.type = 'button';

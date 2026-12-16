@@ -110,6 +110,7 @@ do, not how; nothing here was taken from their code.
 | Give or take silk, give items, message a player | BUILT | from an account's page and from automations, through OpenSRO's `POST /v1/silk`, `/v1/items`, `/v1/message` (round 921), each with a `request_id` so it is given once. Taking items, gold, levels and the rest: OpenSRO round 924 (PROPOSED there) |
 | Rankings | BUILT | unique kills, player kills (job and guild war apart), deaths, highest plus, stall sales: counted from the game server's events (OpenSRO round 921), kept across restarts, started over by an admin. `GET /api/v1/rankings` |
 | Unique tracker: which uniques stand, where, who killed each last | BUILT | from `unique_spawned` and `unique_killed` (OpenSRO round 921); the Rankings page's "Uniques now", `GET /api/v1/uniques` |
+| Reward everyone online: silk or an item, from a level, one per PC, address or account | BUILT | `POST /api/v1/handout` and the Game server page, through OpenSRO's grants (round 921); a preview first, and given once per player per hand-out |
 | Discord and other integrations | via the API | the event stream is made for this |
 | Character names | BUILT | read when a character enters the world (`0x7001`, `0x0020`); shown on the players page, in events and in the chat log; kick by character |
 | Chat log | BUILT | `[chat] log`, and `log_private` for whispers, party, guild, union and academy; `/chat`, the panel's Chat page, and `[log] chat_file`. Off unless asked for |
