@@ -417,6 +417,18 @@ skill is not allowed, stops it being learned too, and Activity names each
 refusal. *Blocked items*, *Closed jobs* and the job suit limits sit beside
 it.
 
+**"No fighting in town, and no stalls out in the field."** Game server,
+**Refused by place**, *Add a rule*: name it `safe-towns`, tick *Striking
+players*, set *Town* to *Only in a town*. Another, `stalls-in-town`, ticks
+*Stalls* with *Only outside towns*. The rules are read top to bottom and the
+first that fits answers, so put a narrow one above a broad one (the arrows
+move them). Each rule can refuse skills and items as well, by id or code
+name, and hold only in some regions, zones or dungeons, or only in a job
+suit. The player gets the game's own answer and your line if you wrote one;
+Activity names the rule and where the character stood. Town needs the
+server's town table: without it a rule that names town never holds. (OpenSRO
+v0.1.701 and later.)
+
 **"Tell me when something happens."** Make a webhook in a Discord channel's
 settings, put its address alone in a file only the filter's user can read, and
 name the file in an `[[alert]]` section. Restart, then press **Send a test

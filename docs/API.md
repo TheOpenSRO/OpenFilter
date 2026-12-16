@@ -658,11 +658,13 @@ always for a dropped line), `server_control` (see `/server/<path>`),
 `server` (something the game server did, read from its event feed with
 `[control]` set: `kind`, `code`, and where they apply `action`, `character`,
 `account`, `ip`, `device`, `message`, `message_key`, `subject`,
-`subject_id`, `limit`, `reason`, `by`, `until`, `forever`, `suppressed`,
-`time`; the kinds and codes are OpenSRO's, in its `docs/CONTROL_API.md`: a
-`rule_refused` for a blocked skill, item or job names it in `subject` (and
-the skill's or item's id in `subject_id`), and one for a job limit gives the
-`limit`), `game` (round 921: something that happened in the game, or a grant
+`subject_id`, `limit`, `rule`, `zone`, `region`, `reason`, `by`, `until`,
+`forever`, `suppressed`, `time`; the kinds and codes are OpenSRO's, in its
+`docs/CONTROL_API.md`: a `rule_refused` for a blocked skill, item or job
+names it in `subject` (and the skill's or item's id in `subject_id`), one for
+a job limit gives the `limit`, and one for a scoped rule (round 934, code
+`scoped_rule`) names the rule in `rule` and where the character stood in
+`zone` and `region`), `game` (round 921: something that happened in the game, or a grant
 made through the control API, read from the same feed: `kind`
 (`unique_spawned`, `unique_killed`, `pvp_kill`, `exchange_done`,
 `stall_sold`, `plus_reached`, `level_up`, `message_sent`, `silk_granted`,

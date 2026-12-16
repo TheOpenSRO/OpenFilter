@@ -164,7 +164,7 @@ of v0.1.689).
 | --- | --- | --- |
 | Global chat, stall, exchange | SERVER | `global_chat_delay_seconds`, `stall_delay_seconds`, `exchange_delay_seconds` |
 | Restart and logout | SERVER | `logout_seconds`, `logout_trade_seconds` |
-| Reverse return scroll, resurrection scroll, berserk | NEEDS OPENSRO | hook: a cooldown on an action or item, in the scoped rules below |
+| Reverse return scroll, resurrection scroll, berserk | NEEDS OPENSRO | hook: a cooldown on an action or item; the scoped rules below refuse, they have no cooldown |
 
 ### Limits in the game
 
@@ -173,27 +173,32 @@ of v0.1.689).
 | Most plus | SERVER | `max_plus` |
 | Most plus on devil spirits, guild members, union guilds | NEEDS OPENSRO | hook: caps as settings |
 | Level for global chat, a stall | SERVER | `global_chat_min_level`, `stall_min_level` |
-| Level for battle arena, capture the flag, reverse scroll, resurrection scroll | NEEDS OPENSRO | hook: a level minimum in the scoped rules |
+| Level for battle arena, capture the flag, reverse scroll, resurrection scroll | NEEDS OPENSRO | hook: a level minimum; the scoped rules have none |
 
 ### Rules by place and by situation
 
-One hook covers this whole section: a rule that says, **where** (everywhere, in
-town, outside town, named regions, fortress war, battle arena, capture the
-flag, the forgotten world, in a job suit, riding a pet), **what** (a skill or
-skill group, an item such as a scroll, or an action: berserk, trace, party,
-exchange, stall, restart, exit, drop, alchemy, pet riding) and **how** (refuse,
-a cooldown, a level minimum, only some jobs). OpenSRO already refuses blocked
-skills, items and jobs everywhere with its own answer to the player (round
-913); this extends that to places and situations.
+OpenSRO's scoped rules (round 934, v0.1.701; its `docs/CONTROL_API.md`,
+"Scoped rules") refuse a skill's use, an item's use, or an action (exchange,
+trade goods, stall, party, striking a player) only **where** a rule holds:
+named regions, zones or instance worlds, in a town or out of one, in a job
+suit or out of one. The first rule that fits answers; GMs are not exempt. The
+panel edits them on the Game server page, **Refused by place**, and each
+refusal is in Activity and the game log with the rule's name and where the
+character stood.
 
 | Feature | State | Notes |
 | --- | --- | --- |
 | Skills blocked everywhere | SERVER | `blocked_skills` |
-| Skills blocked in a job, fortress war, the forgotten world, the arena, capture the flag, a region | NEEDS OPENSRO | the scoped rules |
-| In a job: reverse scroll, resurrection scroll, berserk, trace, premium scrolls, pet riding | NEEDS OPENSRO | the scoped rules (items and jobs are blocked everywhere today: `blocked_items`, `blocked_jobs`) |
-| In fortress war: resurrection scroll, berserk, trace, pet riding, scrolls by item | NEEDS OPENSRO | the scoped rules |
-| By region: berserk, reverse scroll, party, skills, scrolls, exchange, stall, restart, exit | NEEDS OPENSRO | the scoped rules |
-| Stall and scrolls outside town, drops in town, berserk while riding, alchemy | NEEDS OPENSRO | the scoped rules |
+| Skills blocked in a job suit, a region, a zone, a dungeon, in or out of town | SERVER | `rules` (round 934); a skill stands for its whole group, its use is refused |
+| Skills blocked in fortress war, the battle arena, capture the flag | NEEDS OPENSRO | OpenSRO runs none of these modes yet; its rules refuse those scopes by name |
+| Safe towns (no PvP), no PvP in a region or a job suit | SERVER | `rules`, action `pk`: every strike on a player, their pet or transport |
+| In a job: reverse scroll, resurrection scroll, premium scrolls | SERVER | `rules`, by item, `job_mode: true` |
+| In a job: berserk, trace, pet riding | NEEDS OPENSRO | not in the rules' vocabulary (actions are exchange, trade, stall, party, pk) |
+| In fortress war: anything | NEEDS OPENSRO | OpenSRO has no fortress war (`server/internal/siege` is not built) |
+| By region: party, skills, scrolls, exchange, stall, trade goods | SERVER | `rules`, `where.regions` or `zones` |
+| By region: berserk, restart, exit | NEEDS OPENSRO | not in the rules' vocabulary |
+| Stall and scrolls outside town | SERVER | `rules`, `town: false` (needs the server's town table) |
+| Drops in town, berserk while riding, alchemy, a duel, buying through the stall network | NEEDS OPENSRO | not covered (the last two are OPEN in OpenSRO's own document) |
 | Academy: create, invite, join, ban, leave | NEEDS OPENSRO | hook: academy actions in the same rules |
 | Teleports open at set hours, or only for thieves, hunters or traders | NEEDS OPENSRO | hook: rules per teleport link |
 | PvP cape put on by region; names, titles and guilds hidden in a region | NEEDS OPENSRO | hook: region settings |
@@ -205,7 +210,7 @@ skills, items and jobs everywhere with its own answer to the player (round
 | Connections per address | BUILT | `[gate] max_per_ip`, `[accounts] max_per_ip` |
 | Accounts per PC | SERVER | `max_accounts_per_device` |
 | Job suits per address or PC | SERVER | `max_jobs_per_ip`, `max_jobs_per_device` |
-| Battle arena, capture the flag, fortress war, a region: per PC | NEEDS OPENSRO | hook: the same count for any scope above |
+| Battle arena, capture the flag, fortress war, a region: per PC | NEEDS OPENSRO | a count per PC in a scope; the scoped rules refuse, they do not count |
 | Block by PC or address | BUILT / SERVER | address bans here; device bans in the server (`/devban`, `POST /v1/ban`), from the panel |
 
 ### Rewards

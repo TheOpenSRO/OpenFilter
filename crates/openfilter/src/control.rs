@@ -444,6 +444,9 @@ pub fn read_feed(body: &[u8]) -> Result<FeedPage, String> {
                         subject: feed_text(e, "subject"),
                         subject_id: e.get("subject_id").and_then(|i| i.as_i64()),
                         limit: e.get("limit").and_then(|l| l.as_u64()),
+                        rule: feed_text(e, "rule"),
+                        zone: feed_text(e, "zone"),
+                        region: e.get("region").and_then(|r| r.as_i64()),
                         reason: feed_text(e, "reason"),
                         by: feed_text(e, "by"),
                         until: feed_text(e, "until"),
@@ -934,7 +937,8 @@ mod tests {
         {"id":7,"time":"2026-12-15T08:00:05Z","kind":"banned","code":"ban","character":"Bram","account":"bram1","by":"control:openfilter","reason":"botting","forever":true,"serial":9},
         {"id":8,"time":"x"},
         {"id":9,"time":"2026-12-15T08:00:09Z","kind":"rule_refused","code":"blocked_skill","action":"skill_use","character":"Bram","subject":"SKILL_EXAMPLE_01","subject_id":7001,"message_key":"UIIT_EXAMPLE","by":"server"},
-        {"id":10,"time":"2026-12-15T08:00:10Z","kind":"rule_refused","code":"job_limit_ip","action":"job_suit","character":"Mule","subject":"thief","limit":2}]}"#;
+        {"id":10,"time":"2026-12-15T08:00:10Z","kind":"rule_refused","code":"job_limit_ip","action":"job_suit","character":"Mule","subject":"thief","limit":2},
+        {"id":11,"time":"2026-12-15T08:00:11Z","kind":"rule_refused","code":"scoped_rule","rule":"safe-towns","action":"pk","character":"Bram","subject":"Mule","zone":"jangan","region":25000,"x":10.5,"z":3.25,"message":"Not in town."}]}"#;
 
     #[test]
     fn game_facts_are_game_events_with_the_servers_fields() {
@@ -975,7 +979,7 @@ mod tests {
         assert_eq!(page.next, 7);
         assert!(!page.reset);
         // The one without a kind is left out.
-        assert_eq!(page.events.len(), 4);
+        assert_eq!(page.events.len(), 5);
         let first = serde_json::to_value(&page.events[0]).unwrap();
         assert_eq!(first["type"], "server");
         assert_eq!(first["kind"], "login_refused");
@@ -1000,6 +1004,13 @@ mod tests {
         assert_eq!(job["subject"], "thief");
         assert_eq!(job["limit"], 2);
         assert_eq!(job["subject_id"], serde_json::Value::Null);
+        assert_eq!(job["rule"], serde_json::Value::Null);
+        let scoped = serde_json::to_value(&page.events[4]).unwrap();
+        assert_eq!(scoped["code"], "scoped_rule");
+        assert_eq!(scoped["rule"], "safe-towns");
+        assert_eq!(scoped["action"], "pk");
+        assert_eq!(scoped["zone"], "jangan");
+        assert_eq!(scoped["region"], 25000);
 
         assert!(read_feed(b"[]").is_err());
         assert!(read_feed(br#"{"boot":"../../etc","next":1}"#).is_err());

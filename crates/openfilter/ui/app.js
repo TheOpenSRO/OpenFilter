@@ -202,7 +202,8 @@ function ask(opts) {
   const holder = clear($('ask-fields'));
   const inputs = {};
   (opts.fields || []).forEach((f) => {
-    const label = el('label', f.label);
+    // A row of boxes has labels of its own, which may not sit in another.
+    const label = el(f.checks ? 'div' : 'label', f.label, f.checks ? 'field' : '');
     let input;
     if (f.options) {
       input = el('select');
@@ -210,6 +211,23 @@ function ask(opts) {
         const option = el('option', o[1]);
         option.value = o[0];
         input.appendChild(option);
+      });
+    } else if (f.checks) {
+      // A row of boxes; its value is the ticked ones, comma separated.
+      input = el('span', null, 'checks');
+      const boxes = f.checks.map((c) => {
+        const item = el('label', null, 'check');
+        const box = el('input');
+        box.type = 'checkbox';
+        box.value = c[0];
+        item.appendChild(box);
+        item.appendChild(document.createTextNode(' ' + c[1]));
+        input.appendChild(item);
+        return box;
+      });
+      Object.defineProperty(input, 'value', {
+        get: () => boxes.filter((b) => b.checked).map((b) => b.value).join(','),
+        set: (v) => { const on = String(v).split(','); boxes.forEach((b) => { b.checked = on.indexOf(b.value) >= 0; }); },
       });
     } else if (f.lines) {
       input = el('textarea');
@@ -636,12 +654,14 @@ const SERVER_CODES = {
   blocked_job: 'that job is closed',
   job_limit_ip: 'too many job suits from the address',
   job_limit_device: 'too many job suits on that PC',
+  scoped_rule: 'refused where they stood',
 };
 // What a refused action was, in words (rule_refused's action).
 const SERVER_ACTIONS = {
   skill_use: 'using a skill', skill_learn: 'learning a skill', item_use: 'using an item',
   job_join: 'joining a job', job_suit: 'putting on a job suit',
   exchange: 'an exchange', stall: 'a stall', global_chat: 'global chat',
+  trade: 'trading goods', party: 'a party', pk: 'striking a player',
 };
 
 const PUNISHMENTS ={ login: 'ban', login_inspection: 'inspection block', chat: 'mute', trade: 'trade ban' };
@@ -755,6 +775,138 @@ function ruleDialog(r) {
       body[r.name] = value;
       await api('/server/settings', { method: 'PATCH', body: body });
       toast(ruleLabel(r.name) + ' changed.');
+    },
+  });
+}
+
+// OpenSRO round 934's scoped rules: a skill, an item or an action refused
+// only where a rule's scope holds. The first rule that matches answers, so
+// their order counts; the list is sent whole each time it changes.
+const PLACE_ACTIONS = [
+  ['exchange', 'Exchanges'], ['trade', 'Trade goods'], ['stall', 'Stalls'],
+  ['party', 'Parties'], ['pk', 'Striking players'],
+];
+
+function someOf(list, word) {
+  list = list.map(String);
+  if (list.length <= 1) return list.join('');
+  const shown = list.length > 4 ? list.slice(0, 3).concat([(list.length - 3) + ' more']) : list;
+  return shown.slice(0, -1).join(', ') + ' ' + word + ' ' + shown[shown.length - 1];
+}
+
+function placeWhat(w) {
+  w = w || {};
+  const parts = (w.actions || []).map((a) => ((PLACE_ACTIONS.filter((p) => p[0] === a)[0] || [a, a])[1]).toLowerCase());
+  if ((w.skills || []).length) parts.push((w.skills.length === 1 ? 'the skill ' : 'the skills ') + someOf(w.skills, 'and'));
+  if ((w.items || []).length) parts.push((w.items.length === 1 ? 'the item ' : 'the items ') + someOf(w.items, 'and'));
+  return parts.join('; ') || 'nothing';
+}
+
+function placeWhere(w) {
+  w = w || {};
+  const parts = [];
+  if ((w.regions || []).length) parts.push((w.regions.length === 1 ? 'region ' : 'regions ') + someOf(w.regions, 'or'));
+  if ((w.zones || []).length) parts.push(someOf(w.zones.map(zoneName), 'or'));
+  if ((w.worlds || []).length) parts.push('inside ' + someOf(w.worlds, 'or'));
+  if (w.town === true) parts.push('in a town');
+  if (w.town === false) parts.push('outside towns');
+  if (w.job_mode === true) parts.push('in a job suit');
+  if (w.job_mode === false) parts.push('not in a job suit');
+  return parts.length ? parts.join(', and ') : 'everywhere';
+}
+
+function placeRules(list, changed) {
+  const box = el('div', null, 'settings-group');
+  const head = el('div', null, 'block-head');
+  head.appendChild(el('h2', 'Refused by place'));
+  const save = async (next, what) => {
+    await api('/server/settings', { method: 'PATCH', body: { rules: next } });
+    state.capsAt = 0;
+    toast(what);
+    refresh();
+  };
+  if (role === 'admin') {
+    const acts = el('span');
+    if (changed) {
+      acts.appendChild(button('Put back', () => confirmThen('Put these rules back?', 'They go back to what the server was started with.', 'Put back',
+        async () => { await api('/server/settings', { method: 'PATCH', body: { rules: null } }); toast('Put back.'); }), 'small'));
+      acts.appendChild(document.createTextNode(' '));
+    }
+    acts.appendChild(button('Add a rule', () => placeDialog(list, null), 'small'));
+    head.appendChild(acts);
+  }
+  box.appendChild(head);
+  box.appendChild(el('p', 'A skill, an item or an action refused only in some places: regions, zones or dungeons, in a town or out of one, in a job suit or not. Rules are read top to bottom and the first that fits answers. GMs are not exempt. Learning a skill is refused under Blocked skills above.', 'dim'));
+  const rows = list.map((rule, i) => ({ rule: rule, i: i }));
+  box.appendChild(grid('server-places', [
+    { label: '#', show: (r) => String(r.i + 1), cls: 'num' },
+    { label: 'Name', show: (r) => r.rule.id, cls: 'mono' },
+    { label: 'Refuses', show: (r) => placeWhat(r.rule.what) },
+    { label: 'Where', show: (r) => placeWhere(r.rule.where) },
+    { label: 'Says', show: (r) => r.rule.message || el('span', 'the game\u2019s own answer', 'dim') },
+  ], rows, {
+    none: 'No rules: nothing is refused by place.',
+    acts: role === 'admin' ? (r, td) => {
+      const moved = (by) => { const next = list.slice(); const it = next.splice(r.i, 1)[0]; next.splice(r.i + by, 0, it); return next; };
+      if (r.i > 0) td.appendChild(button('\u2191', () => save(moved(-1), 'Moved up.'), 'small'));
+      if (r.i < list.length - 1) td.appendChild(button('\u2193', () => save(moved(1), 'Moved down.'), 'small'));
+      td.appendChild(button('Change', () => placeDialog(list, r.i), 'small'));
+      td.appendChild(button('Remove', () => confirmThen('Remove the rule ' + r.rule.id + '?', 'What it refused is allowed again at once.', 'Remove',
+        () => save(list.filter((_, i) => i !== r.i), 'Removed.')), 'small danger'));
+    } : null,
+  }));
+  return box;
+}
+
+function placeDialog(list, index) {
+  const old = index === null ? { what: {}, where: {} } : list[index];
+  const what = old.what || {};
+  const where = old.where || {};
+  const vocab = state.rulesVocab && state.rulesVocab.actions;
+  const tri = (v) => (v === true ? 'true' : v === false ? 'false' : '');
+  ask({
+    title: index === null ? 'Refuse something in a place' : 'Change the rule ' + old.id,
+    text: 'The game server applies it at once. Every place you give must hold (a region and a job suit); any entry of a list will do.',
+    ok: index === null ? 'Add' : 'Change',
+    fields: [
+      { name: 'id', label: 'Name', value: old.id || '', required: true, max: 64, hint: 'Letters, digits and . _ : - (the events name the rule by it), e.g. safe-towns.' },
+      { name: 'actions', label: 'Refuse', value: (what.actions || []).join(','), checks: PLACE_ACTIONS.filter((a) => !vocab || vocab.indexOf(a[0]) >= 0),
+        hint: 'Striking players covers every fight: free PvP, a job fight, a guild war, a murder. An exchange or a party is refused if either side stands in the place.' },
+      { name: 'skills', label: 'And the skills', value: (what.skills || []).join('\n'), lines: 3, hint: 'One a line, an id or a code name; one level stands for the whole skill. Their use is refused.' },
+      { name: 'items', label: 'And the items', value: (what.items || []).join('\n'), lines: 3, hint: 'One a line, an id or a code name. Their use is refused.' },
+      { name: 'regions', label: 'In the regions', value: (where.regions || []).join(', '), hint: 'Region ids, as a character\u2019s page shows them; a dungeon\u2019s may be negative. Empty for any.' },
+      { name: 'zones', label: 'In the zones', value: (where.zones || []).join(', '), hint: 'Zone names as the Players page reads them (jangan, donwhang). Empty for any.' },
+      { name: 'worlds', label: 'Inside the dungeons', value: (where.worlds || []).join(', '), hint: 'Instance world codes. Empty for any.' },
+      { name: 'town', label: 'Town', value: tri(where.town), options: [['', 'In a town or not'], ['true', 'Only in a town'], ['false', 'Only outside towns']],
+        hint: 'Needs the server\u2019s town table; without it a rule that names this never holds.' },
+      { name: 'job_mode', label: 'Job suit', value: tri(where.job_mode), options: [['', 'In a job suit or not'], ['true', 'Only in a job suit'], ['false', 'Only out of one']] },
+      { name: 'message', label: 'Tell the player', value: old.message || '', max: 256, hint: 'Shown as well as the game\u2019s own answer. Empty for that alone.' },
+    ],
+    run: async (v) => {
+      const words = (s) => s.split(/[\n,]+/).map((x) => x.trim()).filter((x) => x);
+      const rule = { id: v.id, what: {}, where: {} };
+      if (v.actions) rule.what.actions = v.actions.split(',');
+      if (words(v.skills).length) rule.what.skills = words(v.skills);
+      if (words(v.items).length) rule.what.items = words(v.items);
+      if (!Object.keys(rule.what).length) throw new Error('Tick something to refuse, or name a skill or an item.');
+      if (words(v.regions).length) {
+        rule.where.regions = words(v.regions).map((x) => {
+          const n = Number(x);
+          if (!Number.isInteger(n)) throw new Error('A region is a number: ' + x);
+          return n;
+        });
+      }
+      if (words(v.zones).length) rule.where.zones = words(v.zones);
+      if (words(v.worlds).length) rule.where.worlds = words(v.worlds);
+      if (v.town) rule.where.town = v.town === 'true';
+      if (v.job_mode) rule.where.job_mode = v.job_mode === 'true';
+      if (v.message) rule.message = v.message;
+      if (list.some((r, i) => i !== index && r.id === rule.id)) throw new Error('Another rule has that name.');
+      const next = list.slice();
+      if (index === null) next.push(rule);
+      else next[index] = rule;
+      await api('/server/settings', { method: 'PATCH', body: { rules: next } });
+      toast(index === null ? 'Added.' : 'Changed.');
     },
   });
 }
@@ -2204,7 +2356,7 @@ const pages = {
       ? 'A change takes effect at once and is kept across a server restart.'
       : 'A change takes effect at once, and lasts until the server restarts: it has no state file to keep changes in.', 'dim'));
     const changed = se.overrides || [];
-    const fields = Object.keys(se.settings).filter((name) => name !== 'control_enabled_routes' && name !== 'control_disabled_routes').map((name) => ({ name: name, value: se.settings[name], changed: changed.indexOf(name) >= 0 }));
+    const fields = Object.keys(se.settings).filter((name) => ['control_enabled_routes', 'control_disabled_routes', 'rules'].indexOf(name) < 0).map((name) => ({ name: name, value: se.settings[name], changed: changed.indexOf(name) >= 0 }));
     rules.appendChild(grid('server-rules', [
       { label: 'Rule', get: (r) => ruleLabel(r.name), title: (r) => r.name },
       { label: 'Now', show: (r) => ruleValue(r.name, r.value), cls: 'mono' },
@@ -2222,6 +2374,7 @@ const pages = {
       } : null,
     }));
     box.appendChild(rules);
+    if ('rules' in se.settings) box.appendChild(placeRules(se.settings.rules || [], changed.indexOf('rules') >= 0));
 
     const groups = state.groups || {};
     if (Object.keys(groups).length) {
@@ -3170,6 +3323,7 @@ function describe(e) {
       if (e.code && SERVER_PLAIN.indexOf(e.code) < 0) details.push(SERVER_CODES[e.code] || e.code.replace(/_/g, ' '));
       if (e.subject) details.push(e.subject + (e.subject_id ? ' (id ' + e.subject_id + ')' : ''));
       if (e.limit) details.push('the limit is ' + num(e.limit));
+      if (e.rule) details.push('rule ' + e.rule + (e.zone ? ', in ' + zoneName(e.zone) : e.region ? ', in region ' + e.region : ''));
       if (e.reason) details.push(e.reason);
       const held = e.kind === 'chat_dropped' ? 'the mute' : 'the trade ban';
       if (!punished && e.forever) details.push(held + ' has no end');
@@ -3418,6 +3572,7 @@ async function loadCaps() {
       const got = await api('/server/capabilities');
       state.caps = got.routes || {};
       state.groups = got.groups || {};
+      state.rulesVocab = got.rules || null;
     } catch (e) {
       if (e.message === 'signed out') throw e;
       state.caps = {};

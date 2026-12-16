@@ -282,6 +282,13 @@ pub enum Event {
         subject_id: Option<i64>,
         /// The limit that was reached, for a job limit.
         limit: Option<u64>,
+        /// The scoped rule that refused, by its id (OpenSRO round 934,
+        /// code `scoped_rule`).
+        rule: Option<String>,
+        /// The zone the character stood in, where the server says.
+        zone: Option<String>,
+        /// The region the character stood in, where the server says.
+        region: Option<i64>,
         /// The reason given with a punishment.
         reason: Option<String>,
         /// Who did it: a GM, a control token's name, or the server.
