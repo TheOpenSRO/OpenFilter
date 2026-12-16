@@ -3905,7 +3905,7 @@ function characterDialog(c) {
   if (pk) {
     fields.push(
       { name: 'pk_daily', label: 'Murders today', value: String(pk.daily), hint: '0 to 15' },
-      { name: 'pk_total', label: 'Murders in all', value: String(pk.total), hint: '0 to 15; 0 also ends the 48-hour keeper' },
+      { name: 'pk_total', label: 'Murders in all', value: String(pk.total), hint: '0 to 15; murders are kept 48 hours in the world once the penalty is 0, and 0 here ends that' },
       { name: 'pk_penalty', label: 'Murder penalty', value: String(pk.penalty), hint: '0 to 200,000; above 0 the name is red' },
     );
   }

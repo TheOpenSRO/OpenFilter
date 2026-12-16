@@ -383,7 +383,9 @@ Round 944 (v0.1.709) made round 931's reads writable on
 `pk.state: "neutral"` to clear a murderer or an assaulter, `berserk.orbs`
 (0 to 5; raising them during a berserk is 409 `berserk_active`), and
 `buffs` `{"remove": [skill_id, ...]}` or `{"clear": true}`. The PvP state and
-the buffs are in the world only (409 `not_in_world`). The filter passes the
+the buffs are in the world only (409 `not_in_world`). Round 945 (v0.1.710) reads the stored berserk orbs from the login on, and runs the 48-hour keeper of
+`pk.total` as the game does: from when the penalty reaches 0, at once for a
+`total` set through the API with no penalty, and none after a `total` of 0. The filter passes the
 body on as it does round 924's fields; the panel's **Change…** dialog offers
 the title, murder record, state and orbs, and the Buffs table ends one buff
 or all.
