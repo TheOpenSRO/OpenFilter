@@ -15,7 +15,10 @@ the filter most worth attacking. This is what protects them, and what does not.
 - **Tokens are random and not stored.** `openfilter token` makes 256 random
   bits from the operating system. The configuration holds only the SHA-256,
   which is compared without leaking timing. `/config` hides even the hashes.
-- **Roles.** `read` tokens cannot change anything.
+- **Roles.** `read` tokens cannot change anything. `site` tokens, for a
+  website's backend, read only `/api/v1/site/*` (and `/whoami`): public facts
+  with no account, address, PC or chat game answer in them. The panel will
+  not sign in with one.
 - **Lockout.** Ten wrong tokens from an address, and that address is refused
   for a while without its tokens being checked.
 - **No cross-origin access.** No CORS headers are sent; state-changing routes

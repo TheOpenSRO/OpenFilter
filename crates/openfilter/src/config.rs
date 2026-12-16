@@ -507,6 +507,10 @@ pub enum Role {
     Read,
     /// Read and change.
     Admin,
+    /// Only the public reads under `/api/v1/site/`: the online count, the
+    /// rankings, the uniques and what is planned, without accounts or
+    /// addresses. For a server's website.
+    Site,
 }
 
 /// One `[[admin.token]]`.
@@ -517,7 +521,7 @@ pub struct TokenSection {
     pub name: String,
     /// The SHA-256 of the token, in hex. The token itself is never stored.
     pub sha256: String,
-    /// `admin` (default) or `read`.
+    /// `admin` (default), `read` or `site`.
     #[serde(default = "default_role")]
     pub role: Role,
 }

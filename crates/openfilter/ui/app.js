@@ -3889,6 +3889,10 @@ async function signIn() {
     if (e.message !== 'signed out') signOut(e.message);
     return;
   }
+  if (me.role === 'site') {
+    signOut('That token is a website\u2019s: it reads /api/v1/site/ only. Sign in with an operator\u2019s token.');
+    return;
+  }
   role = me.role;
   sessionStorage.setItem(KEY, token);
   $('who').textContent = me.name + (me.role === 'admin' ? '' : ' (read only)');

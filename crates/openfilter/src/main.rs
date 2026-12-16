@@ -220,7 +220,7 @@ fn token(name: Option<&str>) -> Result<(), String> {
     println!("[[admin.token]]");
     println!("name = \"{name}\"");
     println!("sha256 = \"{}\"", api::token_hash_hex(&token));
-    println!("role = \"admin\"    # or \"read\"");
+    println!("role = \"admin\"    # or \"read\", or \"site\" for a website");
     Ok(())
 }
 

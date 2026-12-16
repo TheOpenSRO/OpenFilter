@@ -249,7 +249,9 @@ allow = ["127.0.0.1", "::1"]
 # [[admin.token]]
 # name = "owner"
 # sha256 = "..."
-# role = "admin"       # or "read"
+# role = "admin"       # or "read"; or "site" for a website's backend, which
+#                      # reads only /api/v1/site/ (online count, rankings,
+#                      # uniques, what is planned; no accounts or addresses)
 
 # ------------------------------------------------------------------ control
 # The game server's control API. With it the panel's "Game server" page

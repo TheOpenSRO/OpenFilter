@@ -112,6 +112,7 @@ do, not how; nothing here was taken from their code.
 | Rankings | BUILT | unique kills, player kills (job and guild war apart), deaths, highest plus, stall sales: counted from the game server's events (OpenSRO round 921), kept across restarts, started over by an admin. `GET /api/v1/rankings` |
 | Unique tracker: which uniques stand, where, who killed each last | BUILT | from `unique_spawned` and `unique_killed` (OpenSRO round 921); the Rankings page's "Uniques now", `GET /api/v1/uniques` |
 | Reward everyone online: silk or an item, from a level, one per PC, address or account | BUILT | `POST /api/v1/handout` and the Game server page, through OpenSRO's grants (round 921); a preview first, and given once per player per hand-out |
+| Website feed: online count, rankings, unique status, what is planned | BUILT | a `site` token reads `/api/v1/site/*` only, with no account, address, PC or answer in it; the website's backend calls the filter |
 | Chat games: trivia, guess the number, a lottery, with prizes | BUILT | the Chat games page and `/api/v1/chatgames`: asked by notice, answered in the public chat, prizes through OpenSRO's grants (round 921), each given once; started by hand or planned on the Schedule. One game at a time |
 | Planned hand-outs: the same, at a set time, once or repeating | BUILT | a `handout` plan on the Schedule page; each run is its own hand-out, under an id from the plan and the run, so a run is given once per player |
 | Discord and other integrations | via the API | the event stream is made for this |

@@ -10,7 +10,8 @@ Everything the panel does, it does through this API (BUILT). It is served on
    answer is `401`. `openfilter token` makes a token; the configuration holds
    only its SHA-256.
 3. A `read` token may use every `GET`. Only an `admin` token may change
-   anything; a `read` token gets `403`.
+   anything; a `read` token gets `403`. A `site` token reads `/site/*` and
+   `/whoami` only (below).
 
 After ten wrong tokens an address is answered `429` for a while, whatever it
 sends.
@@ -492,6 +493,28 @@ Events: `chat_game` (`id`, `name`, `kind`, `step`: `started`, `won`,
 `staff` (default `false`): whether staff may win: the accounts in
 `[accounts] maintenance_accounts` (not the gate's allow list, which may hold
 an address players share). Turn it on to try a game out.
+
+### `/site/*`: for a server's website
+
+BUILT. What a server's website shows (who is online, the rankings, the
+uniques, what is planned), without an account, an address, a PC or an
+answer in it. A token with `role = "site"` reads these and `/whoami`, and
+nothing else (`403`); admins and readers may read them too. The website's
+backend holds the token and calls the filter, so the API's port stays
+behind `[admin] allow` as before: the token is not for a browser.
+
+- `GET /site/status`: `{"online": 118, "maintenance": false}`, `online`
+  counting the characters in the world through this filter.
+- `GET /site/rankings?board=&limit=`: as `/rankings` (`limit` 1 to 100,
+  default 50), each row without `account`.
+- `GET /site/uniques`: `{"uniques": [{"code", "name", "alive" (how many
+  stand), "zone", "spawned_unix", "killed_unix", "killer" (a character),
+  "by_gm", "spawns", "kills"}]}`, standing ones first.
+- `GET /site/events`: `{"planned": [{"name", "kind", "next_unix",
+  "running", "ends_unix", "duration_secs", "every_days"}], "chat_game":
+  {"name", "kind", "round", "rounds", "ends_unix", "winners"} | null}`: the
+  plans still to come or running, soonest first, and the chat game being
+  played. A plan's settings, hand-out and texts are not shown.
 
 ### `/automations`: when this happens, do that
 

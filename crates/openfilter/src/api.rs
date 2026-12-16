@@ -324,6 +324,10 @@ impl Admin {
                 put(automation_replace).delete(automation_remove),
             )
             .route("/server/{*path}", any(server_control))
+            .route("/site/status", get(site_status))
+            .route("/site/rankings", get(site_rankings))
+            .route("/site/uniques", get(site_uniques))
+            .route("/site/events", get(site_events))
             .fallback(|| async { error(StatusCode::NOT_FOUND, "no such route") });
         Router::new()
             .route(
@@ -365,6 +369,16 @@ async fn guard(
         error(StatusCode::FORBIDDEN, "this address may not use the API")
     } else if path.starts_with("/api/") && path != "/api/v1/health" {
         match admin.authenticate(ip, request.headers()) {
+            Ok(identity)
+                if identity.role == Role::Site
+                    && !path.starts_with("/api/v1/site/")
+                    && path != "/api/v1/whoami" =>
+            {
+                error(
+                    StatusCode::FORBIDDEN,
+                    "this token is a website's: it reads /api/v1/site/ only",
+                )
+            }
             Ok(identity) => {
                 request.extensions_mut().insert(identity);
                 next.run(request).await
@@ -393,7 +407,7 @@ async fn guard(
 fn admin_only(identity: &Identity) -> Result<(), Response> {
     match identity.role {
         Role::Admin => Ok(()),
-        Role::Read => Err(error(
+        Role::Read | Role::Site => Err(error(
             StatusCode::FORBIDDEN,
             "this token may read but not change anything",
         )),
@@ -1330,6 +1344,125 @@ async fn automation_remove(
     }
 }
 
+// --- for a server's website: public facts only, never an account, an
+// address, a device or an answer.
+
+async fn site_status(State(admin): State<Arc<Admin>>) -> Response {
+    let online = admin
+        .hub
+        .sessions()
+        .iter()
+        .filter(|s| s.character.is_some())
+        .count();
+    Json(json!({
+        "online": online,
+        "maintenance": admin.hub.maintenance().is_some(),
+    }))
+    .into_response()
+}
+
+/// `GET /site/rankings`'s query.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SiteRankingsQuery {
+    board: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn site_rankings(
+    State(admin): State<Arc<Admin>>,
+    query: Result<Query<SiteRankingsQuery>, axum::extract::rejection::QueryRejection>,
+) -> Response {
+    use openfilter_core::ranking::Board;
+    let Ok(Query(query)) = query else {
+        return error(StatusCode::BAD_REQUEST, "the rankings take board or limit");
+    };
+    let board = match query.board.as_deref() {
+        None => Board::Uniques,
+        Some(name) => match Board::parse(name) {
+            Some(board) => board,
+            None => return error(StatusCode::BAD_REQUEST, &format!("no board called {name}")),
+        },
+    };
+    let mut answer = admin
+        .ranker
+        .board(board, query.limit.unwrap_or(50).clamp(1, 100));
+    if let Some(rows) = answer["rows"].as_array_mut() {
+        for row in rows {
+            if let Some(row) = row.as_object_mut() {
+                row.remove("account");
+            }
+        }
+    }
+    if let Some(answer) = answer.as_object_mut() {
+        answer.remove("dropped");
+    }
+    Json(answer).into_response()
+}
+
+async fn site_uniques(State(admin): State<Arc<Admin>>) -> Response {
+    let all = admin.ranker.uniques();
+    let uniques: Vec<serde_json::Value> = all["uniques"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .map(|u| {
+                    json!({
+                        "code": u["code"],
+                        "name": u["name"],
+                        "alive": u["alive"].as_array().map_or(0, Vec::len),
+                        "zone": u["zone"],
+                        "spawned_unix": u["spawned_unix"],
+                        "killed_unix": u["killed_unix"],
+                        "killer": u["killer"],
+                        "by_gm": u["by_gm"],
+                        "spawns": u["spawns"],
+                        "kills": u["kills"],
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Json(json!({ "uniques": uniques })).into_response()
+}
+
+async fn site_events(State(admin): State<Arc<Admin>>) -> Response {
+    let mut planned: Vec<serde_json::Value> = admin
+        .scheduler
+        .list()
+        .iter()
+        .filter(|e| e.next_unix.is_some() || e.running.is_some())
+        .map(|e| {
+            json!({
+                "name": e.plan.name,
+                "kind": e.plan.action.kind(),
+                "next_unix": e.running.as_ref().map(|r| r.started_unix).or(e.next_unix),
+                "running": e.running.is_some(),
+                "ends_unix": e.running.as_ref().map(|r| r.ends_unix),
+                "duration_secs": e.plan.duration_secs,
+                "every_days": e.plan.every_days,
+            })
+        })
+        .collect();
+    planned.sort_by_key(|p| p["next_unix"].as_i64().unwrap_or(i64::MAX));
+    let playing = admin.games.list()["playing"].clone();
+    let game = (playing.is_object() && playing["over"] != true).then(|| {
+        let winners: Vec<serde_json::Value> = playing["winners"]
+            .as_array()
+            .map(|w| w.iter().map(|w| w["character"].clone()).collect())
+            .unwrap_or_default();
+        json!({
+            "name": playing["name"],
+            "kind": playing["kind"],
+            "round": playing["round"],
+            "rounds": playing["rounds"],
+            "ends_unix": playing["ends_unix"],
+            "winners": winners,
+        })
+    });
+    Json(json!({ "planned": planned, "chat_game": game })).into_response()
+}
+
 async fn chatgames_list(State(admin): State<Arc<Admin>>) -> Response {
     Json(admin.games.list()).into_response()
 }
@@ -2055,6 +2188,7 @@ mod tests {
 
     const ADMIN: &str = "of_admin_token";
     const READER: &str = "of_reader_token";
+    const SITE: &str = "of_site_token";
 
     struct Rig {
         admin: Arc<Admin>,
@@ -2084,10 +2218,16 @@ name = "viewer"
 sha256 = "{}"
 role = "read"
 
+[[admin.token]]
+name = "website"
+sha256 = "{}"
+role = "site"
+
 {extra}
 "#,
             token_hash_hex(ADMIN),
-            token_hash_hex(READER)
+            token_hash_hex(READER),
+            token_hash_hex(SITE)
         )
     }
 
@@ -2921,6 +3061,79 @@ role = "read"
         )
         .await;
         assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_website_token_reads_the_public_facts_and_nothing_else() {
+        let rig = rig("site");
+        let fields: std::collections::BTreeMap<String, serde_json::Value> =
+            serde_json::from_value(json!({"killer": {"character": "Aria", "account": "alice"},
+                "monster": {"code": "MOB_X", "name": "Big One"}, "zone": "somewhere",
+                "region": 99, "local": {"region": 99, "x": 1.0, "z": 2.0}}))
+            .unwrap();
+        rig.admin.ranker.handle(&openfilter_proxy::Stamped {
+            seq: 1,
+            unix: 1_000,
+            event: Event::Game {
+                kind: "unique_killed".into(),
+                code: "kill".into(),
+                time: String::new(),
+                fields,
+            },
+        });
+        for path in [
+            "/api/v1/status",
+            "/api/v1/sessions",
+            "/api/v1/rankings",
+            "/api/v1/gamelog",
+            "/api/v1/chatgames",
+            "/api/v1/server/players",
+        ] {
+            let (status, _, _) = call(&rig, get_as(path, SITE)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        }
+        let (status, _, body) = call(&rig, get_as("/api/v1/whoami", SITE)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["role"], "site");
+
+        let (status, _, body) = call(&rig, get_as("/api/v1/site/status", SITE)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["online"], 0);
+        assert_eq!(body["maintenance"], false);
+
+        let (_, _, body) = call(&rig, get_as("/api/v1/site/rankings", SITE)).await;
+        assert_eq!(body["rows"][0]["character"], "Aria");
+        assert!(body["rows"][0].get("account").is_none(), "{body}");
+        let (status, _, _) = call(&rig, get_as("/api/v1/site/rankings?board=x", SITE)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let (_, _, body) = call(&rig, get_as("/api/v1/site/uniques", SITE)).await;
+        let u = &body["uniques"][0];
+        assert_eq!(u["killer"], "Aria");
+        assert_eq!(u["zone"], "somewhere");
+        let text = body.to_string();
+        assert!(!text.contains("alice") && !text.contains("local"), "{text}");
+
+        let (status, _, body) = call(&rig, get_as("/api/v1/site/events", SITE)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["planned"], json!([]));
+        assert!(body["chat_game"].is_null());
+
+        // A reader may look as a website does; a website may change nothing.
+        let (status, _, _) = call(&rig, get_as("/api/v1/site/status", READER)).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _, _) = call(
+            &rig,
+            Call {
+                method: Method::DELETE,
+                path: "/api/v1/rankings",
+                from: "127.0.0.1",
+                token: Some(SITE),
+                body: None,
+            },
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
