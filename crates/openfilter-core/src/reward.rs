@@ -238,7 +238,9 @@ pub struct Handout {
     #[serde(default)]
     pub reason: String,
     /// The hand-out's own id: sent again, each player still gets it once.
-    /// 1 to 64 of `A-Za-z0-9._:-`, as the game server takes.
+    /// 1 to 64 of `A-Za-z0-9._:-`, as the game server takes. Needed when
+    /// given now; a planned hand-out leaves it out and each run gets one.
+    #[serde(default)]
     pub request_id: String,
     /// Only say who would get it.
     #[serde(default)]

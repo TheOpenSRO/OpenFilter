@@ -1,6 +1,7 @@
 //! Carries out the schedule (`openfilter_core::schedule`): it asks what is
 //! due every few seconds and does it. Rules and notices go to the game
-//! server's control API; maintenance is the filter's own.
+//! server's control API; maintenance is the filter's own; a hand-out goes
+//! through the rewarder, as one from the panel does.
 //!
 //! The plans are kept in `schedule.json` in the state directory, what a
 //! running plan must put back included, so a restart in the middle of a
@@ -11,11 +12,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use openfilter_core::event::Event;
+use openfilter_core::reward::Handout;
 use openfilter_core::schedule::{Action, Entry, Plan, Schedule, Step, StepKind};
 use openfilter_proxy::Hub;
 use serde_json::{json, Map, Value};
 
 use crate::control::Control;
+use crate::rewards::Rewarder;
 
 /// The file the plans are kept in, in the state directory.
 pub const FILE: &str = "schedule.json";
@@ -36,6 +39,7 @@ pub struct Scheduler {
     path: Option<PathBuf>,
     hub: Arc<Hub>,
     control: Option<Control>,
+    rewarder: Arc<Rewarder>,
 }
 
 impl Scheduler {
@@ -46,6 +50,7 @@ impl Scheduler {
         path: Option<PathBuf>,
         hub: Arc<Hub>,
         control: Option<Control>,
+        rewarder: Arc<Rewarder>,
     ) -> Result<Arc<Scheduler>, String> {
         let schedule = match &path {
             Some(path) => openfilter_proxy::load_value::<Schedule>(path)
@@ -58,6 +63,7 @@ impl Scheduler {
             path,
             hub,
             control,
+            rewarder,
         }))
     }
 
@@ -85,13 +91,15 @@ impl Scheduler {
 
     /// Adds a plan for `by`.
     pub fn add(&self, plan: Plan, by: &str) -> Result<Entry, String> {
-        let needs_server = matches!(plan.action, Action::Settings { .. } | Action::Notice)
-            || plan.warn_text.is_some()
+        let needs_server = matches!(
+            plan.action,
+            Action::Settings { .. } | Action::Notice | Action::Handout { .. }
+        ) || plan.warn_text.is_some()
             || plan.start_text.is_some()
             || plan.end_text.is_some();
         if needs_server && self.control.is_none() {
             return Err(
-                "rules and notices go through the game server's control API, which is not set up ([control])"
+                "rules, notices and hand-outs go through the game server's control API, which is not set up ([control])"
                     .to_string(),
             );
         }
@@ -194,7 +202,7 @@ impl Scheduler {
                 }
             }
             StepKind::Start => match self.start(entry).await {
-                Ok(()) => self.note(entry, "started", None),
+                Ok(detail) => self.note(entry, "started", detail),
                 Err(why) => {
                     if let Some(running) = &entry.running {
                         let mut schedule = self.lock();
@@ -234,7 +242,8 @@ impl Scheduler {
         }
     }
 
-    async fn start(&self, entry: &Entry) -> Result<(), String> {
+    async fn start(&self, entry: &Entry) -> Result<Option<String>, String> {
+        let mut detail = None;
         let undo = match &entry.plan.action {
             Action::Settings { set } => {
                 let now = self
@@ -281,6 +290,12 @@ impl Scheduler {
                 json!({ "was_on": was_on })
             }
             Action::Notice => Value::Null,
+            Action::Handout { handout } => {
+                let handout = run_handout(entry, handout);
+                let done = self.rewarder.hand_out(&handout, &Self::by(entry)).await?;
+                detail = Some(handout_detail(&done));
+                Value::Null
+            }
         };
         if !matches!(entry.plan.action, Action::Maintenance { .. }) {
             if let Some(text) = &entry.plan.start_text {
@@ -295,7 +310,7 @@ impl Scheduler {
             schedule.set_undo(entry.id, running.started_unix, undo);
             self.save(&schedule);
         }
-        Ok(())
+        Ok(detail)
     }
 
     async fn end(&self, entry: &Entry, undo: &Value) -> Result<(), String> {
@@ -311,7 +326,7 @@ impl Scheduler {
                     self.hub.set_maintenance(false, "", &Self::by(entry), false);
                 }
             }
-            Action::Notice => {}
+            Action::Notice | Action::Handout { .. } => {}
         }
         if let Some(text) = &entry.plan.end_text {
             if let Err(why) = self.notice(entry, text).await {
@@ -355,6 +370,34 @@ impl Scheduler {
         )
         .await
     }
+}
+
+/// The hand-out for one run of a plan: its id is the plan's and the run's,
+/// so a run given twice reaches each player once, and the next run is a new
+/// hand-out. Without a reason of its own, the plan's name is the reason.
+fn run_handout(entry: &Entry, planned: &Handout) -> Handout {
+    let mut handout = planned.clone();
+    handout.request_id = format!("of-plan-{}-{}", entry.id, entry.next_unix.unwrap_or(0));
+    handout.dry_run = false;
+    if handout.reason.trim().is_empty() {
+        handout.reason = entry.plan.name.chars().take(256).collect();
+    }
+    handout
+}
+
+/// What a hand-out did, in a line for the schedule's event.
+fn handout_detail(done: &Value) -> String {
+    let more = |key: &str, says: &str| match done[key].as_u64() {
+        Some(n) if n > 0 => format!(", {n} {says}"),
+        _ => String::new(),
+    };
+    format!(
+        "{} given to {}{}{}",
+        done["what"].as_str().unwrap_or_default(),
+        done["given"],
+        more("already", "had it already"),
+        more("failures", "could not get it"),
+    )
 }
 
 /// Asks the schedule what is due every few seconds until `until` completes.

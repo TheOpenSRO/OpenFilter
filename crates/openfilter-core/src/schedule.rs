@@ -16,6 +16,8 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::reward::Handout;
+
 /// The most plans kept, finished ones included.
 pub const MAX_ENTRIES: usize = 100;
 /// The longest name, in characters.
@@ -65,6 +67,14 @@ pub enum Action {
     },
     /// Only a notice: `start_text`.
     Notice,
+    /// Gives silk or an item to everyone in the world at the start, as
+    /// [`Handout`] says. Each run is a hand-out of its own: a player gets it
+    /// once a run however often the program tries.
+    Handout {
+        /// What is given and to whom. Its `request_id` is left out: each run
+        /// has its own. It is never a dry run.
+        handout: Handout,
+    },
 }
 
 impl Action {
@@ -74,6 +84,7 @@ impl Action {
             Action::Settings { .. } => "settings",
             Action::Maintenance { .. } => "maintenance",
             Action::Notice => "notice",
+            Action::Handout { .. } => "handout",
         }
     }
 }
@@ -164,6 +175,20 @@ impl Plan {
                 }
             }
             Action::Maintenance { .. } => {}
+            Action::Handout { handout } => {
+                if self.duration_secs.is_some() {
+                    return Err("a hand-out has no length".to_string());
+                }
+                if !handout.request_id.is_empty() {
+                    return Err("handout: leave request_id out; each run has its own".to_string());
+                }
+                if handout.dry_run {
+                    return Err("handout: a planned hand-out is never a dry run".to_string());
+                }
+                let mut check = handout.clone();
+                check.request_id = "plan".to_string();
+                check.validate().map_err(|e| format!("handout: {e}"))?;
+            }
         }
         if let Some(d) = self.duration_secs {
             if d == 0 || d > DURATION_MAX_SECS {
@@ -748,6 +773,60 @@ mod tests {
         assert_eq!(s.entries()[0].next_unix, Some(T0 + HOUR + DAY));
         // Two hours late is too late for a notice.
         assert_eq!(kinds(&s.due(T0 + DAY + 3 * HOUR)), [StepKind::Missed]);
+    }
+
+    #[test]
+    fn a_planned_hand_out_has_no_length_and_no_id_of_its_own() {
+        let plan = |handout: serde_json::Value, duration: Option<u64>| Plan {
+            name: "Weekend silk".into(),
+            action: Action::Handout {
+                handout: serde_json::from_value(handout).unwrap(),
+            },
+            start_unix: T0 + HOUR,
+            duration_secs: duration,
+            every_days: Some(7),
+            warn_minutes: Vec::new(),
+            warn_text: None,
+            start_text: Some("Silk for everyone online!".into()),
+            end_text: None,
+        };
+        let silk = json!({"silk": {"amount": 50, "balance": "gift"}, "min_level": 20});
+        let ok = plan(silk.clone(), None);
+        assert_eq!(ok.validate(), Ok(()));
+        assert_eq!(ok.action.kind(), "handout");
+        assert!(plan(silk.clone(), Some(HOUR as u64))
+            .validate()
+            .unwrap_err()
+            .contains("no length"));
+        let mut with_id = silk.clone();
+        with_id["request_id"] = json!("panel-1");
+        assert!(plan(with_id, None)
+            .validate()
+            .unwrap_err()
+            .contains("request_id"));
+        let mut dry = silk;
+        dry["dry_run"] = json!(true);
+        assert!(plan(dry, None).validate().unwrap_err().contains("dry run"));
+        assert!(plan(json!({"silk": {"amount": 0}}), None)
+            .validate()
+            .unwrap_err()
+            .starts_with("handout: silk"));
+        // It starts like a notice: once, and then moves on to its next run.
+        let mut s = Schedule::default();
+        s.add(ok, "owner", T0).unwrap();
+        let start = s.due(T0 + HOUR);
+        assert_eq!(kinds(&start), [StepKind::Start]);
+        assert_eq!(start[0].entry.next_unix, Some(T0 + HOUR));
+        assert!(s.entries()[0].running.is_none());
+        assert_eq!(s.entries()[0].next_unix, Some(T0 + HOUR + 7 * DAY));
+        // From JSON, as the panel sends it.
+        let sent: Plan = serde_json::from_value(json!({
+            "name": "Prize",
+            "action": {"kind": "handout", "handout": {"item": {"item": "ITEM_X"}}},
+            "start_unix": T0,
+        }))
+        .unwrap();
+        assert_eq!(sent.validate(), Ok(()));
     }
 
     #[test]

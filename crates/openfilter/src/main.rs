@@ -395,11 +395,21 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
         ));
     }
 
+    let rewarder = rewards::Rewarder::new(
+        Arc::clone(&hub),
+        config.control().ok().flatten(),
+        config.silk_per_hour.clone(),
+    );
+    tasks.spawn(rewards::run(
+        Arc::clone(&rewarder),
+        until_stopped(stopped.clone()),
+    ));
     // The schedule runs whether or not the API is served.
     let scheduler = schedule::Scheduler::load(
         Some(config.state.dir.join(schedule::FILE)),
         Arc::clone(&hub),
         config.control().ok().flatten(),
+        Arc::clone(&rewarder),
     )?;
     tasks.spawn(schedule::run(
         Arc::clone(&scheduler),
@@ -422,15 +432,6 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
     tasks.spawn(rankings::run(
         Arc::clone(&ranker),
         hub.subscribe(),
-        until_stopped(stopped.clone()),
-    ));
-    let rewarder = rewards::Rewarder::new(
-        Arc::clone(&hub),
-        config.control().ok().flatten(),
-        config.silk_per_hour.clone(),
-    );
-    tasks.spawn(rewards::run(
-        Arc::clone(&rewarder),
         until_stopped(stopped.clone()),
     ));
 

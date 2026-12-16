@@ -335,10 +335,18 @@ time is up:
 
 - `action.kind` is `settings` (the game server's rules, by its names, as
   `PATCH /server/settings` takes them: at most 20), `maintenance` (with
-  `kick`, as `PUT /maintenance`) or `notice` (sends `start_text`; no
-  `duration_secs`).
-- `settings` and `notice` plans, and any plan with a text, go through the game
-  server's control API: without `[control]` they are refused with `422`.
+  `kick`, as `PUT /maintenance`), `notice` (sends `start_text`; no
+  `duration_secs`) or `handout` (`{"kind": "handout", "handout": {...}}`: the
+  body of `POST /handout` without `request_id` and `dry_run`; no
+  `duration_secs`). Each run of a hand-out is given under an id made from the
+  plan's number and the run's time, so a run reaches each player once and the
+  next run is a new hand-out. Its `reason` is the plan's name unless it names
+  one. The `scheduled` event of the start says what was given, e.g.
+  `"25 silk given to 40, 2 could not get it"`, and a `handout` event by
+  `schedule: <name>` follows as for one from the panel.
+- `settings`, `notice` and `handout` plans, and any plan with a text, go
+  through the game server's control API: without `[control]` they are refused
+  with `422`.
 - At the start a `settings` plan reads the rules it is about to change and
   keeps what they were; at the end it puts them back. A rule that had no
   override gets its override taken away again. Maintenance started by a plan

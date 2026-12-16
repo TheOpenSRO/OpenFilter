@@ -1999,10 +1999,14 @@ role = "read"
         });
         let hub = Hub::new(Policy::default(), GateConfig::default(), bans).unwrap();
         let (tx, rx) = watch::channel(false);
+        let control = config.control().ok().flatten();
+        let rewarder =
+            crate::rewards::Rewarder::new(Arc::clone(&hub), control.clone(), Default::default());
         let scheduler = crate::schedule::Scheduler::load(
             Some(dir.join("schedule.json")),
             Arc::clone(&hub),
-            None,
+            control.clone(),
+            Arc::clone(&rewarder),
         )
         .unwrap();
         let automator = crate::automations::Automator::load(
@@ -2011,7 +2015,6 @@ role = "read"
             None,
         )
         .unwrap();
-        let control = config.control().ok().flatten();
         let admin = Admin::new(
             Arc::clone(&hub),
             path,
@@ -2022,11 +2025,7 @@ role = "read"
             Workers {
                 scheduler,
                 automator,
-                rewarder: crate::rewards::Rewarder::new(
-                    Arc::clone(&hub),
-                    control,
-                    Default::default(),
-                ),
+                rewarder,
                 ranker: crate::rankings::Ranker::load(None, Arc::clone(&hub)).unwrap(),
             },
         );
@@ -2608,6 +2607,63 @@ role = "read"
         assert_eq!(handout["by"], "owner");
         assert_eq!(handout["what"], "100 gift");
         assert_eq!(handout["accounts"], json!(["alice"]));
+    }
+
+    #[tokio::test]
+    async fn a_planned_hand_out_gives_at_its_time_under_the_plans_name() {
+        let (addr, seen) = control_stand_in().await;
+        let rig = rig_with(
+            "planned-handout",
+            &format!("[control]\nurl = \"http://{addr}\"\ntoken_file = \"control-token.txt\"\n"),
+        );
+        std::fs::write(rig.dir.join("control-token.txt"), "filter-control-secret\n").unwrap();
+        let now = super::now_unix();
+        let plan = format!(
+            r#"{{"name": "Weekend silk", "action": {{"kind": "handout", "handout": {{"silk": {{"amount": 25}}}}}}, "start_unix": {now}, "every_days": 7}}"#
+        );
+        let (status, _, body) = call(
+            &rig,
+            Call {
+                method: Method::POST,
+                path: "/api/v1/schedule",
+                from: "127.0.0.1",
+                token: Some(ADMIN),
+                body: Some(&plan),
+            },
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+
+        rig.admin.scheduler.tick().await;
+        let sent = seen.lock().unwrap().clone();
+        let grants: Vec<&String> = sent
+            .iter()
+            .filter(|r| r.starts_with("POST /v1/silk "))
+            .collect();
+        assert_eq!(grants.len(), 2, "{sent:?}");
+        assert!(
+            grants[0].contains(r#""reason":"Weekend silk""#),
+            "{}",
+            grants[0]
+        );
+        assert!(grants[0].contains(r#""amount":25"#), "{}", grants[0]);
+
+        let events = serde_json::to_value(rig.hub.recent_events(10)).unwrap();
+        let events = events.as_array().unwrap();
+        let handout = events.iter().find(|e| e["type"] == "handout").unwrap();
+        assert_eq!(handout["by"], "schedule: Weekend silk");
+        let started = events
+            .iter()
+            .find(|e| e["type"] == "scheduled" && e["step"] == "started")
+            .unwrap();
+        assert_eq!(
+            started["detail"], "25 silk given to 1, 1 could not get it",
+            "{started}"
+        );
+        // It comes round next week, and has not run twice.
+        rig.admin.scheduler.tick().await;
+        let again = seen.lock().unwrap().len();
+        assert_eq!(again, sent.len());
     }
 
     #[tokio::test]

@@ -811,6 +811,11 @@ function planWhat(p) {
     return Object.keys(a.set).map((k) => ruleLabel(k) + ' ' + ruleValue(k, a.set[k])).join(', ');
   }
   if (a.kind === 'maintenance') return 'Maintenance' + (a.kick ? ', players disconnected' : '');
+  if (a.kind === 'handout') {
+    const h = a.handout;
+    return 'Hand-out: ' + handoutWhat(h) + ' to everyone online' + (h.min_level ? ' from level ' + h.min_level : '')
+      + ', one per ' + ({ device: 'PC', address: 'address', account: 'account' }[h.one_per || 'device']);
+  }
   return 'Notice: ' + (p.start_text || '');
 }
 
@@ -823,9 +828,11 @@ function planRepeat(days) {
 
 function planDialog(kind) {
   const maintenance = kind === 'maintenance';
+  const handout = kind === 'handout';
+  const once = kind === 'notice' || handout;
   const fields = [{
     name: 'name', label: 'Name', required: true, max: 64,
-    value: maintenance ? 'Maintenance' : kind === 'settings' ? 'Double experience' : '',
+    value: maintenance ? 'Maintenance' : kind === 'settings' ? 'Double experience' : handout ? 'Weekend silk' : '',
     placeholder: 'What the other operators will see',
   }];
   if (kind === 'settings') {
@@ -840,12 +847,16 @@ function planDialog(kind) {
   if (kind === 'notice') {
     fields.push({ name: 'start_text', label: 'Text', required: true, max: 500, hint: 'Everyone in the world sees it as a notice.' });
   }
+  if (handout) {
+    handoutFields().forEach((f) => fields.push(f));
+    fields.push({ name: 'start_text', label: 'Notice when it is given', max: 500, value: 'A gift for everyone online. Thanks for playing!' });
+  }
   fields.push({ name: 'start', label: 'Starts', type: 'datetime-local', required: true, value: localInput((Math.floor(nowUnix() / 3600) + 1) * 3600), hint: 'In this computer\u2019s time.' });
-  if (kind !== 'notice') {
+  if (!once) {
     fields.push({ name: 'hours', label: 'Lasts, in hours', value: maintenance ? '1' : '48', hint: 'A fraction is fine: 0.5 is half an hour.' });
   }
-  fields.push({ name: 'every', label: 'Repeats', value: '0', options: [['0', 'Once'], ['1', 'Every day'], ['7', 'Every week'], ['14', 'Every two weeks']] });
-  if (kind !== 'notice') {
+  fields.push({ name: 'every', label: 'Repeats', value: handout ? '7' : '0', options: [['0', 'Once'], ['1', 'Every day'], ['7', 'Every week'], ['14', 'Every two weeks']] });
+  if (!once) {
     fields.push({ name: 'warn', label: 'Warn players, minutes before', value: maintenance ? '10, 5, 1' : '30', placeholder: 'e.g. 30, 10', hint: 'Empty for no warning.' });
     fields.push({
       name: 'warn_text', label: 'Warning', max: 500, showIf: (v) => v.warn !== '',
@@ -859,9 +870,10 @@ function planDialog(kind) {
     settings: 'The rates are set at the start and put back at the end as they were before it.',
     maintenance: 'Only staff log in while it runs. At the end the door opens again, unless maintenance was already on when it started.',
     notice: 'Sent once, or every time it comes round.',
+    handout: 'Given to everyone in the world at that time, as Reward everyone online does. Each time it comes round is a hand-out of its own; within one, nobody gets it twice.',
   };
   ask({
-    title: { settings: 'Plan a rate event', maintenance: 'Plan maintenance', notice: 'Plan a notice' }[kind],
+    title: { settings: 'Plan a rate event', maintenance: 'Plan maintenance', notice: 'Plan a notice', handout: 'Plan a hand-out' }[kind],
     text: texts[kind],
     ok: 'Plan it',
     fields: fields,
@@ -881,10 +893,12 @@ function planDialog(kind) {
         plan.action = { kind: 'settings', set: set };
       } else if (maintenance) {
         plan.action = { kind: 'maintenance', kick: v.kick === 'yes' };
+      } else if (handout) {
+        plan.action = { kind: 'handout', handout: handoutBody(v).body };
       } else {
         plan.action = { kind: 'notice' };
       }
-      if (kind !== 'notice') {
+      if (!once) {
         const hours = Number(v.hours);
         if (!(hours > 0)) throw new Error('How long it lasts must be more than 0 hours.');
         plan.duration_secs = Math.round(hours * 3600);
@@ -3298,40 +3312,60 @@ function guildDialog(g) {
 // Silk or an item for everyone in the world at once: first who would get
 // it, then the giving, under one request_id so a second click gives nothing
 // more.
+// The fields of a hand-out, given now or planned.
+function handoutFields() {
+  return [
+    { name: 'what', label: 'Give', value: 'silk', options: [['silk', 'Silk'], ['item', 'An item']] },
+    { name: 'amount', label: 'How much silk', value: '100', showIf: (v) => v.what === 'silk' },
+    { name: 'balance', label: 'Which', value: 'gift', options: Object.keys(SILK_KINDS).map((k) => [k, SILK_KINDS[k]]), showIf: (v) => v.what === 'silk' },
+    { name: 'item', label: 'Item (its id or code name)', max: 64, showIf: (v) => v.what === 'item' },
+    { name: 'count', label: 'How many', value: '1', showIf: (v) => v.what === 'item' },
+    { name: 'plus', label: 'Plus (equipment)', value: '0', showIf: (v) => v.what === 'item' },
+    { name: 'min_level', label: 'From level', value: '0', hint: '0 for everyone' },
+    { name: 'one_per', label: 'One per', value: 'device', options: [['device', 'PC (or address without one)'], ['address', 'address'], ['account', 'account: everyone']] },
+    { name: 'bots', label: 'Declared bots', value: 'no', options: [['no', 'left out'], ['yes', 'get it too']] },
+    { name: 'reason', label: 'Why', max: 256, placeholder: 'kept with each silk grant', showIf: (v) => v.what === 'silk' },
+  ];
+}
+
+// The hand-out the fields describe, and what it gives in words.
+function handoutBody(v) {
+  const body = { min_level: Math.max(0, Math.round(Number(v.min_level) || 0)), one_per: v.one_per, bots: v.bots === 'yes' };
+  let what;
+  if (v.what === 'silk') {
+    const amount = Math.round(Number(v.amount));
+    if (!(amount >= 1 && amount <= 1000000)) throw new Error('How much: 1 to 1,000,000.');
+    body.silk = { amount: amount, balance: v.balance };
+    body.reason = v.reason;
+    what = num(amount) + ' ' + SILK_KINDS[v.balance];
+  } else {
+    if (!v.item) throw new Error('Name the item.');
+    const count = Math.max(1, Math.round(Number(v.count) || 1));
+    const plus = Math.max(0, Math.round(Number(v.plus) || 0));
+    body.item = { item: v.item, count: count, plus: plus };
+    what = (count > 1 ? count + ' \u00d7 ' : '') + v.item + (plus ? ' +' + plus : '');
+  }
+  if (!body.reason) delete body.reason;
+  return { body: body, what: what };
+}
+
+function handoutWhat(h) {
+  if (h.silk) return num(h.silk.amount) + ' ' + (SILK_KINDS[h.silk.balance || 'silk'] || h.silk.balance);
+  const i = h.item || {};
+  return ((i.count || 1) > 1 ? i.count + ' \u00d7 ' : '') + i.item + (i.plus ? ' +' + i.plus : '');
+}
+
 function handoutDialog() {
   const id = requestId();
   ask({
     title: 'Reward everyone online',
     text: 'Silk goes to each account, an item into each character\u2019s bag. The next step says how many would get it before anything is given.',
     ok: 'Next',
-    fields: [
-      { name: 'what', label: 'Give', value: 'silk', options: [['silk', 'Silk'], ['item', 'An item']] },
-      { name: 'amount', label: 'How much silk', value: '100', showIf: (v) => v.what === 'silk' },
-      { name: 'balance', label: 'Which', value: 'gift', options: Object.keys(SILK_KINDS).map((k) => [k, SILK_KINDS[k]]), showIf: (v) => v.what === 'silk' },
-      { name: 'item', label: 'Item (its id or code name)', max: 64, showIf: (v) => v.what === 'item' },
-      { name: 'count', label: 'How many', value: '1', showIf: (v) => v.what === 'item' },
-      { name: 'plus', label: 'Plus (equipment)', value: '0', showIf: (v) => v.what === 'item' },
-      { name: 'min_level', label: 'From level', value: '0', hint: '0 for everyone' },
-      { name: 'one_per', label: 'One per', value: 'device', options: [['device', 'PC (or address without one)'], ['address', 'address'], ['account', 'account: everyone']] },
-      { name: 'bots', label: 'Declared bots', value: 'no', options: [['no', 'left out'], ['yes', 'get it too']] },
-      { name: 'reason', label: 'Why', max: 256, placeholder: 'kept with each silk grant', showIf: (v) => v.what === 'silk' },
-    ],
+    fields: handoutFields(),
     run: async (v) => {
-      const body = { min_level: Math.max(0, Math.round(Number(v.min_level) || 0)), one_per: v.one_per, bots: v.bots === 'yes', request_id: id };
-      let what;
-      if (v.what === 'silk') {
-        const amount = Math.round(Number(v.amount));
-        if (!(amount >= 1 && amount <= 1000000)) throw new Error('How much: 1 to 1,000,000.');
-        body.silk = { amount: amount, balance: v.balance };
-        body.reason = v.reason;
-        what = num(amount) + ' ' + SILK_KINDS[v.balance];
-      } else {
-        if (!v.item) throw new Error('Name the item.');
-        const count = Math.max(1, Math.round(Number(v.count) || 1));
-        const plus = Math.max(0, Math.round(Number(v.plus) || 0));
-        body.item = { item: v.item, count: count, plus: plus };
-        what = (count > 1 ? count + ' \u00d7 ' : '') + v.item + (plus ? ' +' + plus : '');
-      }
+      const made = handoutBody(v);
+      const body = Object.assign(made.body, { request_id: id });
+      const what = made.what;
       const preview = await api('/handout', { method: 'POST', body: Object.assign({ dry_run: true }, body) });
       if (!preview.would) throw new Error('Nobody in the world gets it with these choices (' + num(preview.online) + ' online).');
       setTimeout(() => confirmThen(
@@ -3640,6 +3674,7 @@ $('automation-new').addEventListener('click', () => newAutomation());
 $('plan-rates').addEventListener('click', () => planDialog('settings'));
 $('plan-maintenance').addEventListener('click', () => planDialog('maintenance'));
 $('plan-notice').addEventListener('click', () => planDialog('notice'));
+$('plan-handout').addEventListener('click', () => planDialog('handout'));
 
 $('new-ban').addEventListener('click', () => banDialog(state.bansView === 'accounts' ? 'account' : 'address', ''));
 

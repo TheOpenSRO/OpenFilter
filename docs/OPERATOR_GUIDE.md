@@ -263,8 +263,9 @@ anything is given, and a second click gives nobody anything twice.
 
 ### Schedule
 Things to happen at a set time, and to undo themselves: a rate event (the
-experience, skill point, gold or drop rate for a weekend), maintenance, or a
-notice. Each can happen once or every day or week, and warn players a few
+experience, skill point, gold or drop rate for a weekend), maintenance, a
+notice, or a hand-out (as **Reward everyone online**, given to whoever is in
+the world when its time comes). Each can happen once or every day or week, and warn players a few
 minutes before. A rate event keeps the rates it found and puts them back at
 the end, so a change you make on the Game server page during the event is
 replaced by the old value when it ends. **Stop now** ends a running plan
@@ -272,7 +273,11 @@ early; **Remove** takes it away for good. If the filter was not running when
 a plan was due, a start more than an hour late is skipped and Activity says
 so.
 
-Rate events and notices need `[control]`; maintenance does not.
+Rate events, notices and hand-outs need `[control]`; maintenance does not.
+
+A hand-out has no preview when it is planned: who gets it depends on who is
+online then. Each time it comes round is a hand-out of its own, so a weekly
+one gives each player once a week, and Activity says how many got it.
 
 ### Automations
 
@@ -356,6 +361,10 @@ the door opens again by itself.
 **"Double experience this weekend."** Schedule, *Plan a rate event*: the
 experience rate, Saturday at 18:00, 48 hours, every week if it is a standing
 event. It applies to the next kill and goes back as it was on its own.
+
+**"Silk for everyone online every Saturday evening."** Schedule, *Plan a
+hand-out*: 50 gift silk from level 20, one per PC, Saturday at 20:00, every
+week, with a notice when it is given.
 
 **"That skill is bugged, turn it off."** Game server, *Blocked skills*, add
 the skill's id or code name. The server refuses it, tells the player the
