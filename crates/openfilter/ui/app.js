@@ -797,6 +797,18 @@ const PLACE_ACTIONS = [
 ];
 const DAYS = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']];
 
+// The actions to offer: those the server's vocabulary lists (with a word
+// made from the name for one this panel does not know yet), and any the
+// rule already has.
+function placeActions(vocab, had) {
+  const known = (a) => PLACE_ACTIONS.filter((p) => p[0] === a)[0];
+  const made = (a) => [a, a.charAt(0).toUpperCase() + a.slice(1).replace(/_/g, ' ')];
+  if (!vocab) return PLACE_ACTIONS;
+  const names = vocab.concat((had || []).filter((a) => vocab.indexOf(a) < 0));
+  const order = (a) => { const i = PLACE_ACTIONS.findIndex((p) => p[0] === a); return i < 0 ? PLACE_ACTIONS.length : i; };
+  return names.slice().sort((x, y) => order(x) - order(y)).map((a) => known(a) || made(a));
+}
+
 // A rule's hours and days, in words; empty when it holds at every hour.
 function placeWhen(w) {
   if (!w) return '';
@@ -910,7 +922,7 @@ function placeDialog(list, index) {
     ok: index === null ? 'Add' : 'Change',
     fields: [
       { name: 'id', label: 'Name', value: old.id || '', required: true, max: 64, hint: 'Letters, digits and . _ : - (the events name the rule by it), e.g. safe-towns.' },
-      { name: 'actions', label: 'Refuse', value: (what.actions || []).join(','), checks: PLACE_ACTIONS.filter((a) => !vocab || vocab.indexOf(a[0]) >= 0),
+      { name: 'actions', label: 'Refuse', value: (what.actions || []).join(','), checks: placeActions(vocab, what.actions),
         hint: 'Striking players covers every fight: free PvP, a job fight, a guild war, a murder. An exchange or a party is refused if either side stands in the place.' },
       { name: 'skills', label: 'And the skills', value: (what.skills || []).join('\n'), lines: 3, hint: 'One a line, an id or a code name; one level stands for the whole skill. Their use is refused.' },
       { name: 'items', label: 'And the items', value: (what.items || []).join('\n'), lines: 3, hint: 'One a line, an id or a code name. Their use is refused.' },
