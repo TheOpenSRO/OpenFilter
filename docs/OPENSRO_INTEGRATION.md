@@ -374,9 +374,16 @@ and shows them (BUILT), and enforces none of them itself:
 What OpenSRO does not run is not proposed here as a rule: fortress war, the
 battle arena and capture the flag (its rules refuse those scopes by name).
 
-### 7. A character's state, changed — PROPOSED
+### 7. A character's state, changed — BUILT in OpenSRO
 
-Round 931's reads made writable on `PATCH /v1/characters/{name}`: the title
-and custom title, the murder record (and clearing a PvP state), berserk orbs,
-and removing buffs, each optional and in `changes` like the fields there
-today. Asked of OpenSRO on 2026-12-16; their round 944 builds it (in progress).
+Round 944 (v0.1.709) made round 931's reads writable on
+`PATCH /v1/characters/{name}` (group `characters.write`, OpenSRO's
+`docs/CONTROL_API.md`, "Writes"): `hwan_level` (0 to 255) and `custom_title`
+(which is 255), `pk.daily`, `pk.total` and `pk.penalty` (`set` or `add`),
+`pk.state: "neutral"` to clear a murderer or an assaulter, `berserk.orbs`
+(0 to 5; raising them during a berserk is 409 `berserk_active`), and
+`buffs` `{"remove": [skill_id, ...]}` or `{"clear": true}`. The PvP state and
+the buffs are in the world only (409 `not_in_world`). The filter passes the
+body on as it does round 924's fields; the panel's **Change…** dialog offers
+the title, murder record, state and orbs, and the Buffs table ends one buff
+or all.

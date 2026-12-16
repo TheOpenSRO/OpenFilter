@@ -190,9 +190,13 @@ in the world sees it at once, and an offline one finds it when they enter.
 Each is in the audit trail and in Activity.
 
 - A character: **Change…** (level, experience, skill points, gold, stat
-  points) and **Move…**: to its return point, or, with OpenSRO's round 927,
+  points; with OpenSRO v0.1.709, its title or custom title, its murder
+  record, its berserk orbs, and making a murderer or an assaulter neutral)
+  and **Move…**: to its return point, or, with OpenSRO's round 927,
   to where another character or a unique is. **Uniques now** has **Send
-  someone…** beside each unique the server has placed.
+  someone…** beside each unique the server has placed. A character in the
+  world has **End** beside each of its buffs and **End every buff…** above
+  them (v0.1.709).
 - Storage, an account's or a guild's: **Put in…** an item or gold.
 - **Take…** beside an item in a bag, equipment or storage removes it, or part
   of a stack.

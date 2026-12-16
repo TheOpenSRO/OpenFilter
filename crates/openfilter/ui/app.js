@@ -1701,11 +1701,16 @@ const pages = {
     }
     box.appendChild(f.box);
     if (c.buffs && c.buffs.length) {
-      box.appendChild(titled('Buffs', grid('char-buffs', [
+      // OpenSRO round 944 ends buffs as a cancel would: the icon leaves the
+      // player's bar and the stats and speed are worked out again.
+      const ending = admin && c.online && can('characters.write');
+      const line = ending ? el('p', null, 'dim') : null;
+      if (line) line.appendChild(button('End every buff…', () => buffDialog(c.name, null), 'link'));
+      box.appendChild(titled('Buffs', line, grid('char-buffs', [
         { label: 'Skill', get: (b) => b.code || String(b.skill_id), show: (b) => b.code || 'skill ' + b.skill_id, title: (b) => 'Skill id ' + b.skill_id },
         { label: 'Level', get: (b) => b.level, cls: 'num', show: (b) => String(b.level) },
         { label: 'Left', get: (b) => (b.remaining_ms === null ? Infinity : b.remaining_ms), show: (b) => msLeft(b.remaining_ms) },
-      ], c.buffs)));
+      ], c.buffs, ending ? { acts: (b, td) => td.appendChild(button('End', () => buffDialog(c.name, b))) } : {})));
     }
 
     if (items) {
@@ -3329,8 +3334,21 @@ const GAME_EVENTS = {
 };
 const PVP_KINDS = { free_pvp: 'free PvP', job: 'job', guild_war: 'guild war', murder: 'murder' };
 
+// A change's field in words, where the wire's name is not already plain.
+const CHANGE_WORDS = {
+  hwan_level: 'title',
+  'pk.daily': 'murders today',
+  'pk.total': 'murders in all',
+  'pk.penalty': 'murder penalty',
+  'pk.state': 'PvP state',
+  'berserk.orbs': 'berserk orbs',
+};
+
 function changesText(changes) {
-  return (changes || []).map((c) => String(c.field).replace(/_/g, ' ') + ' ' + c.from + ' \u2192 ' + c.to).join(', ') || 'nothing';
+  // The buffs come as the skill ids running before and after: told by count.
+  const value = (x) => (Array.isArray(x) ? (x.length ? x.length + ' running' : 'none')
+    : x === '' || x === null || x === undefined ? 'none' : x);
+  return (changes || []).map((c) => (CHANGE_WORDS[c.field] || String(c.field).replace(/_/g, ' ')) + ' ' + value(c.from) + ' \u2192 ' + value(c.to)).join(', ') || 'nothing';
 }
 
 function gameParts(e, who) {
@@ -3782,7 +3800,7 @@ const GROUPS = {
   message: ['Message a player', 'a notice line, a whisper or a banner'],
   silk: ['Give and take silk', ''],
   items: ['Give items', 'into a character\u2019s bag'],
-  'characters.write': ['Change characters', 'level, experience, skill points, gold, stat points, send to town'],
+  'characters.write': ['Change characters', 'level, experience, skill points, gold, stat points, title, murder record, berserk orbs, buffs, send to town'],
   'storage.write': ['Put into storage', 'items and gold'],
   'guilds.write': ['Change guilds', 'name, level, points, notice, stored gold'],
   'items.take': ['Take items and gold', 'out of bags, equipment and storage; lower gold'],
@@ -3864,22 +3882,50 @@ function patchText(r) {
 function characterDialog(c) {
   const id = requestId();
   const taking = can('items.take');
+  // OpenSRO round 944's fields, offered only where the read has them: a
+  // server without the title or PK store answers null for those.
+  const hasTitle = c.hwan_level !== null && c.hwan_level !== undefined;
+  const pk = c.pk || null;
+  const orbs = c.berserk ? c.berserk.orbs : c.berserk_orbs;
+  const hasOrbs = typeof orbs === 'number';
+  const red = c.online && pk && pk.state && pk.state !== 'neutral';
+  const fields = [
+    { name: 'level', label: 'Level', value: String(c.level), hint: 'raising it gives the stat points of each new level' },
+    { name: 'exp', label: 'Add experience', value: '0', hint: 'it levels up as a kill would' },
+    { name: 'sp', label: 'Add skill points', value: '0' },
+    { name: 'gold', label: 'Add gold', value: '0', hint: taking ? 'negative takes away' : '' },
+    { name: 'stat_points', label: 'Stat points to spend', value: String(c.stat_points) },
+  ];
+  if (hasTitle) {
+    fields.push(
+      { name: 'hwan_level', label: 'Title', value: String(c.hwan_level), hint: '0 for none, 255 for a custom title' },
+      { name: 'custom_title', label: 'Custom title', value: c.custom_title || '', max: 20, hint: 'up to 20 letters, digits and single spaces; writing one makes the title custom' },
+    );
+  }
+  if (pk) {
+    fields.push(
+      { name: 'pk_daily', label: 'Murders today', value: String(pk.daily), hint: '0 to 15' },
+      { name: 'pk_total', label: 'Murders in all', value: String(pk.total), hint: '0 to 15; 0 also ends the 48-hour keeper' },
+      { name: 'pk_penalty', label: 'Murder penalty', value: String(pk.penalty), hint: '0 to 200,000; above 0 the name is red' },
+    );
+  }
+  if (red) {
+    fields.push({ name: 'pk_state', label: 'PvP state: ' + pk.state, checks: [['neutral', 'Make it neutral: the penalty to 0, the red name gone']] });
+  }
+  if (hasOrbs) {
+    fields.push({ name: 'orbs', label: 'Berserk orbs', value: String(orbs), hint: '0 to 5; at 5 the player can go berserk' + (c.berserk && c.berserk.active ? '. A berserk runs now: orbs can only go down' : '') });
+  }
   ask({
     title: 'Change ' + c.name,
     text: (c.online ? 'It is in the world: the player sees each change at once, as the game shows it.' : 'It is offline: the change is waiting for it when it enters.')
       + ' Leave a box as it is to leave that alone.' + (taking ? '' : ' Taking gold away is off on the game server (items.take).'),
     ok: 'Change',
-    fields: [
-      { name: 'level', label: 'Level', value: String(c.level), hint: 'raising it gives the stat points of each new level' },
-      { name: 'exp', label: 'Add experience', value: '0', hint: 'it levels up as a kill would' },
-      { name: 'sp', label: 'Add skill points', value: '0' },
-      { name: 'gold', label: 'Add gold', value: '0', hint: taking ? 'negative takes away' : '' },
-      { name: 'stat_points', label: 'Stat points to spend', value: String(c.stat_points) },
-    ],
+    fields: fields,
     run: async (v) => {
-      const whole = (x, what) => {
+      const whole = (x, what, lo, hi) => {
         const n = Number(x);
-        if (!Number.isInteger(n)) throw new Error(what + ': a whole number.');
+        if (x === '' || !Number.isInteger(n)) throw new Error(what + ': a whole number.');
+        if (lo !== undefined && (n < lo || n > hi)) throw new Error(what + ': ' + num(lo) + ' to ' + num(hi) + '.');
         return n;
       };
       const body = { request_id: id };
@@ -3888,9 +3934,68 @@ function characterDialog(c) {
       ['exp', 'sp', 'gold'].forEach((k) => { const n = whole(v[k], k === 'sp' ? 'Skill points' : k[0].toUpperCase() + k.slice(1)); if (n) body[k] = { add: n }; });
       const points = whole(v.stat_points, 'Stat points');
       if (points !== c.stat_points) body.stat_points = { set: points };
+      if (hasTitle) {
+        const title = whole(v.hwan_level, 'Title', 0, 255);
+        const text = v.custom_title;
+        if (text !== (c.custom_title || '') && text) {
+          // The custom text is title 255 by itself; another number with it
+          // is refused by the server, so it is refused here first.
+          if (title !== 255 && title !== c.hwan_level) throw new Error('A custom title is title 255: leave Title as it was, or make it 255.');
+          body.custom_title = text;
+        } else if (title === 255 && !text && (c.hwan_level !== 255 || c.custom_title)) {
+          throw new Error('Title 255 is the custom title: write its text, or pick another title (0 for none).');
+        } else if (title !== c.hwan_level) {
+          body.hwan_level = { set: title };
+        }
+      }
+      if (pk) {
+        const p = {};
+        const daily = whole(v.pk_daily, 'Murders today', 0, 15);
+        const total = whole(v.pk_total, 'Murders in all', 0, 15);
+        const penalty = whole(v.pk_penalty, 'Murder penalty', 0, 200000);
+        if (daily !== pk.daily) p.daily = { set: daily };
+        if (total !== pk.total) p.total = { set: total };
+        if (penalty !== pk.penalty) p.penalty = { set: penalty };
+        if (red && v.pk_state === 'neutral') {
+          if (penalty > 0 && p.penalty) throw new Error('Neutral means no penalty: leave the penalty at 0, or do not make it neutral.');
+          delete p.penalty;
+          p.state = 'neutral';
+        }
+        if (Object.keys(p).length) body.pk = p;
+      }
+      if (hasOrbs) {
+        const n = whole(v.orbs, 'Berserk orbs', 0, 5);
+        if (n !== orbs) body.berserk = { orbs: { set: n } };
+      }
       if (Object.keys(body).length === 1) throw new Error('Nothing to change.');
       const r = await api('/server/characters/' + encodeURIComponent(c.name), { method: 'PATCH', body: body });
       toast(r.duplicate ? 'Already done; nothing changed.' : c.name + ': ' + patchText(r) + '.');
+    },
+  });
+}
+
+// Ends one buff, or every buff when `b` is null (OpenSRO round 944). Only
+// for a character in the world: the server keeps no buffs for one out of it.
+function buffDialog(name, b) {
+  const id = requestId();
+  const what = b ? (b.code || 'skill ' + b.skill_id) + ', level ' + b.level : null;
+  ask({
+    title: b ? 'End a buff on ' + name : 'End every buff on ' + name,
+    text: b
+      ? 'Ends ' + what + ' as if it ran out: the icon leaves the player\u2019s bar.'
+      : 'Ends every buff the character has, a speed drug\u2019s too, as if each ran out. One that was the player\u2019s own does not come back when they next enter.',
+    ok: b ? 'End it' : 'End them all',
+    danger: !b,
+    run: async () => {
+      const body = { request_id: id, buffs: b ? { remove: [b.skill_id] } : { clear: true } };
+      try {
+        const r = await api('/server/characters/' + encodeURIComponent(name), { method: 'PATCH', body: body });
+        toast(r.duplicate ? 'Already done; nothing changed.' : name + ': ' + patchText(r) + '.');
+      } catch (e) {
+        if (/buff_not_active/.test(e.message)) throw new Error('That buff has already ended.');
+        if (/not_in_world/.test(e.message)) throw new Error(name + ' has left the world: buffs are only kept while a character is in it.');
+        throw e;
+      }
     },
   });
 }
