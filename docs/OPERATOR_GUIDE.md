@@ -443,6 +443,13 @@ them; a GM's or the panel's move, the return after death and a dungeon's exit
 are never refused. Hours work on every rule, not only teleports: stalls only
 in the evening, say.
 
+From OpenSRO v0.1.707 a rule can also refuse going berserk, tracing a player,
+riding (mounting and ride scrolls), dropping items or gold, alchemy, and the
+Restart and Exit countdowns: no drops in town, no mounts in a cave, or "stay
+until the event ends" for an hour in one region. A refused Exit never keeps a
+player in: closing the game always works. What is already running when a
+player walks in (a berserk, a ride) is not ended.
+
 **Regions** (when the game server offers `regions.read`) lists the regions it
 knows: zone, continent and area, whether it is a town, whether fights are
 allowed there, how many stand there, and which rules hold there now (red) or

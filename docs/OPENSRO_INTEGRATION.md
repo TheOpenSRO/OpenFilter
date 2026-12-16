@@ -366,9 +366,10 @@ and shows them (BUILT), and enforces none of them itself:
 - **The server's name** (round 936): `server_name`, live. OpenSRO's login has
   no captcha (`capabilities.login.captcha` is `false`), so there is none to
   switch.
-- **More actions** (round 940, in progress there): berserk, trace, riding,
-  restart and exit, drops and alchemy. The panel offers whatever actions
-  `capabilities.rules.actions` lists, so they can be used when it lands.
+- **More actions** (round 940, v0.1.707): berserk, trace, riding, restart and
+  exit (the countdown only), drops (items and gold) and alchemy, in the same
+  editor. The panel offers whatever actions `capabilities.rules.actions`
+  lists, with a made-up word for one it does not know yet.
 
 What OpenSRO does not run is not proposed here as a rule: fortress war, the
 battle arena and capture the flag (its rules refuse those scopes by name).
@@ -378,4 +379,4 @@ battle arena and capture the flag (its rules refuse those scopes by name).
 Round 931's reads made writable on `PATCH /v1/characters/{name}`: the title
 and custom title, the murder record (and clearing a PvP state), berserk orbs,
 and removing buffs, each optional and in `changes` like the fields there
-today. Asked of OpenSRO on 2026-12-16; the shape is theirs to choose.
+today. Asked of OpenSRO on 2026-12-16; their round 944 builds it (in progress).

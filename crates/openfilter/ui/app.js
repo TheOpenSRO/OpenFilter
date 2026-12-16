@@ -666,6 +666,8 @@ const SERVER_ACTIONS = {
   trade: 'trading goods', party: 'a party', pk: 'striking a player',
   teleport_gate: 'a gate', teleport_walk_in: 'walking into a cave', teleport_scroll: 'a return scroll',
   teleport_portal: 'a portal', teleport_recall: 'a recall',
+  berserk: 'going berserk', trace: 'tracing', ride: 'riding', drop: 'dropping', alchemy: 'alchemy',
+  restart: 'restarting', exit: 'exiting',
 };
 
 const PUNISHMENTS ={ login: 'ban', login_inspection: 'inspection block', chat: 'mute', trade: 'trade ban' };
@@ -791,6 +793,9 @@ function ruleDialog(r) {
 const PLACE_ACTIONS = [
   ['exchange', 'Exchanges'], ['trade', 'Trade goods'], ['stall', 'Stalls'],
   ['party', 'Parties'], ['pk', 'Striking players'],
+  // Round 940's.
+  ['berserk', 'Going berserk'], ['trace', 'Tracing a player'], ['ride', 'Riding'], ['drop', 'Dropping items or gold'],
+  ['alchemy', 'Alchemy'], ['restart', 'Restart'], ['exit', 'Exit (the countdown)'],
   // Round 936's teleports.
   ['teleport', 'Any teleport'], ['teleport_gate', 'Gates and teleport NPCs'], ['teleport_walk_in', 'Walking into a cave'],
   ['teleport_scroll', 'Return scrolls'], ['teleport_portal', 'Portals to dungeons'], ['teleport_recall', 'Answering a recall'],
@@ -923,7 +928,7 @@ function placeDialog(list, index) {
     fields: [
       { name: 'id', label: 'Name', value: old.id || '', required: true, max: 64, hint: 'Letters, digits and . _ : - (the events name the rule by it), e.g. safe-towns.' },
       { name: 'actions', label: 'Refuse', value: (what.actions || []).join(','), checks: placeActions(vocab, what.actions),
-        hint: 'Striking players covers every fight: free PvP, a job fight, a guild war, a murder. An exchange or a party is refused if either side stands in the place.' },
+        hint: 'Striking players covers every fight: free PvP, a job fight, a guild war, a murder. An exchange, a party or a trace is refused if either side stands in the place. Riding covers mounting and ride scrolls. Exit refuses only the countdown: closing the game always works. What already runs (a berserk, a ride) is not ended.' },
       { name: 'skills', label: 'And the skills', value: (what.skills || []).join('\n'), lines: 3, hint: 'One a line, an id or a code name; one level stands for the whole skill. Their use is refused.' },
       { name: 'items', label: 'And the items', value: (what.items || []).join('\n'), lines: 3, hint: 'One a line, an id or a code name. Their use is refused.' },
       { name: 'regions', label: 'Standing in the regions', value: (where.regions || []).join(', '), hint: 'Region ids, as a character\u2019s page shows them; a dungeon\u2019s may be negative. Empty for any.' },

@@ -193,12 +193,13 @@ character stood.
 | Skills blocked in fortress war, the battle arena, capture the flag | NEEDS OPENSRO | OpenSRO runs none of these modes yet; its rules refuse those scopes by name |
 | Safe towns (no PvP), no PvP in a region or a job suit | SERVER | `rules`, action `pk`: every strike on a player, their pet or transport |
 | In a job: reverse scroll, resurrection scroll, premium scrolls | SERVER | `rules`, by item, `job_mode: true` |
-| In a job: berserk, trace, pet riding | NEEDS OPENSRO | not in the rules' vocabulary (actions are exchange, trade, stall, party, pk) |
+| In a job: berserk, trace, pet riding | SERVER | `rules`, actions `berserk`, `trace`, `ride` (OpenSRO round 940, v0.1.707), `job_mode: true` |
 | In fortress war: anything | NEEDS OPENSRO | OpenSRO has no fortress war (`server/internal/siege` is not built) |
 | By region: party, skills, scrolls, exchange, stall, trade goods | SERVER | `rules`, `where.regions` or `zones` |
-| By region: berserk, restart, exit | NEEDS OPENSRO | not in the rules' vocabulary |
+| By region: berserk, restart, exit | SERVER | `rules`, actions `berserk`, `restart`, `exit` (round 940); exit refuses only the countdown, closing the game always works |
 | Stall and scrolls outside town | SERVER | `rules`, `town: false` (needs the server's town table) |
-| Drops in town, berserk while riding, alchemy, a duel, buying through the stall network | NEEDS OPENSRO | not covered (the last two are OPEN in OpenSRO's own document) |
+| Drops in town, alchemy by place | SERVER | `rules`, actions `drop` (items and gold) and `alchemy` (starting any operation), round 940 |
+| Berserk while riding, a duel, buying through the stall network | NEEDS OPENSRO | a rule cannot name a state such as riding; OpenSRO handles no duel or stall-network buy as a request of its own (its `docs/CONTROL_API.md`, round 940) |
 | Academy: create, invite, join, ban, leave | NEEDS OPENSRO | hook: academy actions in the same rules |
 | Teleports closed at set hours, from or to a place | SERVER | `rules` with teleport actions, `to` and `when` (OpenSRO round 936, v0.1.703): gates and teleport NPCs, walking into a cave, return scrolls, portals, recalls; on the Game server page |
 | Teleports only for thieves, hunters or traders | SERVER | a teleport rule with `where.job_mode: false` refuses those not in a suit (any suit; a rule cannot name one job) |
