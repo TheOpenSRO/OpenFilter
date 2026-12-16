@@ -189,6 +189,10 @@ pub struct Game {
     /// seconds.
     #[serde(default = "sixty")]
     pub seconds: u32,
+    /// Whether staff (the maintenance accounts) may win: off, so a game is
+    /// the players'; on to try one out.
+    #[serde(default)]
+    pub staff: bool,
 }
 
 /// An answer as it is compared: lower case, letters and digits, one space
@@ -418,6 +422,8 @@ pub struct Said<'a> {
     pub place: &'a str,
     /// What was said.
     pub text: &'a str,
+    /// Whether it is staff.
+    pub staff: bool,
 }
 
 /// A game being played.
@@ -624,7 +630,7 @@ impl Play {
             return Vec::new();
         }
         let text = plain(said.text);
-        if text.is_empty() || said.character.is_empty() {
+        if text.is_empty() || said.character.is_empty() || (said.staff && !self.game.staff) {
             return Vec::new();
         }
         let winner = Winner {
@@ -843,6 +849,7 @@ mod tests {
             account,
             place,
             text,
+            staff: false,
         }
     }
 
@@ -1032,6 +1039,25 @@ mod tests {
         let none = empty.tick(300);
         assert!(given(&none).is_empty());
         assert!(notices(&none)[0].contains("nobody entered"));
+    }
+
+    #[test]
+    fn staff_win_only_when_the_game_lets_them() {
+        let players = game(json!({"name": "N", "game": {"kind": "number", "max": 10}}));
+        let (mut play, _) = Play::start(5, &players, "owner", 0, 3);
+        let n = play.answer.clone().unwrap();
+        let mut gm = said("[GM]Ann", "staff1", "", &n);
+        gm.staff = true;
+        assert!(play.heard(gm, 1).is_empty());
+        assert_eq!(
+            given(&play.heard(said("Aria", "alice", "", &n), 2)),
+            ["Aria"]
+        );
+
+        let mut open = players.clone();
+        open.staff = true;
+        let (mut play, _) = Play::start(5, &open, "owner", 0, 3);
+        assert_eq!(given(&play.heard(gm, 1)), ["[GM]Ann"]);
     }
 
     #[test]

@@ -10,6 +10,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use openfilter_core::accounts::account_key;
 use openfilter_core::chatgame::{Do, Entry, Game, Games, Play, Said, Winner};
 use openfilter_core::event::Event;
 use openfilter_proxy::{ChatEntry, Hub};
@@ -195,11 +196,20 @@ impl Host {
             return;
         };
         let ip = line.ip.to_string();
+        // Staff: a maintenance account. Not the gate's allow list: that
+        // also holds places players share, an internet cafe.
+        let staff = self
+            .hub
+            .accounts_config()
+            .maintenance_accounts
+            .iter()
+            .any(|m| account_key(m) == account_key(account));
         let said = Said {
             character,
             account,
             place: line.device.as_deref().unwrap_or(&ip),
             text: &line.text,
+            staff,
         };
         let dos = match self.playing().as_mut() {
             Some((play, _)) if !play.over => play.heard(said, now_unix()),

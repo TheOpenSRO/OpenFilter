@@ -489,7 +489,9 @@ Events: `chat_game` (`id`, `name`, `kind`, `step`: `started`, `won`,
 `unanswered`, `drawn`, `ended`, `stopped` or `failed`, with the winner's
 `character` and `account` and a `detail`) and `chat_game_changed` (`by`,
 `change`, `id`, `name`; in the audit trail). The game log keeps `chat_game`.
-OPEN: whether staff accounts should be kept from winning.
+`staff` (default `false`): whether staff may win: the accounts in
+`[accounts] maintenance_accounts` (not the gate's allow list, which may hold
+an address players share). Turn it on to try a game out.
 
 ### `/automations`: when this happens, do that
 

@@ -320,7 +320,9 @@ instance. The filter asks by notice and listens to what players say to
 everyone near or to all; the first right answer wins the round. A lottery
 takes one entry per account and per PC, and draws its winners when entries
 close. Prizes (silk, an item, or nothing) are given by the filter at once,
-never twice. While a game runs this page shows the question, the answer
+never twice. Staff (the maintenance accounts) do not win
+unless the game says they can: turn that on to try one out yourself. While a
+game runs this page shows the question, the answer
 (only you see it), the time left and the winners; **End now** stops it.
 
 Trivia questions are typed one a line, the question, then `|` and the

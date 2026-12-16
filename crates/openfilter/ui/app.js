@@ -2751,6 +2751,7 @@ function chatGameDialog(kind, entry) {
     fields.push({ name: 'winners', label: 'Winners', value: String(k.winners || 1), hint: 'Each account and each PC (or address) enters once.' });
   }
   fields.push({ name: 'seconds', label: kind === 'lottery' ? 'Entries open, in seconds' : 'Each round, in seconds', value: String(g ? g.seconds : kind === 'lottery' ? 300 : 60), hint: '10 to 3600.' });
+  fields.push({ name: 'staff', label: 'Staff', value: g && g.staff ? 'yes' : 'no', options: [['no', 'cannot win (the maintenance accounts)'], ['yes', 'can win too, to try it out']] });
   fields.push({ name: 'what', label: 'Prize', value: prize.item ? 'item' : prize.silk || !g ? 'silk' : 'none', options: [['silk', 'Silk'], ['item', 'An item'], ['none', 'Nothing, just for fun']] });
   fields.push({ name: 'amount', label: 'How much silk', value: String(prize.silk ? prize.silk.amount : 20), showIf: (v) => v.what === 'silk' });
   fields.push({ name: 'balance', label: 'Which', value: prize.silk ? prize.silk.balance || 'silk' : 'gift', options: Object.keys(SILK_KINDS).map((x) => [x, SILK_KINDS[x]]), showIf: (v) => v.what === 'silk' });
@@ -2772,7 +2773,7 @@ function chatGameDialog(kind, entry) {
         if (!Number.isInteger(n)) throw new Error(what + ' must be a whole number.');
         return n;
       };
-      const game = { name: v.name, seconds: whole('seconds', 'The time'), prize: {} };
+      const game = { name: v.name, seconds: whole('seconds', 'The time'), prize: {}, staff: v.staff === 'yes' };
       if (kind === 'trivia') game.game = { kind: 'trivia', questions: readQuestions(v.questions), rounds: whole('rounds', 'Questions asked') };
       if (kind === 'number') game.game = { kind: 'number', min: whole('min', 'From'), max: whole('max', 'To'), rounds: whole('rounds', 'Rounds') };
       if (kind === 'lottery') game.game = { kind: 'lottery', word: v.word, winners: whole('winners', 'Winners') };
