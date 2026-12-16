@@ -50,6 +50,7 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | DELETE | `/schedule/{id}` | admin | remove a plan; one that is running is ended first |
 | GET | `/rankings` | read | a ranking board, or one character's standing (see below) |
 | DELETE | `/rankings` | admin | start the rankings over |
+| GET | `/uniques` | read | every unique monster seen: standing or not, where, who last killed it |
 | GET | `/automations` | read | the automations (see below) |
 | POST | `/automations` | admin | add one |
 | PUT | `/automations/{id}` | admin | replace one (to pause it, send it with `"enabled": false`) |
@@ -381,6 +382,15 @@ goes to who got there first.
 each board it is on, `{"since_unix", "tally", "places": {"uniques": 3}}`;
 `404` when nothing is counted for it. `DELETE /rankings` (admin) starts every
 count over and records `rankings_reset`.
+
+`GET /uniques` follows each unique monster by its code name from
+`unique_spawned` and `unique_killed`: `{"uniques": [{"code", "name", "alive"
+(the world ids standing, as far as the feed has told), "zone", "region",
+"spawned_unix", "killed_unix", "killer", "killer_account", "party_kill",
+"spawns", "kills"}]}`, those standing first. It is kept in the same file, for
+at most 2,000 monsters, and is not cleared when the rankings start over. A
+unique that leaves the world without dying (the server stopping) stays
+standing until it appears or dies again.
 
 ### `/automations`: when this happens, do that
 

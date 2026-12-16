@@ -117,7 +117,47 @@ pub struct Tally {
     pub last_unix: u64,
 }
 
-/// Every character's tally.
+/// The most unique monsters tracked, by code name. A starting point, not
+/// measured; a game has a few dozen.
+pub const UNIQUES_MAX: usize = 2_000;
+
+/// The most of one unique tracked as standing at once.
+pub const ALIVE_MAX: usize = 16;
+
+/// One unique monster, by its code name: whether it stands, where it was
+/// last seen, and who last killed it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Unique {
+    /// Its code name.
+    pub code: String,
+    /// Its name, when the server gave one.
+    pub name: String,
+    /// The world ids of those standing now, as far as the feed has told:
+    /// one is added when it appears and taken away when it dies.
+    pub alive: Vec<u64>,
+    /// The zone it last appeared or died in.
+    pub zone: String,
+    /// Its region there (0 in a dungeon or instance).
+    pub region: u64,
+    /// When it last appeared, in Unix seconds; 0 when not seen.
+    pub spawned_unix: u64,
+    /// When it last died, in Unix seconds; 0 when not seen.
+    pub killed_unix: u64,
+    /// Who the game named for its last death; empty for none (nobody near,
+    /// or a GM's kill).
+    pub killer: String,
+    /// That character's account, when known.
+    pub killer_account: String,
+    /// Whether the killer's party took the kill.
+    pub party_kill: bool,
+    /// How often it appeared.
+    pub spawns: u64,
+    /// How often it died.
+    pub kills: u64,
+}
+
+/// Every character's tally, and the unique monsters.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Rankings {
@@ -127,6 +167,14 @@ pub struct Rankings {
     /// Characters not counted because [`CHARACTERS_MAX`] were.
     pub dropped: u64,
     characters: BTreeMap<String, Tally>,
+    /// Kept when the counts start over: they are the game's state, not a
+    /// score.
+    uniques: BTreeMap<String, Unique>,
+}
+
+fn text(value: Option<&Value>, most: usize) -> Option<String> {
+    let s = value?.as_str()?;
+    (!s.is_empty()).then(|| s.chars().take(most).collect())
 }
 
 fn key(name: &str) -> String {
@@ -182,6 +230,71 @@ impl Rankings {
         Some(t)
     }
 
+    /// Follows a unique monster that appeared (`spawned`) or died.
+    fn track(&mut self, fields: &BTreeMap<String, Value>, now: u64, spawned: bool) -> bool {
+        let Some(monster) = fields.get("monster") else {
+            return false;
+        };
+        let Some(code) = text(monster.get("code"), 128) else {
+            return false;
+        };
+        if !self.uniques.contains_key(&code) && self.uniques.len() >= UNIQUES_MAX {
+            return false;
+        }
+        let id = whole(monster.get("id"));
+        let u = self.uniques.entry(code.clone()).or_default();
+        u.code = code;
+        if let Some(name) = text(monster.get("name"), 64) {
+            u.name = name;
+        }
+        if let Some(zone) = text(fields.get("zone"), 64) {
+            u.zone = zone;
+        }
+        u.region = whole(fields.get("region")).unwrap_or(0);
+        if spawned {
+            u.spawns += 1;
+            u.spawned_unix = now;
+            if let Some(id) = id {
+                if !u.alive.contains(&id) && u.alive.len() < ALIVE_MAX {
+                    u.alive.push(id);
+                }
+            }
+        } else {
+            u.kills += 1;
+            u.killed_unix = now;
+            match id {
+                Some(id) => u.alive.retain(|a| *a != id),
+                None => {
+                    u.alive.pop();
+                }
+            }
+            let killer = fields.get("killer");
+            u.killer = text(killer.and_then(|k| k.get("character")), 64).unwrap_or_default();
+            u.killer_account = text(killer.and_then(|k| k.get("account")), 64).unwrap_or_default();
+            u.party_kill = fields
+                .get("party_kill")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+        }
+        true
+    }
+
+    /// The unique monsters: those standing first, then by name.
+    pub fn uniques(&self) -> Vec<&Unique> {
+        let mut all: Vec<&Unique> = self.uniques.values().collect();
+        all.sort_by(|a, b| {
+            b.alive
+                .is_empty()
+                .cmp(&a.alive.is_empty())
+                .reverse()
+                .then_with(|| {
+                    let name = |u: &Unique| key(if u.name.is_empty() { &u.code } else { &u.name });
+                    name(a).cmp(&name(b))
+                })
+        });
+        all
+    }
+
     /// Counts one of the game server's events (`kind`, `code` and its other
     /// fields), at `now`. Whether anything changed.
     pub fn count(
@@ -192,10 +305,16 @@ impl Rankings {
         now: u64,
     ) -> bool {
         match kind {
-            "unique_killed" if code == "kill" => self
-                .tally(fields.get("killer"), now)
-                .map(|t| t.uniques += 1)
-                .is_some(),
+            "unique_spawned" => self.track(fields, now, true),
+            "unique_killed" => {
+                let tracked = self.track(fields, now, false);
+                let tallied = code == "kill"
+                    && self
+                        .tally(fields.get("killer"), now)
+                        .map(|t| t.uniques += 1)
+                        .is_some();
+                tracked || tallied
+            }
             "pvp_kill" => {
                 let killed = self.tally(fields.get("killer"), now).map(|t| {
                     t.kills += 1;
@@ -333,8 +452,9 @@ mod tests {
             json!({"killer": {"character": "Bram", "account": "bob"}, "monster": {"code": "MOB_X"}}),
         );
         assert!(r.count("unique_killed", "kill", &unique, 103));
-        // Nobody struck it, or a GM killed it: nobody gets it.
-        assert!(!r.count("unique_killed", "gm", &unique, 104));
+        // Nobody struck it, or a GM killed it: nobody gets it (the monster is
+        // still followed).
+        assert!(r.count("unique_killed", "gm", &unique, 104));
         assert!(!r.count("unique_killed", "no_killer", &fields(json!({})), 104));
         assert_eq!(r.get("Bram").unwrap().uniques, 1);
         assert_eq!(r.get("Bram").unwrap().account, "bob");
@@ -441,6 +561,83 @@ mod tests {
             "kill",
             &fields(json!({"killer": {"character": 5}})),
             3
+        ));
+    }
+
+    #[test]
+    fn a_unique_is_followed_from_appearing_to_dying() {
+        let mut r = Rankings::default();
+        let spawn = |id: u64, code: &str, name: &str| {
+            fields(
+                json!({"monster": {"id": id, "ref_id": 1, "code": code, "name": name}, "zone": "jangan", "region": 24998, "x": 1.0, "z": 2.0}),
+            )
+        };
+        assert!(r.count(
+            "unique_spawned",
+            "nest",
+            &spawn(11, "MOB_T", "Tiger Girl"),
+            100
+        ));
+        assert!(r.count(
+            "unique_spawned",
+            "nest",
+            &spawn(12, "MOB_C", "Cerberus"),
+            100
+        ));
+        // The server's restart brings it back with the same id: still one.
+        assert!(r.count(
+            "unique_spawned",
+            "nest",
+            &spawn(11, "MOB_T", "Tiger Girl"),
+            150
+        ));
+        let tiger = |r: &Rankings| {
+            r.uniques()
+                .into_iter()
+                .find(|u| u.code == "MOB_T")
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(tiger(&r).alive, [11]);
+        assert_eq!((tiger(&r).spawns, tiger(&r).spawned_unix), (2, 150));
+
+        let killed = fields(
+            json!({"monster": {"id": 11, "code": "MOB_T", "name": "Tiger Girl"}, "zone": "jangan", "region": 24999,
+            "killer": {"character": "Aria", "account": "alice"}, "party": ["Aria", "Bram"], "party_kill": true}),
+        );
+        assert!(r.count("unique_killed", "kill", &killed, 200));
+        let t = tiger(&r);
+        assert!(t.alive.is_empty());
+        assert_eq!(
+            (
+                t.killer.as_str(),
+                t.killer_account.as_str(),
+                t.party_kill,
+                t.kills,
+                t.region
+            ),
+            ("Aria", "alice", true, 1, 24999)
+        );
+        assert_eq!(r.get("aria").unwrap().uniques, 1);
+        // Those standing come first.
+        let order: Vec<&str> = r.uniques().iter().map(|u| u.code.as_str()).collect();
+        assert_eq!(order, ["MOB_C", "MOB_T"]);
+
+        // A GM's kill: it is dead, and nobody is named.
+        let gm = fields(json!({"monster": {"id": 12, "code": "MOB_C"}}));
+        assert!(r.count("unique_killed", "gm", &gm, 300));
+        let c = r.uniques().into_iter().find(|u| u.code == "MOB_C").unwrap();
+        assert!(c.alive.is_empty());
+        assert_eq!((c.killer.as_str(), c.name.as_str()), ("", "Cerberus"));
+
+        // Starting the rankings over keeps the monsters.
+        r.reset(400);
+        assert_eq!(r.uniques().len(), 2);
+        assert!(!r.count(
+            "unique_spawned",
+            "nest",
+            &fields(json!({"monster": {"id": 1}})),
+            500
         ));
     }
 

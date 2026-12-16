@@ -34,7 +34,7 @@ const state = {
   character: '',
   guild: '',
   guildsView: 'guilds',
-  board: 'uniques',
+  board: 'tracker',
   caps: null,
   capsAt: 0,
   cache: {},
@@ -1404,7 +1404,41 @@ const pages = {
   },
 
   async rankings() {
-    const got = await api('/rankings?board=' + state.board + '&limit=100');
+    $('rankings-reset').hidden = role !== 'admin' || state.board === 'tracker';
+    if (state.board === 'tracker') {
+      const got = await api('/uniques');
+      const box = el('div');
+      const up = got.uniques.filter((u) => u.alive.length).length;
+      box.appendChild(el('p', got.uniques.length
+        ? num(up) + ' of ' + num(got.uniques.length) + ' unique monsters are standing, as far as the game server has reported. A unique counts as standing from when it appears until it dies.'
+        : 'No unique has appeared since the filter started listening' + (state.status.control ? '.' : '; this needs [control] set.'), 'dim'));
+      box.appendChild(grid('uniques', [
+        { label: 'Unique', get: (u) => u.name || u.code, title: (u) => u.code },
+        {
+          label: 'Now', get: (u) => (u.alive.length ? -u.spawned_unix : u.killed_unix),
+          show: (u) => (u.alive.length
+            ? el('span', (u.alive.length > 1 ? u.alive.length + ' up' : 'up') + ' for ' + span(nowUnix() - u.spawned_unix), 'tag good')
+            : el('span', u.killed_unix ? 'dead ' + ago(u.killed_unix) : 'gone', 'dim')),
+        },
+        { label: 'Where', get: (u) => u.zone, show: (u) => (u.zone ? zoneName(u.zone) : el('span', '–', 'dim')), title: (u) => 'Region ' + u.region },
+        {
+          label: 'Last killed by', get: (u) => u.killer,
+          show: (u) => {
+            if (!u.killed_unix) return el('span', 'not yet', 'dim');
+            if (!u.killer) return el('span', 'nobody named', 'dim');
+            const cell = el('span');
+            cell.appendChild(charLink(u.killer));
+            if (u.party_kill) cell.appendChild(el('span', ' with a party', 'dim'));
+            cell.appendChild(el('span', ', ' + ago(u.killed_unix), 'dim'));
+            return cell;
+          },
+        },
+        { label: 'Appeared', get: (u) => u.spawns, cls: 'num' },
+        { label: 'Killed', get: (u) => u.kills, cls: 'num' },
+      ], got.uniques));
+      fill('rankings', box);
+      return;
+    }    const got = await api('/rankings?board=' + state.board + '&limit=100');
     const b = BOARDS[got.board] || BOARDS.uniques;
     const box = el('div');
     const since = got.since_unix
@@ -3115,8 +3149,8 @@ $('player-find').addEventListener('submit', (e) => {
 });
 segment('bans-view', 'view', state.bansView, (v) => { state.bansView = v; });
 segment('guilds-view', 'view', state.guildsView, (v) => { state.guildsView = v; });
-Object.keys(BOARDS).forEach((k) => {
-  const b = el('button', BOARDS[k].label);
+['tracker'].concat(Object.keys(BOARDS)).forEach((k) => {
+  const b = el('button', k === 'tracker' ? 'Uniques now' : BOARDS[k].label);
   b.type = 'button';
   b.dataset.board = k;
   $('rankings-board').appendChild(b);

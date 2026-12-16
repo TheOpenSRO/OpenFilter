@@ -300,6 +300,7 @@ impl Admin {
             .route("/schedule/{id}", delete(schedule_remove))
             .route("/schedule/{id}/stop", post(schedule_stop))
             .route("/rankings", get(rankings).delete(rankings_reset))
+            .route("/uniques", get(uniques))
             .route("/automations", get(automations_list).post(automation_add))
             .route(
                 "/automations/{id}",
@@ -1193,6 +1194,10 @@ async fn rankings(
     };
     let limit = query.limit.unwrap_or(100).clamp(1, TOP_MAX);
     Json(admin.ranker.board(board, limit)).into_response()
+}
+
+async fn uniques(State(admin): State<Arc<Admin>>) -> Response {
+    Json(admin.ranker.uniques()).into_response()
 }
 
 async fn rankings_reset(
@@ -2524,6 +2529,12 @@ role = "read"
             let (status, _, _) = call(&rig, get_as(bad, READER)).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
         }
+        let (_, _, body) = call(&rig, get_as("/api/v1/uniques", READER)).await;
+        assert_eq!(
+            body["uniques"],
+            json!([]),
+            "a kill without a monster tracks none"
+        );
         let (status, _, _) = call(&rig, get_as("/api/v1/rankings?character=Nobody", READER)).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
 

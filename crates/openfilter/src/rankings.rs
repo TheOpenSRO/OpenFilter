@@ -109,6 +109,12 @@ impl Ranker {
         })
     }
 
+    /// The unique monsters, as `GET /uniques` answers them.
+    pub fn uniques(&self) -> Value {
+        let counts = self.lock();
+        json!({ "uniques": counts.uniques() })
+    }
+
     /// One character's tally and its place on each board, or `None` when it
     /// has none.
     pub fn character(&self, name: &str) -> Option<Value> {

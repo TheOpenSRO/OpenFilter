@@ -181,6 +181,11 @@ they start the day the filter first saw them, and need `[control]`. A
 character's page shows where it stands. **Start over** (admins) sets every
 count back to nothing, for a new season; it is in the audit trail.
 
+**Uniques now**, the first view, lists every unique monster the game server
+has reported: which are standing and for how long, where, and who killed each
+last (with a party or alone). It is not cleared when the rankings start over.
+To be told on Discord when a unique appears or dies, add an alert for `game`
+events or an automation on "a unique appears".
 ### Bans
 
 Two lists: addresses and accounts. A ban can be for a time or until lifted,
