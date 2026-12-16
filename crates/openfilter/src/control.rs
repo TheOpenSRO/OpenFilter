@@ -42,6 +42,38 @@ pub enum Access {
     Change(&'static str),
 }
 
+/// A name or id in a route's path: 1 to 64 bytes (OpenSRO's bound), without
+/// a control character.
+fn named(segment: &str) -> bool {
+    !segment.is_empty() && segment.len() <= 64 && !segment.chars().any(char::is_control)
+}
+
+/// `path` as it goes on the request line: every byte but the unreserved
+/// ones and the slashes percent-encoded, so that a name with a space or a
+/// letter outside ASCII cannot break the line.
+pub fn wire_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/') {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// The query a list route may carry, as the browser encoded it: only `q`,
+/// `limit` and `offset` (OpenSRO answers 400 to any other), printable ASCII
+/// without spaces, at most 400 bytes. `None` when it is anything else.
+pub fn wire_query(query: &str) -> Option<&str> {
+    let printable = query.len() <= 400 && query.bytes().all(|b| b.is_ascii_graphic() && b != b'#');
+    let known = query
+        .split('&')
+        .all(|pair| matches!(pair.split('=').next(), Some("q" | "limit" | "offset")));
+    (printable && known).then_some(query)
+}
+
 /// What a request for `path` (below `/v1/`) with `method` is, when it is one
 /// of the control API's routes; `None` otherwise, and it is not sent.
 pub fn route(method: &str, path: &str) -> Option<Access> {
@@ -60,6 +92,21 @@ pub fn route(method: &str, path: &str) -> Option<Access> {
         ("POST", "silk") => Change("silk"),
         ("POST", "items") => Change("items"),
         ("POST", "unban") | ("DELETE", "ban") => Change("unban"),
+        // Round 923's reads (OpenSRO docs/CONTROL_API.md, "Reads").
+        ("GET", "capabilities" | "characters" | "guilds" | "unions") => Read,
+        ("GET", _) => {
+            let parts: Vec<&str> = path.split('/').collect();
+            return match parts.as_slice() {
+                ["characters" | "guilds" | "unions", name]
+                | ["characters", name, "items"]
+                | ["accounts" | "guilds", name, "storage"]
+                    if named(name) =>
+                {
+                    Some(Read)
+                }
+                _ => None,
+            };
+        }
         ("DELETE", _) => {
             let id = path.strip_prefix("notices/schedule/")?;
             let digits = !id.is_empty() && id.len() <= 10 && id.bytes().all(|b| b.is_ascii_digit());
@@ -598,6 +645,47 @@ mod tests {
         assert_eq!(route("PATCH", "settings"), Some(Access::Change("settings")));
         assert_eq!(route("POST", "notice"), Some(Access::Change("notice")));
         assert_eq!(route("POST", "silk"), Some(Access::Change("silk")));
+        for read in [
+            "capabilities",
+            "characters",
+            "characters/Aria",
+            "characters/Aria/items",
+            "accounts/alice/storage",
+            "guilds",
+            "guilds/7",
+            "guilds/Lions/storage",
+            "unions",
+            "unions/3",
+        ] {
+            assert_eq!(route("GET", read), Some(Access::Read), "{read}");
+        }
+        for not in [
+            "characters/",
+            "characters/Aria/bank",
+            "accounts/alice",
+            "characters/a/b/items",
+            "guilds/Lions/storage/x",
+        ] {
+            assert_eq!(route("GET", not), None, "{not}");
+        }
+        assert_eq!(
+            route("GET", &format!("characters/{}", "x".repeat(65))),
+            None
+        );
+        assert_eq!(route("POST", "characters/Aria"), None);
+        assert_eq!(
+            wire_path("characters/Ária Ü/items"),
+            "characters/%C3%81ria%20%C3%9C/items"
+        );
+        assert_eq!(wire_path("guilds/Lions"), "guilds/Lions");
+        assert_eq!(
+            wire_query("q=ar&limit=50&offset=0"),
+            Some("q=ar&limit=50&offset=0")
+        );
+        assert_eq!(wire_query("q=%C3%81r"), Some("q=%C3%81r"));
+        assert_eq!(wire_query("q=a b"), None);
+        assert_eq!(wire_query("q=a&sort=name"), None);
+        assert_eq!(wire_query(&"q=a".repeat(200)), None);
         assert_eq!(route("POST", "items"), Some(Access::Change("items")));
         assert_eq!(route("POST", "message"), Some(Access::Change("message")));
         assert_eq!(

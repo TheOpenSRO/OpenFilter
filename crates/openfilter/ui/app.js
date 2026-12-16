@@ -31,6 +31,12 @@ const state = {
   chatLogging: null,
   names: null,
   sort: {},
+  character: '',
+  guild: '',
+  guildsView: 'guilds',
+  caps: null,
+  capsAt: 0,
+  cache: {},
 };
 
 const $ = (id) => document.getElementById(id);
@@ -1240,6 +1246,202 @@ function confirmThen(title, text, ok, run) {
 }
 
 const pages = {
+  async characters() {
+    const q = $('characters-find-name').value.trim();
+    let got;
+    try {
+      got = await cachedApi('/server/characters?q=' + encodeURIComponent(q) + '&limit=200');
+    } catch (e) {
+      if (e.message === 'signed out') throw e;
+      fill('characters', el('p', 'The game server did not answer: ' + e.message, 'none'));
+      return;
+    }
+    const box = el('div');
+    box.appendChild(el('p', (q ? num(got.total) + ' characters match "' + q + '"' : num(got.total) + ' characters')
+      + (got.total > got.count ? '; the first ' + num(got.count) + ' are shown.' : '.'), 'dim'));
+    box.appendChild(grid('characters', [
+      {
+        label: 'Character', get: (r) => r.name,
+        show: (r) => {
+          const cell = el('span');
+          cell.appendChild(charLink(r.name));
+          if (r.online) { cell.appendChild(document.createTextNode(' ')); cell.appendChild(el('span', 'online', 'tag good')); }
+          if (r.deleting) { cell.appendChild(document.createTextNode(' ')); cell.appendChild(el('span', 'being deleted', 'tag warn')); }
+          return cell;
+        },
+      },
+      { label: 'Account', get: (r) => r.account, show: (r) => playerLink(r.account) },
+      { label: 'Level', get: (r) => r.level, cls: 'num' },
+      { label: 'Race', get: (r) => r.race, show: (r) => (r.race === 'china' ? 'Chinese' : r.race === 'europe' ? 'European' : r.race) },
+      { label: 'Guild', get: (r) => (r.guild ? r.guild.name : ''), show: (r) => guildLink(r.guild) },
+    ], got.characters, { none: q ? 'No character or account by that name.' : 'No characters yet.' }));
+    fill('characters', box);
+  },
+
+  async character() {
+    const enc = encodeURIComponent(state.character);
+    let c;
+    try {
+      c = await api('/server/characters/' + enc);
+    } catch (e) {
+      if (e.message === 'signed out') throw e;
+      fill('character', el('p', 'The game server has no character called "' + state.character + '", or did not answer: ' + e.message, 'none'));
+      return;
+    }
+    const quiet = (p) => p.catch((e) => { if (e.message === 'signed out') throw e; return null; });
+    const [items, storage] = await Promise.all([
+      can('items.read') ? quiet(cachedApi('/server/characters/' + enc + '/items')) : null,
+      can('storage.read') && c.account ? quiet(cachedApi('/server/accounts/' + encodeURIComponent(c.account) + '/storage')) : null,
+    ]);
+    const admin = role === 'admin';
+    const box = el('div');
+    const head = el('div', null, 'player-head');
+    head.appendChild(el('h1', c.name));
+    head.appendChild(el('span', c.online ? 'in the world' : 'offline', 'tag ' + (c.online ? 'good' : 'dim')));
+    if (c.dead) head.appendChild(el('span', 'dead', 'tag bad'));
+    if (c.deleting_since) head.appendChild(el('span', 'being deleted', 'tag warn'));
+    const acts = el('span', null, 'acts');
+    acts.appendChild(button('Account', () => openPlayer(c.account)));
+    if (admin && can('silk')) acts.appendChild(button('Silk…', () => silkDialog(c.account)));
+    if (admin && c.online && can('items')) acts.appendChild(button('Item…', () => itemDialog([c.name])));
+    if (admin && c.online && can('message')) acts.appendChild(button('Message…', () => messageDialog([c.name])));
+    if (admin) acts.appendChild(button('Mute…', () => muteDialog('character', c.name)));
+    head.appendChild(acts);
+    box.appendChild(head);
+
+    const f = factList();
+    f.add('Account', playerLink(c.account));
+    f.add('Level', c.level + (c.max_level > c.level ? ' (highest ' + c.max_level + ')' : '') + ', '
+      + (c.race === 'china' ? 'Chinese' : c.race === 'europe' ? 'European' : c.race));
+    f.add('Experience', num(c.exp));
+    f.add('Skill points', num(c.sp) + (c.stat_points ? '; ' + num(c.stat_points) + ' stat points to spend' : ''));
+    f.add('Strength, intellect', num(c.str) + ', ' + num(c.int));
+    f.add('Life', num(c.hp) + (c.max_hp ? ' of ' + num(c.max_hp) : '') + (c.mp !== null && c.mp !== undefined ? '; mana ' + num(c.mp) + ' of ' + num(c.max_mp) : ''));
+    f.add('Gold', num(c.gold));
+    f.add('Silk', silkText(c.silk));
+    if (c.zone) {
+      const where = el('span', zoneName(c.zone) + (c.online ? '' : ' (where it was last saved)'));
+      where.title = 'Region ' + c.region + ' at ' + c.x + ', ' + c.y + ', ' + c.z;
+      f.add('Where', where);
+    }
+    f.add('Guild', c.guild ? guildLink(c.guild) : el('span', 'none', 'dim'));
+    if (c.job && c.job.kind !== 'none') {
+      f.add('Job', c.job.kind + ', level ' + c.job.level + (c.job.alias ? ', as ' + c.job.alias : ''));
+    }
+    if (c.berserk_orbs) f.add('Berserk', c.berserk_orbs + ' orbs');
+    box.appendChild(f.box);
+
+    if (items) {
+      box.appendChild(titled('Equipment', itemGrid('char-equipment', items.equipment.concat(items.job_slot || []), { named: true, none: 'Nothing worn.' })));
+      box.appendChild(titled('Bag', itemGrid('char-bag', items.inventory, { none: 'The bag is empty.' })));
+      if (items.avatar && items.avatar.length) box.appendChild(titled('Avatar', itemGrid('char-avatar', items.avatar, { named: true })));
+      (items.pets || []).forEach((p, i) => {
+        box.appendChild(titled('Pet: ' + (p.name || 'unnamed') + ', level ' + p.level + (p.summoned ? ', out' : '') + (p.alive ? '' : ', dead'),
+          p.items && p.items.length ? itemGrid('char-pet-' + i, p.items) : el('p', p.bag_size ? 'Its bag is empty.' : 'It has no bag.', 'none')));
+      });
+    }
+    box.appendChild(storageGroup('char-storage', 'Storage (every character of ' + c.account + ' shares it)', storage));
+    fill('character', box);
+  },
+
+  async guilds() {
+    const unions = state.guildsView === 'unions';
+    $('guilds-find').hidden = unions;
+    const q = $('guilds-find-name').value.trim();
+    let got;
+    try {
+      got = unions
+        ? (can('unions.read') ? await cachedApi('/server/unions') : null)
+        : await cachedApi('/server/guilds?q=' + encodeURIComponent(q) + '&limit=200');
+    } catch (e) {
+      if (e.message === 'signed out') throw e;
+      fill('guilds', el('p', 'The game server did not answer: ' + e.message, 'none'));
+      return;
+    }
+    if (!got) {
+      fill('guilds', el('p', 'The game server does not show unions (unions.read is off).', 'none'));
+      return;
+    }
+    const box = el('div');
+    if (unions) {
+      box.appendChild(grid('unions', [
+        { label: 'Union', get: (u) => u.id, cls: 'num' },
+        { label: 'Leader', get: (u) => (u.leader ? u.leader.name : ''), show: (u) => guildLink(u.leader) },
+        { label: 'Guilds', get: (u) => u.guilds.length, cls: 'num' },
+        {
+          label: 'Members', get: (u) => u.guilds.map((g) => g.name).join(', '),
+          show: (u) => {
+            const cell = el('span');
+            u.guilds.forEach((g, i) => { if (i) cell.appendChild(document.createTextNode(', ')); cell.appendChild(guildLink(g)); });
+            return cell;
+          },
+        },
+      ], got.unions, { none: 'No unions.' }));
+    } else {
+      box.appendChild(el('p', num(got.total) + (got.total === 1 ? ' guild' : ' guilds') + (q ? ' match "' + q + '"' : '')
+        + (got.total > got.count ? '; the first ' + num(got.count) + ' are shown.' : '.'), 'dim'));
+      box.appendChild(grid('guilds', [
+        { label: 'Guild', get: (g) => g.name, show: (g) => guildLink(g) },
+        { label: 'Level', get: (g) => g.level, cls: 'num' },
+        { label: 'GP', get: (g) => g.gp, show: (g) => num(g.gp), cls: 'num' },
+        { label: 'Members', get: (g) => g.members, cls: 'num' },
+        { label: 'Master', get: (g) => (g.master ? g.master.name : ''), show: (g) => (g.master ? charLink(g.master.name) : el('span', '–', 'dim')) },
+        { label: 'Union', get: (g) => g.union_id || 0, show: (g) => (g.union_id ? '#' + g.union_id : el('span', '–', 'dim')), cls: 'num' },
+      ], got.guilds, { none: q ? 'No guild by that name.' : 'No guilds yet.' }));
+    }
+    fill('guilds', box);
+  },
+
+  async guild() {
+    let g;
+    try {
+      g = await api('/server/guilds/' + encodeURIComponent(state.guild));
+    } catch (e) {
+      if (e.message === 'signed out') throw e;
+      fill('guild', el('p', 'The game server has no guild called "' + state.guild + '", or did not answer: ' + e.message, 'none'));
+      return;
+    }
+    const storage = can('storage.read')
+      ? await cachedApi('/server/guilds/' + g.id + '/storage').catch((e) => { if (e.message === 'signed out') throw e; return null; })
+      : null;
+    const box = el('div');
+    const head = el('div', null, 'player-head');
+    head.appendChild(el('h1', g.name));
+    head.appendChild(el('span', 'level ' + g.level, 'tag dim'));
+    box.appendChild(head);
+    const f = factList();
+    f.add('Master', g.master ? charLink(g.master.name) : el('span', 'none', 'dim'));
+    f.add('Guild points', num(g.gp));
+    f.add('Members', num(g.members.length) + ', ' + num(g.members.filter((m) => m.online).length) + ' in the world');
+    if (g.union) {
+      const cell = el('span', 'union #' + g.union.id + ': ');
+      g.union.guilds.forEach((u, i) => { if (i) cell.appendChild(document.createTextNode(', ')); cell.appendChild(guildLink(u)); });
+      cell.appendChild(document.createTextNode(' (led by ' + (g.union.leader ? g.union.leader.name : '?') + ')'));
+      f.add('Union', cell);
+    } else {
+      f.add('Union', el('span', 'none', 'dim'));
+    }
+    if (g.notice && (g.notice.title || g.notice.body)) f.add('Notice', (g.notice.title ? g.notice.title + ': ' : '') + g.notice.body);
+    box.appendChild(f.box);
+    box.appendChild(titled('Members', grid('guild-members', [
+      {
+        label: 'Character', get: (m) => m.name,
+        show: (m) => {
+          const cell = el('span');
+          cell.appendChild(charLink(m.name));
+          if (m.online) { cell.appendChild(document.createTextNode(' ')); cell.appendChild(el('span', 'online', 'tag good')); }
+          return cell;
+        },
+      },
+      { label: 'Role', get: (m) => (m.role === 'master' ? 0 : 1), show: (m) => m.role + (m.nickname ? ' (' + m.nickname + ')' : '') },
+      { label: 'Level', get: (m) => m.level, cls: 'num' },
+      { label: 'GP given', get: (m) => m.gp_donated, show: (m) => num(m.gp_donated), cls: 'num' },
+      { label: 'May', get: (m) => m.permission_names.length, show: (m) => (m.role === 'master' ? 'everything' : m.permission_names.join(', ') || el('span', '–', 'dim')) },
+      { label: 'War', get: (m) => m.war_kills - m.war_deaths, show: (m) => m.war_kills + ' kills, ' + m.war_deaths + ' deaths', cls: 'num' },
+    ], g.members, { sort: { i: 1, down: false } })));
+    box.appendChild(storageGroup('guild-storage', 'Guild storage', storage));
+    fill('guild', box);
+  },
   async overview() {
     const s = state.status;
     const st = s.stats;
@@ -1563,7 +1765,13 @@ const pages = {
       fact('Seen', 'first ' + stamp(p.record.first_unix) + ', last ' + (p.online ? 'now' : ago(p.record.last_unix))
         + '; ' + num(p.record.logins) + (p.record.logins === 1 ? ' login' : ' logins'));
     }
-    fact('Characters', list(p.characters));
+    if (can('characters.read') && p.characters.length) {
+      const cell = el('span');
+      p.characters.forEach((c, i) => { if (i) cell.appendChild(document.createTextNode(', ')); cell.appendChild(charLink(c)); });
+      fact('Characters', cell);
+    } else {
+      fact('Characters', list(p.characters));
+    }
     fact('Addresses', list(p.addresses, 'mono'));
     fact('Devices', list(p.devices, 'mono'));
     if (p.ban) {
@@ -1651,6 +1859,12 @@ const pages = {
         { label: 'Last seen', get: (r) => -r.last_unix, show: (r) => ago(r.last_unix), title: (r) => stamp(r.last_unix) },
       ], p.alts, { none: 'No other account the filter remembers logged in from these.' }));
       box.appendChild(others);
+    }
+
+    if (can('storage.read')) {
+      const storage = await cachedApi('/server/accounts/' + encodeURIComponent(p.account) + '/storage')
+        .catch((e) => { if (e.message === 'signed out') throw e; return null; });
+      if (storage) box.appendChild(storageGroup('player-storage', 'Storage', storage));
     }
 
     const activity = el('div', null, 'settings-group');
@@ -2538,10 +2752,116 @@ function chatLine(c) {
   return line;
 }
 
-// Opens the page of one account, so that the browser's back button returns.
+// Opens the page of one account, character or guild, so that the browser's
+// back button returns.
+function openPage(kind, name) {
+  history.pushState(null, '', '#/' + kind + '/' + encodeURIComponent(name));
+  go(kind, name);
+}
+
 function openPlayer(name) {
-  history.pushState(null, '', '#/player/' + encodeURIComponent(name));
-  go('player', name);
+  openPage('player', name);
+}
+
+// What the game server offers (OpenSRO's GET /v1/capabilities, round 923),
+// asked again every minute; a server without the route offers none of it.
+async function loadCaps() {
+  if (!state.status || !state.status.control) {
+    state.caps = {};
+  } else if (!state.caps || Date.now() - state.capsAt > 60000) {
+    try {
+      state.caps = (await api('/server/capabilities')).routes || {};
+    } catch (e) {
+      if (e.message === 'signed out') throw e;
+      state.caps = {};
+    }
+    state.capsAt = Date.now();
+  }
+  $('nav-characters').hidden = !can('characters.read');
+  $('nav-guilds').hidden = !can('guilds.read');
+}
+
+function can(group) {
+  return !!(state.caps && state.caps[group]);
+}
+
+// A read of the game server's stores, kept a few seconds so that the page's
+// refresh every three seconds does not ask the database each time.
+async function cachedApi(path, ms) {
+  const hit = state.cache[path];
+  if (hit && Date.now() - hit.at < (ms || 10000)) return hit.data;
+  const data = await api(path);
+  state.cache[path] = { at: Date.now(), data: data };
+  Object.keys(state.cache).forEach((k) => { if (Date.now() - state.cache[k].at > 120000) delete state.cache[k]; });
+  return data;
+}
+
+function charLink(name) {
+  if (!can('characters.read')) return document.createTextNode(name);
+  const b = button(name, () => openPage('character', name), 'link');
+  b.title = 'The character, its items and its storage';
+  return b;
+}
+
+function guildLink(g) {
+  if (!g) return el('span', '–', 'dim');
+  if (!can('guilds.read')) return document.createTextNode(g.name);
+  return button(g.name, () => openPage('guild', g.name), 'link');
+}
+
+function itemName(s) {
+  return s.code + (s.plus ? ' +' + s.plus : '') + (s.adv_plus ? ' (adv. +' + s.adv_plus + ')' : '');
+}
+
+// A container of items (equipment, bag, storage, a pet's bag) as a table.
+function itemGrid(id, slots, opts) {
+  opts = opts || {};
+  const columns = [
+    { label: 'Slot', get: (s) => s.slot, show: (s) => s.slot_name ? s.slot_name.replace(/_/g, ' ') : String(s.slot), cls: opts.named ? '' : 'num' },
+    { label: 'Item', get: (s) => s.code, show: (s) => itemName(s), cls: 'mono', title: (s) => 'Item ' + s.ref_id + (s.creator ? ', made for ' + s.creator : '') },
+  ];
+  if (!opts.named) columns.push({ label: 'Count', get: (s) => s.count, cls: 'num' });
+  columns.push(
+    { label: 'Durability', get: (s) => (s.durability === null ? -1 : s.durability), show: (s) => (s.durability === null || s.durability === undefined ? el('span', '–', 'dim') : num(s.durability)), cls: 'num' },
+    {
+      label: 'Blue options', cls: 'mono wrap',
+      get: (s) => (s.magic_options || []).length,
+      show: (s) => ((s.magic_options || []).length ? s.magic_options.map((o) => (o.code || 'option ' + o.id) + ' ' + o.value).join(', ') : el('span', '–', 'dim')),
+    }
+  );
+  return grid(id, columns, slots, { sort: { i: 0, down: false }, none: opts.none || 'Empty.' });
+}
+
+function factList() {
+  const box = el('div', null, 'kv');
+  return {
+    box: box,
+    add: (k, v) => {
+      box.appendChild(el('div', k, 'k'));
+      const cell = el('div', null, 'v');
+      cell.appendChild(typeof v === 'string' || typeof v === 'number' ? document.createTextNode(String(v)) : v);
+      box.appendChild(cell);
+    },
+  };
+}
+
+function titled(title, ...nodes) {
+  const g = el('div', null, 'settings-group');
+  g.appendChild(el('h2', title));
+  nodes.forEach((n) => { if (n) g.appendChild(n); });
+  return g;
+}
+
+function storageGroup(id, title, s) {
+  if (!s) return null;
+  return titled(title,
+    el('p', num(s.gold) + ' gold stored; ' + num(s.items.length) + ' of ' + num(s.size) + ' slots used.', 'dim'),
+    itemGrid(id, s.items, { none: 'Nothing stored.' }));
+}
+
+function silkText(silk) {
+  if (!silk) return el('span', '–', 'dim');
+  return num(silk.silk) + ' silk, ' + num(silk.gift) + ' gift, ' + num(silk.point) + ' points';
 }
 
 // An account's name as a link to its page.
@@ -2588,7 +2908,7 @@ function gameColumns(game) {
 // server accepted.
 function characterCell(r, none) {
   const cell = el('span');
-  cell.appendChild(r.character ? document.createTextNode(r.character) : el('span', none, 'dim'));
+  cell.appendChild(r.character ? charLink(r.character) : el('span', none, 'dim'));
   if (r.bot) {
     const tag = el('span', BOT_KINDS[r.bot] || r.bot, 'tag warn');
     tag.title = 'This client told the server it runs a bot, and the server accepted it. One that hides is not detected.';
@@ -2631,6 +2951,7 @@ async function refresh() {
   busy = true;
   try {
     frame(await api('/status'));
+    await loadCaps();
     await loadNames();
     await pages[page]();
     $('stale').hidden = true;
@@ -2645,17 +2966,20 @@ async function refresh() {
   }
 }
 
+// The pages about one thing, and the list each belongs to.
+const ONE_OF = { player: 'players', character: 'characters', guild: 'guilds' };
+
 function go(name, arg) {
-  if (name === 'player' && !arg) name = 'players';
+  if (ONE_OF[name] && !arg) name = ONE_OF[name];
   page = name;
-  if (name === 'player') {
-    state.player = arg;
-    clear($('player'));
+  if (ONE_OF[name]) {
+    state[name] = arg;
+    clear($(name));
   }
-  const tab = name === 'player' ? 'players' : name;
+  const tab = ONE_OF[name] || name;
   document.querySelectorAll('.page').forEach((s) => { s.hidden = s.id !== 'page-' + name; });
   document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.page === tab));
-  const address = name === 'player' ? 'player/' + encodeURIComponent(arg) : name;
+  const address = ONE_OF[name] ? name + '/' + encodeURIComponent(arg) : name;
   if (location.hash.replace(/^#\/?/, '') !== address) history.replaceState(null, '', '#/' + address);
   refresh();
 }
@@ -2730,7 +3054,7 @@ document.querySelectorAll('#nav button').forEach((b) => {
 
 window.addEventListener('hashchange', () => {
   const wanted = wantedPage();
-  if (token && pages[wanted] && (wanted !== page || (wanted === 'player' && wantedArg() !== state.player))) go(wanted, wantedArg());
+  if (token && pages[wanted] && (wanted !== page || (ONE_OF[wanted] && wantedArg() !== state[wanted]))) go(wanted, wantedArg());
 });
 
 segment('range', 'minutes', state.minutes, (v) => { state.minutes = parseInt(v, 10); });
@@ -2745,6 +3069,23 @@ $('player-find').addEventListener('submit', (e) => {
   openPlayer(name);
 });
 segment('bans-view', 'view', state.bansView, (v) => { state.bansView = v; });
+segment('guilds-view', 'view', state.guildsView, (v) => { state.guildsView = v; });
+let typing = null;
+['characters-find-name', 'guilds-find-name'].forEach((id) => {
+  $(id).addEventListener('input', () => {
+    clearTimeout(typing);
+    typing = setTimeout(refresh, 300);
+  });
+});
+$('character-back').addEventListener('click', () => go('characters'));
+$('guild-back').addEventListener('click', () => go('guilds'));
+$('character-find').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const name = $('character-find-name').value.trim();
+  if (!name) return;
+  $('character-find-name').value = '';
+  openPage('character', name);
+});
 segment('chat-view', 'view', state.chatView, (v) => { state.chatView = v; });
 $('new-mute').addEventListener('click', () => muteDialog('character', ''));
 $('chat-pause').addEventListener('click', () => {

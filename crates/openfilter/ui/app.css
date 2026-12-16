@@ -320,6 +320,7 @@ td.wrap { word-break: break-word; }
 .kv > div { padding: 0.3rem 1rem 0.3rem 0; border-bottom: 1px solid var(--rule-soft); min-width: 0; }
 .kv .k { color: var(--dim); }
 .kv .v { font-family: var(--mono); font-size: 0.93em; word-break: break-word; }
+.kv + .settings-group { margin-top: 1.6rem; }
 .settings-sub { margin: 0.5rem 0 0.9rem 1.2rem; }
 
 /* --- dialog and toasts --- */

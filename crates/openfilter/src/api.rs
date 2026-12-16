@@ -29,7 +29,7 @@ use std::time::Instant;
 
 use axum::body::Bytes;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, RawQuery, Request, State};
 use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::Method;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
@@ -735,6 +735,7 @@ async fn server_control(
     Extension(identity): Extension<Identity>,
     method: Method,
     Path(path): Path<String>,
+    RawQuery(query): RawQuery,
     body: Bytes,
 ) -> Response {
     let Some(access) = control::route(method.as_str(), &path) else {
@@ -743,6 +744,21 @@ async fn server_control(
             "the game server's control API has no such route",
         );
     };
+    let mut target = control::wire_path(&path);
+    if let Some(query) = query.as_deref().filter(|q| !q.is_empty()) {
+        match (access, control::wire_query(query)) {
+            (Access::Read, Some(query)) => {
+                target.push('?');
+                target.push_str(query);
+            }
+            _ => {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    "only q, limit and offset may be asked for, on a list",
+                )
+            }
+        }
+    }
     if let Access::Change(_) = access {
         if let Err(refused) = admin_only(&identity) {
             return refused;
@@ -785,7 +801,7 @@ async fn server_control(
             });
         }
     };
-    let answer = match client.call(method.as_str(), &path, sent).await {
+    let answer = match client.call(method.as_str(), &target, sent).await {
         Ok(answer) => answer,
         Err(ControlError::Token(why)) => {
             tracing::warn!(file = %client.token_file().display(), %why, "the control API token could not be read");
@@ -2505,6 +2521,45 @@ role = "read"
             "no character named Bram is in the world"
         );
         assert!(!events.to_string().contains("filter-control-secret"));
+
+        // Round 923's reads: a list's query goes on, a name is encoded again,
+        // and anything but q, limit and offset is refused here.
+        call(
+            &rig,
+            get_as("/api/v1/server/characters?q=Ar&limit=5", READER),
+        )
+        .await;
+        call(
+            &rig,
+            get_as("/api/v1/server/characters/%C3%81ria%20B/items", READER),
+        )
+        .await;
+        let before = seen.lock().unwrap().len();
+        let (status, _, _) = call(&rig, get_as("/api/v1/server/guilds?sort=gp", READER)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _, _) = call(
+            &rig,
+            send(
+                Method::POST,
+                "/api/v1/server/notice?q=x",
+                ADMIN,
+                Some(notice),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let sent = seen.lock().unwrap().clone();
+        assert_eq!(sent.len(), before);
+        assert!(
+            sent[3].starts_with("GET /v1/characters?q=Ar&limit=5 HTTP/1.1\r\n"),
+            "{}",
+            sent[3]
+        );
+        assert!(
+            sent[4].starts_with("GET /v1/characters/%C3%81ria%20B/items HTTP/1.1\r\n"),
+            "{}",
+            sent[4]
+        );
 
         // A token the server does not take is the filter's fault, and is not
         // answered as if the operator's token were wrong.

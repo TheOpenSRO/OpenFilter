@@ -27,6 +27,8 @@
     <nav id="nav">
       <button type="button" data-page="overview">Overview</button>
       <button type="button" data-page="players">Players <span id="nav-players" class="count"></span></button>
+      <button type="button" data-page="characters" id="nav-characters" hidden>Characters</button>
+      <button type="button" data-page="guilds" id="nav-guilds" hidden>Guilds</button>
       <button type="button" data-page="bans">Bans <span id="nav-bans" class="count"></span></button>
       <button type="button" data-page="chat">Chat <span id="nav-chat" class="count"></span></button>
       <button type="button" data-page="activity">Activity</button>
@@ -122,6 +124,42 @@
         <span id="players-count" class="dim"></span>
       </div>
       <div id="players"></div>
+    </section>
+
+    <section id="page-characters" class="page" hidden>
+      <div class="toolbar">
+        <input id="characters-find-name" type="search" placeholder="Find a character or an account by name" autocomplete="off">
+      </div>
+      <div id="characters"></div>
+    </section>
+
+    <section id="page-character" class="page" hidden>
+      <div class="toolbar">
+        <button id="character-back" type="button">Back to characters</button>
+        <form id="character-find" class="find">
+          <input id="character-find-name" type="search" placeholder="Look up a character by name" autocomplete="off">
+          <button type="submit">Look up</button>
+        </form>
+      </div>
+      <div id="character"></div>
+    </section>
+
+    <section id="page-guilds" class="page" hidden>
+      <div class="toolbar">
+        <div id="guilds-view" class="seg">
+          <button type="button" data-view="guilds">Guilds</button>
+          <button type="button" data-view="unions">Unions</button>
+        </div>
+        <span id="guilds-find"><input id="guilds-find-name" type="search" placeholder="Find a guild by name" autocomplete="off"></span>
+      </div>
+      <div id="guilds"></div>
+    </section>
+
+    <section id="page-guild" class="page" hidden>
+      <div class="toolbar">
+        <button id="guild-back" type="button">Back to guilds</button>
+      </div>
+      <div id="guild"></div>
     </section>
 
     <section id="page-player" class="page" hidden>

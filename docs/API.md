@@ -249,8 +249,15 @@ are OpenSRO's (`docs/CONTROL_API.md` there): `status`, `settings`, `players`,
 `notice`, `notices/schedule`, `kick`, `mute`, `unmute`, `ban`, `unban`,
 `bans`, and round 921's grants: `message` (a line to one player), `silk`
 (give or take an account's silk, online or not) and `items` (an item into a
-character's bag). Nothing else is passed on. A grant takes a `request_id`:
-sent again, it is given once. The panel makes one per dialog.
+character's bag). Round 923's reads are passed on too: `capabilities` (which
+optional groups the server offers now), `characters` and
+`characters/{name}`, `characters/{name}/items`, `accounts/{name}/storage`,
+`guilds`, `guilds/{guild}`, `guilds/{guild}/storage`, `unions` and
+`unions/{id}`. A name in the path is sent percent-encoded, 1 to 64 bytes. A
+list takes `q`, `limit` and `offset`, and no other query: anything else is
+refused here with `400` and not sent. Nothing else is passed on. A grant
+takes a `request_id`: sent again, it is given once. The panel makes one per
+dialog.
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:15790/api/v1/server/settings

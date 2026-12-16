@@ -150,6 +150,28 @@ is a strong sign of one person; the same address is weaker (a household, a
 net cafe, or an address that has changed hands). The filter only shows this:
 it bans nobody for it.
 
+With the game server's reads on (OpenSRO v0.1.692 or later), the account
+page also shows its **Storage**: the warehouse every character of the account
+shares, with its gold.
+
+### Characters and Guilds
+
+These two pages appear when the game server offers them: the filter asks it
+which reads it serves (`GET /v1/capabilities`) and hides what is off. They
+read the game's own records and change nothing.
+
+**Characters** finds any character, online or not, by its name or its
+account's. Click one for its page: level, experience, skill and stat points,
+life and mana, gold, the three silk balances, where it stands (or was last
+saved), its guild and job; then what it wears, its bag, its pets' bags and its
+account's storage, each item with its plus, durability and blue options. A
+character's name anywhere in the panel links here.
+
+**Guilds** lists every guild with its level, points, members, master and
+union; **Unions** lists the unions and their guilds. A guild's page shows its
+notice, its members (role, level, points given, what each may do, war kills
+and deaths) and the guild storage.
+
 ### Bans
 
 Two lists: addresses and accounts. A ban can be for a time or until lifted,
