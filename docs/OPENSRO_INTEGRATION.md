@@ -344,3 +344,38 @@ answer to the player, because a proxy cannot answer in the server's place.
 They were withdrawn once the server had the rules (DECIDED): the filter
 follows the server; it does not keep a second, worse copy of a rule the
 server enforces.
+
+### 6. Rules by place and time, regions, the server's name — BUILT in OpenSRO
+
+OpenSRO built these as generic settings and reads; the filter's panel edits
+and shows them (BUILT), and enforces none of them itself:
+
+- **A character's state** (round 931, v0.1.699): title, berserk, job suit,
+  murder record and PvP state, buffs, on `GET /v1/characters/{name}` and
+  `/v1/players`. The character page and the Players page show them.
+- **Rules by place** (round 934, v0.1.701): `rules`, refusing a skill's or
+  item's use, an exchange, trade goods, a stall, a party or a strike on a
+  player, only where a rule's scope holds (regions, zones, instance worlds,
+  town, job suit), reported as `rule_refused` with code `scoped_rule` and the
+  rule's id. Game server page, *Refused by place*.
+- **Teleports and hours** (round 936, v0.1.703): teleport actions with a
+  destination scope (`to`), and `when` (hours and days on the server's clock)
+  for any rule; `destination` on the refusal. The same editor.
+- **Regions** (round 936): `GET /v1/regions` and `/v1/regions/{id}` (group
+  `regions.read`), passed on by the filter; the panel's Regions page.
+- **The server's name** (round 936): `server_name`, live. OpenSRO's login has
+  no captcha (`capabilities.login.captcha` is `false`), so there is none to
+  switch.
+- **More actions** (round 940, in progress there): berserk, trace, riding,
+  restart and exit, drops and alchemy. The panel offers whatever actions
+  `capabilities.rules.actions` lists, so they can be used when it lands.
+
+What OpenSRO does not run is not proposed here as a rule: fortress war, the
+battle arena and capture the flag (its rules refuse those scopes by name).
+
+### 7. A character's state, changed — PROPOSED
+
+Round 931's reads made writable on `PATCH /v1/characters/{name}`: the title
+and custom title, the murder record (and clearing a PvP state), berserk orbs,
+and removing buffs, each optional and in `changes` like the fields there
+today. Asked of OpenSRO on 2026-12-16; the shape is theirs to choose.
