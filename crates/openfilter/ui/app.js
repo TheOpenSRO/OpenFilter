@@ -262,6 +262,24 @@ function ask(opts) {
 
 // columns: { label, get(row) -> sortable value, show(row) -> text or node,
 //            cls }. `acts(row, td)` adds buttons.
+// The tables offered as a CSV file, by their id: the name the file gets.
+const CSV_TABLES = {
+  sessions: 'connections',
+  accounts: 'accounts',
+  everyone: 'players',
+  'bans-addresses': 'address-bans',
+  'bans-accounts': 'account-bans',
+  mutes: 'mutes',
+  characters: 'characters',
+  guilds: 'guilds',
+  unions: 'unions',
+  'guild-members': 'guild-members',
+  rankings: 'rankings',
+  uniques: 'uniques',
+  traffic: 'traffic',
+  'player-alts': 'alts',
+};
+
 function grid(id, columns, rows, opts) {
   opts = opts || {};
   if (!rows.length) return el('p', opts.none || 'Nothing here.', 'none');
@@ -322,7 +340,39 @@ function grid(id, columns, rows, opts) {
   table.appendChild(body);
   const wrap = el('div', null, 'table-wrap');
   wrap.appendChild(table);
-  return wrap;
+  const csv = opts.csv || CSV_TABLES[id];
+  if (!csv) return wrap;
+  // The table as shown (filtered and sorted), for a spreadsheet.
+  const box = el('div');
+  box.appendChild(wrap);
+  const foot = el('div', null, 'table-foot');
+  foot.appendChild(button('Download CSV', () => {
+    // A cell's parts (a name and its tag) apart by a space.
+    const text = (v) => (v instanceof Node
+      ? (v.childNodes.length ? Array.from(v.childNodes) : [v]).map((n) => n.textContent.trim()).filter((s) => s).join(' ')
+      : v === null || v === undefined ? '' : String(v));
+    downloadCsv(csv, [columns.map((c) => c.label)].concat(rows.map((r) => columns.map((c) => text(c.show ? c.show(r) : c.get(r))))));
+  }, 'link'));
+  box.appendChild(foot);
+  return box;
+}
+
+// Rows as a CSV file the browser saves as `name`-<date>.csv. A cell that a
+// spreadsheet would read as a formula is quoted with a leading apostrophe.
+function downloadCsv(name, rows) {
+  const cell = (v) => {
+    const s = String(v === undefined || v === null ? '' : v);
+    const safe = /^[=+\-@\t\r]/.test(s) ? '\'' + s : s;
+    return /[",\n]/.test(safe) ? '"' + safe.replace(/"/g, '""') + '"' : safe;
+  };
+  const blob = new Blob([rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name + '-' + new Date().toISOString().slice(0, 10) + '.csv';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 function matches(needle, parts) {
@@ -2904,26 +2954,13 @@ function showGamelog() {
 function gamelogCsv() {
   const log = state.log;
   if (!log || !log.events.length) { toast('There is nothing to download.', true); return; }
-  const cell = (v) => {
-    const s = String(v === undefined || v === null ? '' : v);
-    // A leading = + - @ would be a formula in a spreadsheet.
-    const safe = /^[=+\-@\t\r]/.test(s) ? '\'' + s : s;
-    return /[",\n]/.test(safe) ? '"' + safe.replace(/"/g, '""') + '"' : safe;
-  };
   const uniq = (list) => list.filter((x, i) => list.indexOf(x) === i).join(' ');
   const rows = [['time', 'type', 'kind', 'characters', 'accounts', 'what']];
   log.events.forEach((e) => {
     rows.push([new Date(e.unix * 1000).toISOString(), e.type, e.kind || '',
       uniq(namesIn(e, ['character', 'party'], [])), uniq(namesIn(e, ['account', 'username', 'accounts'], [])), describe(e).text]);
   });
-  const blob = new Blob([rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'game-log-' + new Date().toISOString().slice(0, 10) + '.csv';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  downloadCsv('game-log', rows);
 }
 
 // The game log, searched for one character or account.

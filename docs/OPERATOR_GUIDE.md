@@ -100,6 +100,10 @@ reverse proxy that does its own sign-in. The panel speaks plain HTTP.
 
 ## The pages
 
+The lists of players, accounts, bans, mutes, characters, guilds, unions,
+rankings, uniques and traffic have **Download CSV** under them: the list as
+shown, filtered and sorted, for a spreadsheet.
+
 ### Overview
 
 How things stand: who is online, how many were turned away, and two charts.

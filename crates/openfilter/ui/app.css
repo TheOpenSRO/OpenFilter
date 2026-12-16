@@ -363,3 +363,4 @@ dialog h2 { font-size: 1rem; letter-spacing: 0; text-transform: none; color: var
 
 .older { margin-top: 0.8rem; }
 #gamelog-note { margin-top: 1rem; }
+.table-foot { margin-top: 0.4rem; text-align: right; font-size: 0.85rem; }
