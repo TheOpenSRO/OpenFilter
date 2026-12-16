@@ -112,7 +112,7 @@ do, not how; nothing here was taken from their code.
 | Rankings | BUILT | unique kills, player kills (job and guild war apart), deaths, highest plus, stall sales: counted from the game server's events (OpenSRO round 921), kept across restarts, started over by an admin. `GET /api/v1/rankings` |
 | Unique tracker: which uniques stand, where, who killed each last | BUILT | from `unique_spawned` and `unique_killed` (OpenSRO round 921); the Rankings page's "Uniques now", `GET /api/v1/uniques` |
 | Reward everyone online: silk or an item, from a level, one per PC, address or account | BUILT | `POST /api/v1/handout` and the Game server page, through OpenSRO's grants (round 921); a preview first, and given once per player per hand-out |
-| Website feed: online count, rankings, unique status, what is planned | BUILT | a `site` token reads `/api/v1/site/*` only, with no account, address, PC or answer in it; the website's backend calls the filter |
+| Website feed: online count and chart, rankings, unique status, what is planned | BUILT | a `site` token reads `/api/v1/site/*` only, with no account, address, PC or answer in it; the website's backend calls the filter |
 | A character's title, berserk, job suit, murder record, PvP state and buffs | BUILT | the character page and a State column on Players, from OpenSRO round 931 (`GET /v1/characters/{name}`, `/v1/players`, v0.1.699); what the server does not keep for a character out of the world is `null` there and not shown |
 | Lists to a spreadsheet | BUILT | **Download CSV** under the panel's lists (players, accounts, bans, mutes, characters, guilds, unions, rankings, uniques, traffic) and on the Game log; made in the browser from what is shown, a cell that would be a formula quoted |
 | Chat games: trivia, guess the number, a lottery, with prizes | BUILT | the Chat games page and `/api/v1/chatgames`: asked by notice, answered in the public chat, prizes through OpenSRO's grants (round 921), each given once; started by hand or planned on the Schedule. One game at a time |
@@ -213,7 +213,7 @@ skills, items and jobs everywhere with its own answer to the player (round
 | Feature | State | Notes |
 | --- | --- | --- |
 | Silk per hour: on or off, level minimum, how often, how much | BUILT | `[silk_per_hour]`, on the Settings page: the player list (`GET /v1/players`) read once a minute, time in the game counted per account and paid through `POST /v1/silk` (round 921) with a request id per account and minute, so a retry never pays twice; one earner per PC, per address or per account; bots left out unless asked. The count is in memory: a restart of the filter starts it again |
-| Rewards for capture the flag kills and wins, battle arena results by mode | NEEDS OPENSRO | hook: events for those results; then an automation gives the reward, as it already can for unique kills, levels and plus |
+| Rewards for capture the flag kills and wins, battle arena results by mode | NEEDS OPENSRO | OpenSRO runs neither mode yet (its `docs/CONTROL_API.md`, round 931: "not built, so not in the feed"); once it does and sends their results as events, an automation gives the reward, as it already can for unique kills, levels and plus |
 
 ### Chat
 
@@ -245,7 +245,7 @@ server or this filter (the events and the API); drawing it is the client's.
 | Highest pet level, Chinese and European mastery level, grab pet inventory size, astral stone item levels, PK level minimum, job NPCs on or off, quest event messages | NEEDS OPENSRO | hook: settings |
 | A crash fix for null object instances | not needed | a fix for another server's bug, not OpenSRO's |
 | Instant changes to a character: items, gold, skill points, experience, stat points, level, send to town or to another character or a unique | BUILT | OpenSRO rounds 921 and 924 (`/v1/items`, `/v1/silk`, `PATCH /v1/characters/{name}`); the character page |
-| Instant changes to a character: hwan level, reload, PvP state, buffs, berserk gauge, damage | NEEDS OPENSRO | hook: more fields on `PATCH /v1/characters/{name}`; a move to another character or a unique needs OpenSRO round 927's region-local points (in progress there) |
+| Instant changes to a character: hwan level, reload, PvP state, buffs, berserk gauge, damage | NEEDS OPENSRO | reading them is BUILT (round 931, on the character page); changing them needs more fields on `PATCH /v1/characters/{name}`; a move to another character or a unique needs OpenSRO round 927's region-local points (in progress there) |
 | Monsters spawned near players or at a position | NEEDS OPENSRO | hook: a spawn route |
 
 ## What is deliberately different

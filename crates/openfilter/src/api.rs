@@ -325,6 +325,7 @@ impl Admin {
             )
             .route("/server/{*path}", any(server_control))
             .route("/site/status", get(site_status))
+            .route("/site/online", get(site_online))
             .route("/site/rankings", get(site_rankings))
             .route("/site/uniques", get(site_uniques))
             .route("/site/events", get(site_events))
@@ -1359,6 +1360,32 @@ async fn site_status(State(admin): State<Arc<Admin>>) -> Response {
         "maintenance": admin.hub.maintenance().is_some(),
     }))
     .into_response()
+}
+
+/// `GET /site/online`'s query.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SiteOnlineQuery {
+    hours: Option<usize>,
+}
+
+/// How many accounts were logged in, hour by hour (the most at once in
+/// each), for a website's chart.
+async fn site_online(
+    State(admin): State<Arc<Admin>>,
+    query: Result<Query<SiteOnlineQuery>, axum::extract::rejection::QueryRejection>,
+) -> Response {
+    let Ok(Query(query)) = query else {
+        return error(StatusCode::BAD_REQUEST, "the online chart takes hours");
+    };
+    let hours = query.hours.unwrap_or(24).clamp(1, MAX_HISTORY_HOURS);
+    let history = admin.hub.history_hours(hours);
+    let peak = history.iter().map(|s| s.accounts).max().unwrap_or(0);
+    let samples: Vec<serde_json::Value> = history
+        .iter()
+        .map(|s| json!({"unix": s.unix, "online": s.accounts}))
+        .collect();
+    Json(json!({"every": "hour", "samples": samples, "peak": peak})).into_response()
 }
 
 /// `GET /site/rankings`'s query.
@@ -3100,6 +3127,14 @@ role = "site"
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["online"], 0);
         assert_eq!(body["maintenance"], false);
+
+        let (status, _, body) = call(&rig, get_as("/api/v1/site/online?hours=48", SITE)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["every"], "hour");
+        assert!(body["samples"].is_array());
+        assert_eq!(body["peak"], 0);
+        let (status, _, _) = call(&rig, get_as("/api/v1/site/online?minutes=5", SITE)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
 
         let (_, _, body) = call(&rig, get_as("/api/v1/site/rankings", SITE)).await;
         assert_eq!(body["rows"][0]["character"], "Aria");

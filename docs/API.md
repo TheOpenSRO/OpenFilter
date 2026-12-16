@@ -505,6 +505,10 @@ behind `[admin] allow` as before: the token is not for a browser.
 
 - `GET /site/status`: `{"online": 118, "maintenance": false}`, `online`
   counting the characters in the world through this filter.
+- `GET /site/online?hours=`: `{"every": "hour", "samples": [{"unix",
+  "online"}], "peak"}`, hour by hour (`hours` 1 to 720, default 24) the
+  most accounts logged in at once through this filter, and the most of
+  all those hours.
 - `GET /site/rankings?board=&limit=`: as `/rankings` (`limit` 1 to 100,
   default 50), each row without `account`.
 - `GET /site/uniques`: `{"uniques": [{"code", "name", "alive" (how many
