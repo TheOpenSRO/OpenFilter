@@ -35,6 +35,7 @@ const state = {
   guild: '',
   guildsView: 'guilds',
   board: 'tracker',
+  chatgames: null,
   logKind: '',
   log: null,
   caps: null,
@@ -813,12 +814,18 @@ function planWhat(p) {
     return Object.keys(a.set).map((k) => ruleLabel(k) + ' ' + ruleValue(k, a.set[k])).join(', ');
   }
   if (a.kind === 'maintenance') return 'Maintenance' + (a.kick ? ', players disconnected' : '');
+  if (a.kind === 'chat_game') return 'Chat game: ' + gameName(a.game);
   if (a.kind === 'handout') {
     const h = a.handout;
     return 'Hand-out: ' + handoutWhat(h) + ' to everyone online' + (h.min_level ? ' from level ' + h.min_level : '')
       + ', one per ' + ({ device: 'PC', address: 'address', account: 'account' }[h.one_per || 'device']);
   }
   return 'Notice: ' + (p.start_text || '');
+}
+
+function gameName(id) {
+  const g = (state.chatgames || []).find((x) => x.id === id);
+  return g ? g.game.name : id ? 'game #' + id : '';
 }
 
 function planRepeat(days) {
@@ -828,13 +835,14 @@ function planRepeat(days) {
   return 'every ' + days + ' days';
 }
 
-function planDialog(kind) {
+function planDialog(kind, preset) {
   const maintenance = kind === 'maintenance';
   const handout = kind === 'handout';
-  const once = kind === 'notice' || handout;
+  const chatGame = kind === 'chat_game';
+  const once = kind === 'notice' || handout || chatGame;
   const fields = [{
     name: 'name', label: 'Name', required: true, max: 64,
-    value: maintenance ? 'Maintenance' : kind === 'settings' ? 'Double experience' : handout ? 'Weekend silk' : '',
+    value: maintenance ? 'Maintenance' : kind === 'settings' ? 'Double experience' : handout ? 'Weekend silk' : chatGame ? gameName(preset) : '',
     placeholder: 'What the other operators will see',
   }];
   if (kind === 'settings') {
@@ -849,6 +857,9 @@ function planDialog(kind) {
   if (kind === 'notice') {
     fields.push({ name: 'start_text', label: 'Text', required: true, max: 500, hint: 'Everyone in the world sees it as a notice.' });
   }
+  if (chatGame) {
+    fields.push({ name: 'game', label: 'Game', value: String(preset || ''), options: (state.chatgames || []).map((g) => [String(g.id), g.game.name]) });
+  }
   if (handout) {
     handoutFields().forEach((f) => fields.push(f));
     fields.push({ name: 'start_text', label: 'Notice when it is given', max: 500, value: 'A gift for everyone online. Thanks for playing!' });
@@ -857,7 +868,7 @@ function planDialog(kind) {
   if (!once) {
     fields.push({ name: 'hours', label: 'Lasts, in hours', value: maintenance ? '1' : '48', hint: 'A fraction is fine: 0.5 is half an hour.' });
   }
-  fields.push({ name: 'every', label: 'Repeats', value: handout ? '7' : '0', options: [['0', 'Once'], ['1', 'Every day'], ['7', 'Every week'], ['14', 'Every two weeks']] });
+  fields.push({ name: 'every', label: 'Repeats', value: handout ? '7' : chatGame ? '1' : '0', options: [['0', 'Once'], ['1', 'Every day'], ['7', 'Every week'], ['14', 'Every two weeks']] });
   if (!once) {
     fields.push({ name: 'warn', label: 'Warn players, minutes before', value: maintenance ? '10, 5, 1' : '30', placeholder: 'e.g. 30, 10', hint: 'Empty for no warning.' });
     fields.push({
@@ -873,9 +884,10 @@ function planDialog(kind) {
     maintenance: 'Only staff log in while it runs. At the end the door opens again, unless maintenance was already on when it started.',
     notice: 'Sent once, or every time it comes round.',
     handout: 'Given to everyone in the world at that time, as Reward everyone online does. Each time it comes round is a hand-out of its own; within one, nobody gets it twice.',
+    chat_game: 'The game starts at that time and ends by itself. If another game is being played then, this one does not start, and Activity says so.',
   };
   ask({
-    title: { settings: 'Plan a rate event', maintenance: 'Plan maintenance', notice: 'Plan a notice', handout: 'Plan a hand-out' }[kind],
+    title: { settings: 'Plan a rate event', maintenance: 'Plan maintenance', notice: 'Plan a notice', handout: 'Plan a hand-out', chat_game: 'Plan a chat game' }[kind],
     text: texts[kind],
     ok: 'Plan it',
     fields: fields,
@@ -897,6 +909,8 @@ function planDialog(kind) {
         plan.action = { kind: 'maintenance', kick: v.kick === 'yes' };
       } else if (handout) {
         plan.action = { kind: 'handout', handout: handoutBody(v).body };
+      } else if (chatGame) {
+        plan.action = { kind: 'chat_game', game: Number(v.game) };
       } else {
         plan.action = { kind: 'notice' };
       }
@@ -2281,8 +2295,70 @@ const pages = {
     }));
   },
 
+  async chatgames() {
+    const got = await api('/chatgames');
+    state.chatgames = got.games;
+    const admin = role === 'admin';
+    const box = el('div');
+    const p = got.playing;
+    if (p) {
+      const now = el('div', null, 'playing');
+      const head = el('div', null, 'player-head');
+      head.appendChild(el('h2', p.name));
+      head.appendChild(el('span', p.over ? 'over' : p.pause ? 'between rounds' : 'playing', 'tag ' + (p.over ? 'dim' : 'good')));
+      if (admin && !p.over) {
+        const acts = el('span', null, 'acts');
+        acts.appendChild(button('End now', () => confirmThen('End ' + p.name + ' now?', 'Nobody more wins. What was won is given already.', 'End it',
+          async () => { await api('/chatgames/stop', { method: 'POST' }); toast(p.name + ' was ended.'); })));
+        head.appendChild(acts);
+      }
+      now.appendChild(head);
+      const f = factList();
+      f.add('Started', ago(p.started_unix) + ' by ' + p.by.replace(/^schedule: /, 'the plan '));
+      if (p.kind === 'lottery') {
+        f.add('To enter', el('span', p.asked, 'mono'));
+        f.add('Entered', num(p.entrants));
+      } else {
+        f.add('Round', p.round + ' of ' + p.rounds);
+        if (p.asked && !p.over) f.add(p.kind === 'trivia' ? 'Asked' : 'Guess', p.asked);
+        if (p.answer && !p.over) {
+          const secret = el('span', p.answer, 'mono');
+          secret.title = 'Only operators see this.';
+          f.add('Answer', secret);
+        }
+      }
+      if (!p.over) f.add(p.pause ? 'Next round' : p.kind === 'lottery' ? 'Draw' : 'Round ends', until(p.ends_unix));
+      f.add('Winners', p.winners.length ? p.winners.map((w) => w.character + (w.round ? ' (round ' + w.round + ')' : '')).join(', ') : el('span', 'none yet', 'dim'));
+      now.appendChild(f.box);
+      box.appendChild(titled(p.over ? 'Last game' : 'Now playing', now));
+    }
+    box.appendChild(titled('Games', grid('chatgames', [
+      { label: 'Name', get: (r) => r.game.name, show: (r) => r.game.name },
+      { label: 'What', show: (r) => gameWhat(r.game), cls: 'wrap' },
+      { label: 'Prize', show: (r) => prizeText(r.game.prize) },
+      { label: 'Made by', get: (r) => r.by, show: (r) => r.by },
+    ], got.games, {
+      none: 'No games yet.' + (admin ? ' Make one with the buttons above.' : ''),
+      acts: admin ? (r, td) => {
+        if (got.control) {
+          td.appendChild(button('Start', () => confirmThen('Start ' + r.game.name + ' now?', 'Everyone in the world is told by notice.', 'Start',
+            async () => { await api('/chatgames/' + r.id + '/start', { method: 'POST' }); toast(r.game.name + ' has started.'); }), 'small primary'));
+          td.appendChild(button('Plan\u2026', () => planDialog('chat_game', r.id), 'small'));
+        }
+        td.appendChild(button('Change', () => chatGameDialog(r.game.game.kind, r), 'small'));
+        td.appendChild(button('Remove', () => confirmThen('Remove ' + r.game.name + '?', 'A plan that starts it will fail when its time comes.', 'Remove',
+          async () => { await api('/chatgames/' + r.id, { method: 'DELETE' }); toast('Removed.'); }), 'small'));
+      } : null,
+    })));
+    if (!got.control) box.appendChild(el('p', 'Chat games are played through the game server\u2019s control API: set up [control] to start one.', 'none'));
+    fill('chatgames', box);
+  },
+
   async schedule() {
     const got = await api('/schedule');
+    if (got.schedule.some((e) => e.plan.action.kind === 'chat_game')) {
+      state.chatgames = (await cachedApi('/chatgames', 30000)).games;
+    }
     const box = el('div');
     const skew = got.now_unix - nowUnix();
     if (Math.abs(skew) > 60) {
@@ -2626,6 +2702,92 @@ function setting(value) {
   return wrap;
 }
 
+// ------------------------------------------------------------ chat games
+
+const GAME_KINDS = { trivia: 'Trivia', number: 'Guess the number', lottery: 'Lottery' };
+
+function prizeText(p) {
+  if (!p || (!p.silk && !p.item)) return el('span', 'none', 'dim');
+  return handoutWhat(p);
+}
+
+function gameWhat(g) {
+  const k = g.game;
+  if (k.kind === 'trivia') return 'Trivia: ' + k.rounds + ' of ' + k.questions.length + (k.questions.length === 1 ? ' question' : ' questions') + ', ' + g.seconds + ' s each';
+  if (k.kind === 'number') return 'Guess a number from ' + num(k.min) + ' to ' + num(k.max) + ', ' + k.rounds + (k.rounds === 1 ? ' round' : ' rounds') + ' of ' + g.seconds + ' s';
+  return 'Lottery: type \u201c' + k.word + '\u201d within ' + span(g.seconds) + ', ' + k.winners + (k.winners === 1 ? ' winner' : ' winners');
+}
+
+// Trivia questions as an operator types them: one a line,
+// "Question? | answer | another answer".
+function questionsText(qs) {
+  return (qs || []).map((q) => q.q + ' | ' + q.a.join(' | ')).join('\n');
+}
+
+function readQuestions(text) {
+  return text.split('\n').map((l) => l.trim()).filter((l) => l).map((l, i) => {
+    const parts = l.split('|').map((x) => x.trim()).filter((x) => x);
+    if (parts.length < 2) throw new Error('Line ' + (i + 1) + ': write the question, then | and its answer.');
+    return { q: parts[0], a: parts.slice(1) };
+  });
+}
+
+function chatGameDialog(kind, entry) {
+  const g = entry ? entry.game : null;
+  const k = g ? g.game : {};
+  const prize = g ? g.prize || {} : {};
+  const fields = [{ name: 'name', label: 'Name', required: true, max: 64, value: g ? g.name : { trivia: 'Trivia', number: 'Lucky number', lottery: 'Lottery' }[kind], hint: 'Players see it in the notices.' }];
+  if (kind === 'trivia') {
+    fields.push({ name: 'questions', label: 'Questions', lines: 8, value: questionsText(k.questions), hint: 'One a line: the question, then | and the answers taken, e.g. "The capital of the east? | Jangan". Case, spaces and punctuation do not matter.' });
+    fields.push({ name: 'rounds', label: 'Questions asked', value: String(k.rounds || 3), hint: 'Drawn at random from the list, none twice.' });
+  }
+  if (kind === 'number') {
+    fields.push({ name: 'min', label: 'From', value: String(k.min || 1) });
+    fields.push({ name: 'max', label: 'To', value: String(k.max || 100) });
+    fields.push({ name: 'rounds', label: 'Rounds', value: String(k.rounds || 1) });
+  }
+  if (kind === 'lottery') {
+    fields.push({ name: 'word', label: 'What players type to enter', value: k.word || '!lottery', max: 32 });
+    fields.push({ name: 'winners', label: 'Winners', value: String(k.winners || 1), hint: 'Each account and each PC (or address) enters once.' });
+  }
+  fields.push({ name: 'seconds', label: kind === 'lottery' ? 'Entries open, in seconds' : 'Each round, in seconds', value: String(g ? g.seconds : kind === 'lottery' ? 300 : 60), hint: '10 to 3600.' });
+  fields.push({ name: 'what', label: 'Prize', value: prize.item ? 'item' : prize.silk || !g ? 'silk' : 'none', options: [['silk', 'Silk'], ['item', 'An item'], ['none', 'Nothing, just for fun']] });
+  fields.push({ name: 'amount', label: 'How much silk', value: String(prize.silk ? prize.silk.amount : 20), showIf: (v) => v.what === 'silk' });
+  fields.push({ name: 'balance', label: 'Which', value: prize.silk ? prize.silk.balance || 'silk' : 'gift', options: Object.keys(SILK_KINDS).map((x) => [x, SILK_KINDS[x]]), showIf: (v) => v.what === 'silk' });
+  fields.push({ name: 'item', label: 'Item (its id or code name)', max: 64, value: prize.item ? prize.item.item : '', showIf: (v) => v.what === 'item' });
+  fields.push({ name: 'count', label: 'How many', value: String(prize.item ? prize.item.count : 1), showIf: (v) => v.what === 'item' });
+  fields.push({ name: 'plus', label: 'Plus (equipment)', value: String(prize.item ? prize.item.plus : 0), showIf: (v) => v.what === 'item' });
+  ask({
+    title: (entry ? 'Change ' : 'New ') + GAME_KINDS[kind].toLowerCase(),
+    text: {
+      trivia: 'A question at a time, by notice. The first to type a right answer in the chat (everyone near, or all) wins the round.',
+      number: 'A number is drawn each round. The first to type it in the chat wins.',
+      lottery: 'Players type the word in the chat to enter. When entries close, the winners are drawn at random and told by notice.',
+    }[kind],
+    ok: entry ? 'Save' : 'Make it',
+    fields: fields,
+    run: async (v) => {
+      const whole = (x, what) => {
+        const n = Number(v[x]);
+        if (!Number.isInteger(n)) throw new Error(what + ' must be a whole number.');
+        return n;
+      };
+      const game = { name: v.name, seconds: whole('seconds', 'The time'), prize: {} };
+      if (kind === 'trivia') game.game = { kind: 'trivia', questions: readQuestions(v.questions), rounds: whole('rounds', 'Questions asked') };
+      if (kind === 'number') game.game = { kind: 'number', min: whole('min', 'From'), max: whole('max', 'To'), rounds: whole('rounds', 'Rounds') };
+      if (kind === 'lottery') game.game = { kind: 'lottery', word: v.word, winners: whole('winners', 'Winners') };
+      if (v.what === 'silk') game.prize.silk = { amount: whole('amount', 'How much'), balance: v.balance };
+      if (v.what === 'item') {
+        if (!v.item) throw new Error('Name the item.');
+        game.prize.item = { item: v.item, count: Math.max(1, whole('count', 'How many')), plus: Math.max(0, whole('plus', 'Plus')) };
+      }
+      if (entry) await api('/chatgames/' + entry.id, { method: 'PUT', body: game });
+      else await api('/chatgames', { method: 'POST', body: game });
+      toast(game.name + (entry ? ' is saved.' : ' is ready to play.'));
+    },
+  });
+}
+
 // The game log's kinds, as its search takes them.
 const LOG_KINDS = [
   ['', 'All'],
@@ -2640,6 +2802,7 @@ const LOG_KINDS = [
   ['gm_command', 'GM'],
   ['server', 'Refusals'],
   ['character_entered', 'Entered'],
+  ['chat_game', 'Chat games'],
 ];
 
 function gamelogQuery() {
@@ -2950,6 +3113,29 @@ function describe(e) {
         + (e.accounts.length ? ' (' + e.accounts.slice(0, 8).join(', ') + (e.given > 8 ? ' and ' + num(e.given - 8) + ' more' : '') + ')' : '')
         + (e.already ? '; ' + num(e.already) + ' had it already' : '')
         + (e.failed.length ? '; not given: ' + e.failed.join('; ') : '')];
+      break;
+    case 'chat_game': {
+      kind = 'game';
+      bad = e.step === 'failed';
+      tag = ['game', bad ? 'bad' : e.step === 'won' || e.step === 'drawn' ? 'good' : 'dim'];
+      const said = {
+        started: ' started',
+        won: ' was won by ',
+        drawn: ' drew ',
+        unanswered: ': nobody found the answer',
+        ended: ' is over',
+        stopped: ' was ended early',
+        failed: ' could not do something',
+      }[e.step] || ' ' + e.step;
+      parts = ['\u201c' + e.name + '\u201d' + said];
+      if (e.character) parts.push(who(e.character));
+      if (e.account && e.character) parts.push(' (account ' + e.account + ')');
+      if (e.detail) parts.push(': ' + e.detail);
+      break;
+    }
+    case 'chat_game_changed':
+      kind = 'staff'; tag = ['game', 'warn'];
+      parts = [who(e.by), ' ' + e.change + ' the chat game \u201c' + e.name + '\u201d'];
       break;
     case 'rankings_reset':
       kind = 'staff'; tag = ['ranks', 'warn'];
@@ -3763,6 +3949,7 @@ LOG_KINDS.forEach((k) => {
 });
 segment('gamelog-kinds', 'kind', state.logKind, (v) => { state.logKind = v; });
 $('gamelog-csv').addEventListener('click', gamelogCsv);
+['trivia', 'number', 'lottery'].forEach((k) => $('new-' + k).addEventListener('click', () => chatGameDialog(k)));
 let typing = null;
 ['characters-find-name', 'guilds-find-name', 'gamelog-character', 'gamelog-account', 'gamelog-q'].forEach((id) => {
   $(id).addEventListener('input', () => {

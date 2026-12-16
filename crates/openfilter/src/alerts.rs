@@ -24,7 +24,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::broadcast::Receiver;
 
 /// Every kind of event there is, by the name the API gives it.
-pub const KNOWN_EVENTS: [&str; 34] = [
+pub const KNOWN_EVENTS: [&str; 36] = [
     "session_opened",
     "session_closed",
     "rejected",
@@ -58,6 +58,8 @@ pub const KNOWN_EVENTS: [&str; 34] = [
     "silk_per_hour",
     "rankings_reset",
     "handout",
+    "chat_game",
+    "chat_game_changed",
     "server_control",
 ];
 
@@ -630,6 +632,30 @@ pub fn sentence(e: &Value) -> String {
                 Some(f) if !f.is_empty() => format!(", {} could not", f.len()),
                 _ => String::new(),
             }
+        ),
+        "chat_game" => format!(
+            "{} {}{}{}",
+            s(&e["name"]),
+            match s(&e["step"]).as_str() {
+                "won" => "was won".to_string(),
+                "drawn" => "drew a winner".to_string(),
+                "unanswered" => "had a round nobody won".to_string(),
+                step => step.to_string(),
+            },
+            match e["character"].as_str() {
+                Some(c) => format!(": {c}"),
+                None => String::new(),
+            },
+            match e["detail"].as_str() {
+                Some(detail) => format!(" ({detail})"),
+                None => String::new(),
+            }
+        ),
+        "chat_game_changed" => format!(
+            "{} {} the chat game {}",
+            s(&e["by"]),
+            s(&e["change"]),
+            s(&e["name"])
         ),
         "rankings_reset" => format!(
             "{} started the rankings over ({} characters were counted)",

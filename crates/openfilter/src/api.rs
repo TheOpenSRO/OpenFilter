@@ -120,6 +120,7 @@ pub struct Admin {
     rewarder: Arc<crate::rewards::Rewarder>,
     ranker: Arc<crate::rankings::Ranker>,
     gamelog: Arc<crate::gamelog::GameLog>,
+    games: Arc<crate::chatgames::Host>,
 }
 
 /// What runs beside the API and is managed through it.
@@ -134,6 +135,8 @@ pub struct Workers {
     pub ranker: Arc<crate::rankings::Ranker>,
     /// The game log.
     pub gamelog: Arc<crate::gamelog::GameLog>,
+    /// The chat games.
+    pub games: Arc<crate::chatgames::Host>,
 }
 
 fn sha256(bytes: &[u8]) -> [u8; 32] {
@@ -211,6 +214,7 @@ impl Admin {
             rewarder: workers.rewarder,
             ranker: workers.ranker,
             gamelog: workers.gamelog,
+            games: workers.games,
         })
     }
 
@@ -307,6 +311,13 @@ impl Admin {
             .route("/uniques", get(uniques))
             .route("/gamelog", get(gamelog))
             .route("/handout", post(handout))
+            .route("/chatgames", get(chatgames_list).post(chatgame_add))
+            .route("/chatgames/stop", post(chatgame_stop))
+            .route(
+                "/chatgames/{id}",
+                put(chatgame_replace).delete(chatgame_remove),
+            )
+            .route("/chatgames/{id}/start", post(chatgame_start))
             .route("/automations", get(automations_list).post(automation_add))
             .route(
                 "/automations/{id}",
@@ -1319,6 +1330,92 @@ async fn automation_remove(
     }
 }
 
+async fn chatgames_list(State(admin): State<Arc<Admin>>) -> Response {
+    Json(admin.games.list()).into_response()
+}
+
+async fn chatgame_add(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    body: Result<Json<openfilter_core::chatgame::Game>, JsonRejection>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    let Json(game) = match body {
+        Ok(body) => body,
+        Err(e) => return error(e.status(), &e.body_text()),
+    };
+    match admin.games.add(game, &identity.name) {
+        Ok(entry) => (StatusCode::CREATED, Json(json!({ "game": entry }))).into_response(),
+        Err(why) => error(StatusCode::UNPROCESSABLE_ENTITY, &why),
+    }
+}
+
+async fn chatgame_replace(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    Path(id): Path<u64>,
+    body: Result<Json<openfilter_core::chatgame::Game>, JsonRejection>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    let Json(game) = match body {
+        Ok(body) => body,
+        Err(e) => return error(e.status(), &e.body_text()),
+    };
+    match admin.games.replace(id, game, &identity.name) {
+        Ok(Some(entry)) => Json(json!({ "game": entry })).into_response(),
+        Ok(None) => error(StatusCode::NOT_FOUND, "there is no such game"),
+        Err(why) => error(StatusCode::UNPROCESSABLE_ENTITY, &why),
+    }
+}
+
+async fn chatgame_remove(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    Path(id): Path<u64>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    match admin.games.remove(id, &identity.name) {
+        Some(entry) => Json(json!({ "removed": entry })).into_response(),
+        None => error(StatusCode::NOT_FOUND, "there is no such game"),
+    }
+}
+
+async fn chatgame_start(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    Path(id): Path<u64>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    if !admin.games.has(id) {
+        return error(StatusCode::NOT_FOUND, "there is no such game");
+    }
+    match admin.games.start(id, &identity.name).await {
+        Ok(playing) => Json(json!({ "playing": playing })).into_response(),
+        Err(why) => error(StatusCode::CONFLICT, &why),
+    }
+}
+
+async fn chatgame_stop(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    match admin.games.stop(&identity.name).await {
+        Ok(()) => Json(json!({ "stopped": true })).into_response(),
+        Err(why) => error(StatusCode::CONFLICT, &why),
+    }
+}
+
 /// One metric in Prometheus' text format.
 fn metric(out: &mut String, name: &str, kind: &str, help: &str, samples: &[(String, u64)]) {
     out.push_str(&format!("# HELP openfilter_{name} {help}\n"));
@@ -2030,11 +2127,18 @@ role = "read"
         let control = config.control().ok().flatten();
         let rewarder =
             crate::rewards::Rewarder::new(Arc::clone(&hub), control.clone(), Default::default());
+        let games = crate::chatgames::Host::load(
+            Some(dir.join("chatgames.json")),
+            Arc::clone(&hub),
+            control.clone(),
+        )
+        .unwrap();
         let scheduler = crate::schedule::Scheduler::load(
             Some(dir.join("schedule.json")),
             Arc::clone(&hub),
             control.clone(),
             Arc::clone(&rewarder),
+            Arc::clone(&games),
         )
         .unwrap();
         let automator = crate::automations::Automator::load(
@@ -2056,6 +2160,7 @@ role = "read"
                 rewarder,
                 ranker: crate::rankings::Ranker::load(None, Arc::clone(&hub)).unwrap(),
                 gamelog: crate::gamelog::GameLog::new(Some(dir.join("gamelog")), 30, 64),
+                games,
             },
         );
         Rig {
@@ -2693,6 +2798,129 @@ role = "read"
         rig.admin.scheduler.tick().await;
         let again = seen.lock().unwrap().len();
         assert_eq!(again, sent.len());
+    }
+
+    #[tokio::test]
+    async fn a_chat_game_is_made_played_won_and_paid_once() {
+        let (addr, seen) = control_stand_in().await;
+        let rig = rig_with(
+            "chatgame",
+            &format!("[control]\nurl = \"http://{addr}\"\ntoken_file = \"control-token.txt\"\n"),
+        );
+        std::fs::write(rig.dir.join("control-token.txt"), "filter-control-secret\n").unwrap();
+        let send = |method: Method, path: &'static str, token, body: Option<&'static str>| Call {
+            method,
+            path,
+            from: "127.0.0.1",
+            token: Some(token),
+            body,
+        };
+        let game = r#"{"name": "Lucky number", "seconds": 60,
+            "prize": {"silk": {"amount": 15, "balance": "gift"}},
+            "game": {"kind": "number", "min": 1, "max": 9}}"#;
+        let (status, _, _) = call(
+            &rig,
+            send(Method::POST, "/api/v1/chatgames", READER, Some(game)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _, body) = call(
+            &rig,
+            send(Method::POST, "/api/v1/chatgames", ADMIN, Some(game)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(body["game"]["id"], 1);
+        let (status, _, _) = call(
+            &rig,
+            send(
+                Method::POST,
+                "/api/v1/chatgames",
+                ADMIN,
+                Some(r#"{"name": "x", "game": {"kind": "dice"}}"#),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        let (status, _, _) = call(
+            &rig,
+            send(Method::POST, "/api/v1/chatgames/9/start", ADMIN, None),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let (status, _, body) = call(
+            &rig,
+            send(Method::POST, "/api/v1/chatgames/1/start", ADMIN, None),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let answer = body["playing"]["answer"].as_str().unwrap().to_string();
+        let (status, _, _) = call(
+            &rig,
+            send(Method::POST, "/api/v1/chatgames/1/start", ADMIN, None),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "one game at a time");
+
+        let line = |character: &str, text: &str| openfilter_proxy::ChatEntry {
+            seq: 0,
+            unix: 0,
+            session: 1,
+            ip: "198.51.100.1".parse().unwrap(),
+            account: Some("alice".into()),
+            character: Some(character.into()),
+            channel: openfilter_core::chat::Channel::All,
+            target: String::new(),
+            text: text.into(),
+            refused: None,
+            device: None,
+        };
+        let wrong = if answer == "1" { "2" } else { "1" };
+        rig.admin.games.heard(&line("Aria", wrong)).await;
+        rig.admin.games.heard(&line("Aria", &answer)).await;
+        rig.admin.games.heard(&line("Aria", &answer)).await;
+        let sent = seen.lock().unwrap().clone();
+        let grants: Vec<&String> = sent
+            .iter()
+            .filter(|r| r.starts_with("POST /v1/silk "))
+            .collect();
+        assert_eq!(grants.len(), 1, "{sent:?}");
+        assert!(
+            grants[0].contains(r#""request_id":"of-game-"#),
+            "{}",
+            grants[0]
+        );
+        assert!(grants[0].contains(r#""amount":15"#), "{}", grants[0]);
+        let notices = sent
+            .iter()
+            .filter(|r| r.starts_with("POST /v1/notice "))
+            .count();
+        assert!(notices >= 3, "the question, the winner, the end: {sent:?}");
+
+        let events = serde_json::to_value(rig.hub.recent_events(20)).unwrap();
+        let won = events
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["type"] == "chat_game" && e["step"] == "won")
+            .unwrap();
+        assert_eq!(won["character"], "Aria");
+        let (_, _, list) = call(&rig, get_as("/api/v1/chatgames", READER)).await;
+        assert_eq!(list["playing"]["over"], true, "{list}");
+        assert_eq!(list["playing"]["winners"][0]["character"], "Aria");
+        let (status, _, _) = call(
+            &rig,
+            send(Method::POST, "/api/v1/chatgames/stop", ADMIN, None),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "it is over already");
+        let (status, _, _) = call(
+            &rig,
+            send(Method::DELETE, "/api/v1/chatgames/1", ADMIN, None),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
     }
 
     #[tokio::test]

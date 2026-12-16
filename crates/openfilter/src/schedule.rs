@@ -17,6 +17,7 @@ use openfilter_core::schedule::{Action, Entry, Plan, Schedule, Step, StepKind};
 use openfilter_proxy::Hub;
 use serde_json::{json, Map, Value};
 
+use crate::chatgames::Host;
 use crate::control::Control;
 use crate::rewards::Rewarder;
 
@@ -40,6 +41,7 @@ pub struct Scheduler {
     hub: Arc<Hub>,
     control: Option<Control>,
     rewarder: Arc<Rewarder>,
+    games: Arc<Host>,
 }
 
 impl Scheduler {
@@ -51,6 +53,7 @@ impl Scheduler {
         hub: Arc<Hub>,
         control: Option<Control>,
         rewarder: Arc<Rewarder>,
+        games: Arc<Host>,
     ) -> Result<Arc<Scheduler>, String> {
         let schedule = match &path {
             Some(path) => openfilter_proxy::load_value::<Schedule>(path)
@@ -64,6 +67,7 @@ impl Scheduler {
             hub,
             control,
             rewarder,
+            games,
         }))
     }
 
@@ -93,15 +97,23 @@ impl Scheduler {
     pub fn add(&self, plan: Plan, by: &str) -> Result<Entry, String> {
         let needs_server = matches!(
             plan.action,
-            Action::Settings { .. } | Action::Notice | Action::Handout { .. }
+            Action::Settings { .. }
+                | Action::Notice
+                | Action::Handout { .. }
+                | Action::ChatGame { .. }
         ) || plan.warn_text.is_some()
             || plan.start_text.is_some()
             || plan.end_text.is_some();
         if needs_server && self.control.is_none() {
             return Err(
-                "rules, notices and hand-outs go through the game server's control API, which is not set up ([control])"
+                "rules, notices, hand-outs and chat games go through the game server's control API, which is not set up ([control])"
                     .to_string(),
             );
+        }
+        if let Action::ChatGame { game } = plan.action {
+            if !self.games.has(game) {
+                return Err(format!("there is no chat game {game}"));
+            }
         }
         let entry = {
             let mut schedule = self.lock();
@@ -296,6 +308,10 @@ impl Scheduler {
                 detail = Some(handout_detail(&done));
                 Value::Null
             }
+            Action::ChatGame { game } => {
+                self.games.start(*game, &Self::by(entry)).await?;
+                Value::Null
+            }
         };
         if !matches!(entry.plan.action, Action::Maintenance { .. }) {
             if let Some(text) = &entry.plan.start_text {
@@ -326,7 +342,7 @@ impl Scheduler {
                     self.hub.set_maintenance(false, "", &Self::by(entry), false);
                 }
             }
-            Action::Notice | Action::Handout { .. } => {}
+            Action::Notice | Action::Handout { .. } | Action::ChatGame { .. } => {}
         }
         if let Some(text) = &entry.plan.end_text {
             if let Err(why) = self.notice(entry, text).await {

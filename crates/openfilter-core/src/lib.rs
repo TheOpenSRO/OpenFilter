@@ -33,6 +33,7 @@ pub mod accounts;
 pub mod automation;
 pub mod bucket;
 pub mod chat;
+pub mod chatgame;
 pub mod event;
 pub mod gamelog;
 pub mod gate;

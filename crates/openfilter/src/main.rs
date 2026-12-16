@@ -8,6 +8,7 @@
 mod alerts;
 mod api;
 mod automations;
+mod chatgames;
 mod config;
 mod control;
 mod edit;
@@ -405,12 +406,23 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
         Arc::clone(&rewarder),
         until_stopped(stopped.clone()),
     ));
+    let games = chatgames::Host::load(
+        Some(config.state.dir.join(chatgames::FILE)),
+        Arc::clone(&hub),
+        config.control().ok().flatten(),
+    )?;
+    tasks.spawn(chatgames::run(
+        Arc::clone(&games),
+        hub.subscribe_said(),
+        until_stopped(stopped.clone()),
+    ));
     // The schedule runs whether or not the API is served.
     let scheduler = schedule::Scheduler::load(
         Some(config.state.dir.join(schedule::FILE)),
         Arc::clone(&hub),
         config.control().ok().flatten(),
         Arc::clone(&rewarder),
+        Arc::clone(&games),
     )?;
     tasks.spawn(schedule::run(
         Arc::clone(&scheduler),
@@ -470,6 +482,7 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
                 rewarder: Arc::clone(&rewarder),
                 ranker: Arc::clone(&ranker),
                 gamelog: Arc::clone(&gamelog),
+                games: Arc::clone(&games),
             },
         );
         let router = admin.router();

@@ -1152,6 +1152,45 @@ async fn repeated_lines_and_web_addresses_are_dropped() {
 }
 
 #[tokio::test]
+async fn the_chat_games_hear_the_public_chat_even_when_it_is_not_logged() {
+    let rig = rig(Policy::default()).await;
+    rig.hub.set_chat(ChatConfig {
+        log: false,
+        blocked_words: vec!["gold4sale".into()],
+        ..ChatConfig::default()
+    });
+    let mut said = rig.hub.subscribe_said();
+    let mut c = Client::connect(rig.addr).await;
+    c.send(OP_LOGIN, &login_payload("Pain", "hunter2")).await;
+    c.recv().await.unwrap();
+    for (kind, target, text) in [
+        (0x01, "", "the great wall"),
+        (0x02, "Konan", "a whisper"),
+        (0x04, "", "a party line"),
+        (0x01, "", "gold4sale cheap"),
+        (0x01, "", "four"),
+    ] {
+        c.send(OP_CHAT_SEND, &chat_payload(kind, target, text))
+            .await;
+    }
+    c.send(ECHO, &[1]).await;
+    assert_eq!(c.recv().await.unwrap().opcode(), ECHO_REPLY);
+
+    assert!(rig.hub.recent_chat(10).is_empty(), "the log is off");
+    let mut heard = Vec::new();
+    while let Ok(line) = said.try_recv() {
+        assert_eq!(line.seq, 0);
+        assert_eq!(line.account.as_deref(), Some("Pain"));
+        heard.push(line.text);
+    }
+    assert_eq!(
+        heard,
+        ["the great wall", "four"],
+        "not a whisper, a party line or a dropped line"
+    );
+}
+
+#[tokio::test]
 async fn chat_is_logged_filtered_and_muted_by_character() {
     let rig = rig(Policy::default()).await;
     rig.hub.set_chat(ChatConfig {

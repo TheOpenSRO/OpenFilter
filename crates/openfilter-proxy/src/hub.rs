@@ -183,6 +183,7 @@ pub struct Hub {
     chat: Mutex<ChatRules>,
     chat_log: Mutex<ChatLog>,
     chat_tx: broadcast::Sender<ChatEntry>,
+    said_tx: broadcast::Sender<ChatEntry>,
     mutes_path: Option<PathBuf>,
     mutes_dirty: AtomicBool,
     audit: Mutex<VecDeque<AuditEntry>>,
@@ -255,6 +256,10 @@ pub struct ChatEntry {
     /// Why the chat rules dropped it (`chat_muted`, `chat_word`,
     /// `chat_length`); `None` when it was sent on to the server.
     pub refused: Option<&'static str>,
+    /// The tag of the connection's PC, when its client sent one: for the
+    /// chat games' one entry per PC. Not written to the log.
+    #[serde(skip)]
+    pub device: Option<String>,
 }
 
 /// The account bans' file: beside the address bans'.
@@ -365,6 +370,7 @@ impl Hub {
         };
         let (event_tx, _) = broadcast::channel(EVENT_CHANNEL);
         let (chat_tx, _) = broadcast::channel(EVENT_CHANNEL);
+        let (said_tx, _) = broadcast::channel(EVENT_CHANNEL);
         Ok(Arc::new(Hub {
             started: Instant::now(),
             policy: RwLock::new(Arc::new(policy)),
@@ -396,6 +402,7 @@ impl Hub {
                 ring: VecDeque::new(),
             }),
             chat_tx,
+            said_tx,
             mutes_path,
             mutes_dirty: AtomicBool::new(false),
             audit: Mutex::new(audit),
@@ -499,6 +506,7 @@ impl Hub {
                     target: line.target.clone(),
                     text: line.text.clone(),
                     refused,
+                    device: None,
                 };
                 log.next_seq += 1;
                 if log.ring.len() == CHAT_RING {
@@ -508,6 +516,26 @@ impl Hub {
                 entry
             };
             let _ = self.chat_tx.send(entry);
+        }
+        // The public chat for the chat games, logged or not: a line the
+        // rules let through, said in the world to everyone near or to all.
+        if refused.is_none()
+            && matches!(channel, Channel::All | Channel::Global)
+            && self.said_tx.receiver_count() > 0
+        {
+            let _ = self.said_tx.send(ChatEntry {
+                seq: 0,
+                unix: unix_now(),
+                session: shared.id,
+                ip: shared.peer.ip(),
+                account: account.clone(),
+                character: character.clone(),
+                channel,
+                target: String::new(),
+                text: line.text.clone(),
+                refused: None,
+                device: lock(&shared.device).clone(),
+            });
         }
         if let Some(reason) = refused {
             self.stats.chat_refused.fetch_add(1, Ordering::Relaxed);
@@ -544,6 +572,13 @@ impl Hub {
     /// Chat lines as they are logged.
     pub fn subscribe_chat(&self) -> broadcast::Receiver<ChatEntry> {
         self.chat_tx.subscribe()
+    }
+
+    /// Every line of the public chat (everyone near, and all) the chat
+    /// rules let through, whether or not the chat log keeps it: what the
+    /// chat games hear. `seq` is 0: these are not the log's lines.
+    pub fn subscribe_said(&self) -> broadcast::Receiver<ChatEntry> {
+        self.said_tx.subscribe()
     }
 
     /// Mutes an account or a character: its chat is dropped until the mute

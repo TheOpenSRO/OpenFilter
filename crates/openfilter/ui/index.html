@@ -38,6 +38,7 @@
       <button type="button" data-page="server">Game server</button>
       <button type="button" data-page="schedule">Schedule</button>
       <button type="button" data-page="automations">Automations</button>
+      <button type="button" data-page="chatgames">Chat games</button>
       <button type="button" data-page="traffic">Traffic</button>
       <button type="button" data-page="packs">Client packs</button>
       <button type="button" data-page="settings">Settings</button>
@@ -263,6 +264,16 @@
       </div>
       <div id="activity" class="feed"></div>
       <p class="dim">The most recent 2,000 events are kept in memory. Set <code>events_file</code> under <code>[log]</code> to keep all of them on disk.</p>
+    </section>
+
+    <section id="page-chatgames" class="page" hidden>
+      <div class="toolbar">
+        <button id="new-trivia" type="button" class="primary admin-only">New trivia</button>
+        <button id="new-number" type="button" class="admin-only">New number game</button>
+        <button id="new-lottery" type="button" class="admin-only">New lottery</button>
+      </div>
+      <p class="dim">Games played in the game&rsquo;s chat: trivia, guess the number, a lottery. The filter asks by notice, hears the answers in the public chat (everyone near, or all) and gives the prize itself. One game at a time; start one here or plan it on the Schedule.</p>
+      <div id="chatgames"></div>
     </section>
 
     <section id="page-gamelog" class="page" hidden>

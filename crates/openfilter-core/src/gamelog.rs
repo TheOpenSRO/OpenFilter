@@ -24,13 +24,14 @@ pub const LIMIT_DEFAULT: usize = 100;
 pub const TEXT_MAX: usize = 128;
 
 /// The event types the game log keeps.
-pub const KEPT: [&str; 6] = [
+pub const KEPT: [&str; 7] = [
     "game",
     "server",
     "gm_command",
     "character_entered",
     "handout",
     "silk_per_hour",
+    "chat_game",
 ];
 
 /// Whether events of type `kind` (as `/events` names it) go in the log.

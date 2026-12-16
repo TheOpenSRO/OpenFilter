@@ -392,6 +392,37 @@ pub enum Event {
         /// Those it could not be given to, each with why (at most 10).
         failed: Vec<String>,
     },
+    /// A chat game did something: `started`, `won` (a round), `unanswered`
+    /// (a round nobody won), `drawn` (a lottery winner), `ended`,
+    /// `stopped`, or `failed` (a prize or a notice the game server did not
+    /// take).
+    ChatGame {
+        /// The game's number.
+        id: u64,
+        /// Its name.
+        name: String,
+        /// `trivia`, `number` or `lottery`.
+        kind: &'static str,
+        /// What happened.
+        step: &'static str,
+        /// The winner's character, when one won.
+        character: Option<String>,
+        /// The winner's account.
+        account: Option<String>,
+        /// More, in words.
+        detail: Option<String>,
+    },
+    /// An operator made, changed, removed, started or stopped a chat game.
+    ChatGameChanged {
+        /// Who.
+        by: String,
+        /// `added`, `changed`, `removed`, `started` or `stopped`.
+        change: &'static str,
+        /// The game's number.
+        id: u64,
+        /// Its name.
+        name: String,
+    },
     /// An operator started the rankings over.
     RankingsReset {
         /// Who.
@@ -445,6 +476,7 @@ impl Event {
             | Event::ScheduleChanged { by, .. }
             | Event::AutomationChanged { by, .. }
             | Event::RankingsReset { by, .. }
+            | Event::ChatGameChanged { by, .. }
             | Event::Handout { by, .. }
             | Event::ServerControl { by, .. } => by,
             _ => return None,

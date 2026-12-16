@@ -75,6 +75,12 @@ pub enum Action {
         /// has its own. It is never a dry run.
         handout: Handout,
     },
+    /// Starts a chat game (`openfilter_core::chatgame`) from the list, by
+    /// its number. It ends by itself.
+    ChatGame {
+        /// The game's number.
+        game: u64,
+    },
 }
 
 impl Action {
@@ -85,6 +91,7 @@ impl Action {
             Action::Maintenance { .. } => "maintenance",
             Action::Notice => "notice",
             Action::Handout { .. } => "handout",
+            Action::ChatGame { .. } => "chat_game",
         }
     }
 }
@@ -188,6 +195,14 @@ impl Plan {
                 let mut check = handout.clone();
                 check.request_id = "plan".to_string();
                 check.validate().map_err(|e| format!("handout: {e}"))?;
+            }
+            Action::ChatGame { game } => {
+                if self.duration_secs.is_some() {
+                    return Err("a chat game has no length: it ends by itself".to_string());
+                }
+                if *game == 0 {
+                    return Err("game: a chat game's number".to_string());
+                }
             }
         }
         if let Some(d) = self.duration_secs {
@@ -819,6 +834,17 @@ mod tests {
         assert_eq!(start[0].entry.next_unix, Some(T0 + HOUR));
         assert!(s.entries()[0].running.is_none());
         assert_eq!(s.entries()[0].next_unix, Some(T0 + HOUR + 7 * DAY));
+        let game: Plan = serde_json::from_value(json!({
+            "name": "Evening trivia",
+            "action": {"kind": "chat_game", "game": 3},
+            "start_unix": T0,
+        }))
+        .unwrap();
+        assert_eq!(game.validate(), Ok(()));
+        assert_eq!(game.action.kind(), "chat_game");
+        let mut long = game.clone();
+        long.duration_secs = Some(600);
+        assert!(long.validate().unwrap_err().contains("no length"));
         // From JSON, as the panel sends it.
         let sent: Plan = serde_json::from_value(json!({
             "name": "Prize",

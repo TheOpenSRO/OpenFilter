@@ -311,6 +311,22 @@ what an automation did. All of them together act at most 30 times a minute,
 so one written wrong cannot ban everybody. What they do is in the audit trail
 under their name. **Pause** keeps a rule without it acting.
 
+### Chat games
+
+Trivia, guess the number and a lottery, played in the game's chat. Make a
+game once (**New trivia**, **New number game**, **New lottery**), then
+**Start** it, or **Plan…** it on the Schedule, every evening at 20:00 for
+instance. The filter asks by notice and listens to what players say to
+everyone near or to all; the first right answer wins the round. A lottery
+takes one entry per account and per PC, and draws its winners when entries
+close. Prizes (silk, an item, or nothing) are given by the filter at once,
+never twice. While a game runs this page shows the question, the answer
+(only you see it), the time left and the winners; **End now** stops it.
+
+Trivia questions are typed one a line, the question, then `|` and the
+answers taken: `The capital of the east? | Jangan | Chang'an`. Case, spaces
+and punctuation do not matter.
+
 ### Traffic
 
 Every kind of message seen since the filter started, by name, busiest first,
@@ -413,6 +429,7 @@ In the folder named by `[state] dir`:
 | `players.json` | each account's addresses, PCs and characters, for `remember_days` |
 | `automations.json` | the automations, and how often each has fired |
 | `schedule.json` | the Schedule's plans, and what a running one is to put back |
+| `chatgames.json` | the Chat games operators made (not a game being played) |
 | `gamelog/YYYY-MM-DD.jsonl` | the Game log, a file a UTC day, deleted after `[log] game_days` |
 
 Back the folder up with the configuration file. The session list, the

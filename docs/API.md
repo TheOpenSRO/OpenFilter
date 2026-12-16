@@ -344,9 +344,13 @@ time is up:
   one. The `scheduled` event of the start says what was given, e.g.
   `"25 silk given to 40, 2 could not get it"`, and a `handout` event by
   `schedule: <name>` follows as for one from the panel.
-- `settings`, `notice` and `handout` plans, and any plan with a text, go
-  through the game server's control API: without `[control]` they are refused
-  with `422`.
+- `chat_game` (`{"kind": "chat_game", "game": 3}`) starts a chat game from
+  `/chatgames` by its number; no `duration_secs`, it ends by itself. A game
+  that is not there is refused with `422`; one removed later fails when its
+  time comes, as does one that finds another game being played.
+- `settings`, `notice`, `handout` and `chat_game` plans, and any plan with a
+  text, go through the game server's control API: without `[control]` they
+  are refused with `422`.
 - At the start a `settings` plan reads the rules it is about to change and
   keeps what they were; at the end it puts them back. A rule that had no
   override gets its override taken away again. Maintenance started by a plan
@@ -440,6 +444,52 @@ given. Otherwise `{"what", "given", "already", "failures", "failed",
 "accounts"}`, and a `handout` event (`by`, `what`, `given`, `already`,
 `accounts`, `failed`). At most 5,000 players a hand-out (a starting point,
 not measured). `503` when the game server cannot be asked.
+
+### `/chatgames`: trivia, guess the number, a lottery
+
+BUILT. Games played in the game's public chat. The filter asks by notice
+(`POST /v1/notice`), hears the answers in what players say to everyone near
+or to all (whether or not the chat log keeps it; never whispers, party,
+guild or union lines, never a line the chat rules dropped), and gives the
+prize through the control API: silk to the winner's account, an item into
+the winning character's bag, each under `request_id` `of-game-<play>-<n>`,
+so a prize is given once however often it is asked.
+
+```json
+{"name": "Evening trivia", "seconds": 45,
+ "prize": {"silk": {"amount": 20, "balance": "gift"}},
+ "game": {"kind": "trivia", "rounds": 5, "questions": [
+   {"q": "The capital of the east?", "a": ["Jangan", "Chang'an"]}]}}
+```
+
+- `game.kind`: `trivia` (`questions`, 1 to 500, each with 1 to 8 answers;
+  `rounds` of them asked, drawn at random, none twice), `number` (`min`,
+  `max` up to 1,000,000, `rounds`: a number drawn each round) or `lottery`
+  (`word` to type to enter, `winners` 1 to 50, drawn at random when entries
+  close; each account and each PC, or address without one, enters once).
+- `seconds` (10 to 3600, default 60): a round, or how long a lottery takes
+  entries. Between rounds there is a pause of 5 seconds.
+- `prize`: `silk` (`amount`, `balance`) or `item` (`item`, `count`, `plus`),
+  as `/handout` takes them, or `{}` for none.
+- An answer is compared plainly: case, spaces and punctuation do not count,
+  so `chang an` answers `Chang'an`. The first right answer of a round wins it;
+  one character may win several rounds.
+
+`GET /chatgames` answers `{"games": [{"id", "game", "by", "created_unix"}],
+"playing": {...} | null, "control": bool}`. `playing` is the game being
+played, or the last one (`over: true`): `name`, `kind`, `round`, `rounds`,
+`ends_unix`, `pause`, `asked`, `answer` (for operators: players are not told
+before the round ends), `entrants`, `winners`. Admins: `POST /chatgames`
+(`201`), `PUT /chatgames/{id}`, `DELETE /chatgames/{id}`,
+`POST /chatgames/{id}/start` (`409` while another is played or without
+`[control]`), `POST /chatgames/stop` (`409` when none is). At most 50 games.
+A game being played is not kept across a restart.
+
+Events: `chat_game` (`id`, `name`, `kind`, `step`: `started`, `won`,
+`unanswered`, `drawn`, `ended`, `stopped` or `failed`, with the winner's
+`character` and `account` and a `detail`) and `chat_game_changed` (`by`,
+`change`, `id`, `name`; in the audit trail). The game log keeps `chat_game`.
+OPEN: whether staff accounts should be kept from winning.
 
 ### `/automations`: when this happens, do that
 
@@ -600,7 +650,8 @@ or removed one: `by`, `change`, `id`, `name`), `automation` and
 `automation_changed` (see `/automations`), `silk_per_hour` (a round of
 payments: `accounts` paid, at most 100 named, `paid` counting them all,
 `amount`, `balance`, and `failed`, each with why), `rankings_reset` (`by`,
-`characters`: how many were counted), `handout` (see `/handout`). `seq` rises by one
+`characters`: how many were counted), `handout` (see `/handout`),
+`chat_game` and `chat_game_changed` (see `/chatgames`). `seq` rises by one
 per event; pass the last one seen as `after` to continue. The history keeps the
 most recent 2,000. An event never carries a password or a token, and no payload but one: the
 line of a `gm_command`.
