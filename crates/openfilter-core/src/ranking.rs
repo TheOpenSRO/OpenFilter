@@ -140,6 +140,11 @@ pub struct Unique {
     pub zone: String,
     /// Its region there (0 in a dungeon or instance).
     pub region: u64,
+    /// Where it last appeared or died as the server's region-local point
+    /// (`{"region", "x", "y", "z"}`, OpenSRO round 927's `local`), which its
+    /// character write takes back as a position; `None` when the server
+    /// does not send it.
+    pub local: Option<Value>,
     /// When it last appeared, in Unix seconds; 0 when not seen.
     pub spawned_unix: u64,
     /// When it last died, in Unix seconds; 0 when not seen.
@@ -170,6 +175,21 @@ pub struct Rankings {
     /// Kept when the counts start over: they are the game's state, not a
     /// score.
     uniques: BTreeMap<String, Unique>,
+}
+
+/// A region-local point as the server wrote it, kept only when it is one:
+/// an object of `region`, `x`, `z` and perhaps `y`, each a number.
+fn local_point(value: &Value) -> Option<Value> {
+    let point = value.as_object()?;
+    let number = |k: &str| point.get(k).filter(|v| v.is_number()).cloned();
+    let mut kept = serde_json::Map::new();
+    for k in ["region", "x", "z"] {
+        kept.insert(k.to_string(), number(k)?);
+    }
+    if let Some(y) = number("y") {
+        kept.insert("y".to_string(), y);
+    }
+    Some(Value::Object(kept))
 }
 
 fn text(value: Option<&Value>, most: usize) -> Option<String> {
@@ -251,6 +271,7 @@ impl Rankings {
             u.zone = zone;
         }
         u.region = whole(fields.get("region")).unwrap_or(0);
+        u.local = fields.get("local").and_then(local_point);
         if spawned {
             u.spawns += 1;
             u.spawned_unix = now;
@@ -599,7 +620,21 @@ mod tests {
                 .clone()
         };
         assert_eq!(tiger(&r).alive, [11]);
-        assert_eq!((tiger(&r).spawns, tiger(&r).spawned_unix), (2, 150));
+        assert_eq!(tiger(&r).local, None);
+        let mut placed = spawn(11, "MOB_T", "Tiger Girl");
+        placed.insert(
+            "local".into(),
+            json!({"region": 24998, "x": 960.5, "y": 12, "z": 100, "extra": "dropped"}),
+        );
+        r.count("unique_spawned", "nest", &placed, 150);
+        assert_eq!(
+            tiger(&r).local,
+            Some(json!({"region": 24998, "x": 960.5, "y": 12, "z": 100}))
+        );
+        placed.insert("local".into(), json!({"region": 24998, "x": "960"}));
+        r.count("unique_spawned", "nest", &placed, 150);
+        assert_eq!(tiger(&r).local, None, "a point that is not one is not kept");
+        assert_eq!((tiger(&r).spawns, tiger(&r).spawned_unix), (4, 150));
 
         let killed = fields(
             json!({"monster": {"id": 11, "code": "MOB_T", "name": "Tiger Girl"}, "zone": "jangan", "region": 24999,

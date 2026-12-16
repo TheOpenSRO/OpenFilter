@@ -401,6 +401,7 @@ count over and records `rankings_reset`.
 `GET /uniques` follows each unique monster by its code name from
 `unique_spawned` and `unique_killed`: `{"uniques": [{"code", "name", "alive"
 (the world ids standing, as far as the feed has told), "zone", "region",
+"local" (the region-local point the server sent, OpenSRO round 927, or null),
 "spawned_unix", "killed_unix", "killer", "killer_account", "party_kill",
 "spawns", "kills"}]}`, those standing first. It is kept in the same file, for
 at most 2,000 monsters, and is not cleared when the rankings start over. A

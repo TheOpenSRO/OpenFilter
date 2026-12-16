@@ -1310,7 +1310,7 @@ const pages = {
     if (admin && c.online && can('message')) acts.appendChild(button('Message…', () => messageDialog([c.name])));
     if (admin && can('characters.write')) {
       acts.appendChild(button('Change…', () => characterDialog(c)));
-      acts.appendChild(button('To town', () => townDialog(c)));
+      acts.appendChild(button('Move…', () => moveDialog(c.name, c.online)));
     }
     if (admin) acts.appendChild(button('Mute…', () => muteDialog('character', c.name)));
     head.appendChild(acts);
@@ -1442,7 +1442,21 @@ const pages = {
         },
         { label: 'Appeared', get: (u) => u.spawns, cls: 'num' },
         { label: 'Killed', get: (u) => u.kills, cls: 'num' },
-      ], got.uniques));
+      ], got.uniques, {
+        acts: role === 'admin' && can('characters.write') ? (u, td) => {
+          if (!u.local) return;
+          td.appendChild(button('Send someone…', () => ask({
+            title: 'Send a character to ' + (u.name || u.code),
+            text: 'To where it ' + (u.alive.length ? 'stands' : 'last died') + ', in ' + zoneName(u.zone) + '.',
+            ok: 'Next',
+            fields: [{ name: 'character', label: 'Character', required: true, max: 64 }],
+            run: async (v) => {
+              const c = await api('/server/characters/' + encodeURIComponent(v.character));
+              setTimeout(() => moveDialog(c.name, c.online, u.code), 0);
+            },
+          }), 'small'));
+        } : null,
+      }));
       fill('rankings', box);
       return;
     }    const got = await api('/rankings?board=' + state.board + '&limit=100');
@@ -3136,14 +3150,47 @@ function characterDialog(c) {
   });
 }
 
-function townDialog(c) {
+// Moves a character: to its return point, to another character, or to a
+// unique monster. A place is the server's region-local point (OpenSRO round
+// 927's `local`), sent back as it came; a server without it offers only the
+// return point.
+async function moveDialog(name, online, to) {
   const id = requestId();
-  confirmThen('Send ' + c.name + ' to town?', c.online
-    ? 'It is taken to its return point at once, as a return scroll does.'
-    : 'It will be at its return point when it next enters.', 'Send',
-  async () => {
-    await api('/server/characters/' + encodeURIComponent(c.name), { method: 'PATCH', body: { position: 'town', request_id: id } });
-    toast(c.name + ' is in town.');
+  const uniques = can('characters.write')
+    ? ((await api('/uniques').catch((e) => { if (e.message === 'signed out') throw e; return { uniques: [] }; })).uniques || []).filter((u) => u.local)
+    : [];
+  const where = [['town', 'Its return point (as a return scroll)'], ['character', 'Where another character is']]
+    .concat(uniques.length ? [['unique', 'Where a unique is']] : []);
+  ask({
+    title: 'Move ' + name,
+    text: online ? 'It is taken there at once, as a teleport does.' : 'It will be there when it next enters.',
+    ok: 'Move',
+    fields: [
+      { name: 'where', label: 'To', value: to ? 'unique' : 'town', options: where },
+      { name: 'character', label: 'Character', max: 64, showIf: (v) => v.where === 'character' },
+      {
+        name: 'unique', label: 'Unique', showIf: (v) => v.where === 'unique', value: to || (uniques[0] && uniques[0].code),
+        options: uniques.map((u) => [u.code, (u.name || u.code) + (u.alive.length ? ' (standing, ' : ' (died ') + zoneName(u.zone) + ')']),
+      },
+    ],
+    run: async (v) => {
+      let position = 'town';
+      let there = 'its return point';
+      if (v.where === 'character') {
+        if (!v.character) throw new Error('Name the character.');
+        const other = await api('/server/characters/' + encodeURIComponent(v.character));
+        if (!other.local) throw new Error('The game server does not say where characters are in a form it takes back; it needs OpenSRO with round 927.');
+        position = other.local;
+        there = other.name;
+      } else if (v.where === 'unique') {
+        const u = uniques.find((x) => x.code === v.unique);
+        if (!u) throw new Error('Pick a unique.');
+        position = u.local;
+        there = u.name || u.code;
+      }
+      await api('/server/characters/' + encodeURIComponent(name), { method: 'PATCH', body: { position: position, request_id: id } });
+      toast(name + (online ? ' was moved to ' : ' will be at ') + there + '.');
+    },
   });
 }
 

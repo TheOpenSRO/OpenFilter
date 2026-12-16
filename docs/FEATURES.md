@@ -237,8 +237,8 @@ server or this filter (the events and the API); drawing it is the client's.
 | Highest character level | SERVER | `level_cap` |
 | Highest pet level, Chinese and European mastery level, grab pet inventory size, astral stone item levels, PK level minimum, job NPCs on or off, quest event messages | NEEDS OPENSRO | hook: settings |
 | A crash fix for null object instances | not needed | a fix for another server's bug, not OpenSRO's |
-| Instant changes to a character: items, gold, skill points, experience, stat points, level, send to town | BUILT | OpenSRO rounds 921 and 924 (`/v1/items`, `/v1/silk`, `PATCH /v1/characters/{name}`); the character page |
-| Instant changes to a character: hwan level, teleport to a place, reload, PvP state, buffs, berserk gauge, damage | NEEDS OPENSRO | hook: more fields on `PATCH /v1/characters/{name}`; a teleport by position waits for the reads to give region-local points (OPEN there) |
+| Instant changes to a character: items, gold, skill points, experience, stat points, level, send to town or to another character or a unique | BUILT | OpenSRO rounds 921 and 924 (`/v1/items`, `/v1/silk`, `PATCH /v1/characters/{name}`); the character page |
+| Instant changes to a character: hwan level, reload, PvP state, buffs, berserk gauge, damage | NEEDS OPENSRO | hook: more fields on `PATCH /v1/characters/{name}`; a move to another character or a unique needs OpenSRO round 927's region-local points (in progress there) |
 | Monsters spawned near players or at a position | NEEDS OPENSRO | hook: a spawn route |
 
 ## What is deliberately different

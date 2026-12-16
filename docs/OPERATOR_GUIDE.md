@@ -178,7 +178,9 @@ in the world sees it at once, and an offline one finds it when they enter.
 Each is in the audit trail and in Activity.
 
 - A character: **Change…** (level, experience, skill points, gold, stat
-  points) and **To town**.
+  points) and **Move…**: to its return point, or, with OpenSRO's round 927,
+  to where another character or a unique is. **Uniques now** has **Send
+  someone…** beside each unique the server has placed.
 - Storage, an account's or a guild's: **Put in…** an item or gold.
 - **Take…** beside an item in a bag, equipment or storage removes it, or part
   of a stack.
