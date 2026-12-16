@@ -156,6 +156,10 @@ pub struct Unique {
     pub killer_account: String,
     /// Whether the killer's party took the kill.
     pub party_kill: bool,
+    /// Whether a GM spawned it the last time it appeared. OpenSRO removes a
+    /// unique a GM spawns in a town at once, with no death in the feed, so
+    /// such a one may be shown standing when it is not.
+    pub by_gm: bool,
     /// How often it appeared.
     pub spawns: u64,
     /// How often it died.
@@ -251,7 +255,13 @@ impl Rankings {
     }
 
     /// Follows a unique monster that appeared (`spawned`) or died.
-    fn track(&mut self, fields: &BTreeMap<String, Value>, now: u64, spawned: bool) -> bool {
+    fn track(
+        &mut self,
+        fields: &BTreeMap<String, Value>,
+        now: u64,
+        spawned: bool,
+        by_gm: bool,
+    ) -> bool {
         let Some(monster) = fields.get("monster") else {
             return false;
         };
@@ -274,6 +284,7 @@ impl Rankings {
         u.local = fields.get("local").and_then(local_point);
         if spawned {
             u.spawns += 1;
+            u.by_gm = by_gm;
             u.spawned_unix = now;
             if let Some(id) = id {
                 if !u.alive.contains(&id) && u.alive.len() < ALIVE_MAX {
@@ -326,9 +337,9 @@ impl Rankings {
         now: u64,
     ) -> bool {
         match kind {
-            "unique_spawned" => self.track(fields, now, true),
+            "unique_spawned" => self.track(fields, now, true, code == "gm"),
             "unique_killed" => {
-                let tracked = self.track(fields, now, false);
+                let tracked = self.track(fields, now, false, false);
                 let tallied = code == "kill"
                     && self
                         .tally(fields.get("killer"), now)
@@ -621,6 +632,14 @@ mod tests {
         };
         assert_eq!(tiger(&r).alive, [11]);
         assert_eq!(tiger(&r).local, None);
+        assert!(!tiger(&r).by_gm);
+        r.count(
+            "unique_spawned",
+            "gm",
+            &spawn(11, "MOB_T", "Tiger Girl"),
+            120,
+        );
+        assert!(tiger(&r).by_gm);
         let mut placed = spawn(11, "MOB_T", "Tiger Girl");
         placed.insert(
             "local".into(),
@@ -634,7 +653,8 @@ mod tests {
         placed.insert("local".into(), json!({"region": 24998, "x": "960"}));
         r.count("unique_spawned", "nest", &placed, 150);
         assert_eq!(tiger(&r).local, None, "a point that is not one is not kept");
-        assert_eq!((tiger(&r).spawns, tiger(&r).spawned_unix), (4, 150));
+        assert_eq!((tiger(&r).spawns, tiger(&r).spawned_unix), (5, 150));
+        assert!(!tiger(&r).by_gm, "a nest's spawn after it");
 
         let killed = fields(
             json!({"monster": {"id": 11, "code": "MOB_T", "name": "Tiger Girl"}, "zone": "jangan", "region": 24999,

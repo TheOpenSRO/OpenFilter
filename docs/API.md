@@ -403,6 +403,7 @@ count over and records `rankings_reset`.
 (the world ids standing, as far as the feed has told), "zone", "region",
 "local" (the region-local point the server sent, OpenSRO round 927, or null),
 "spawned_unix", "killed_unix", "killer", "killer_account", "party_kill",
+"by_gm" (a GM spawned it last: one spawned in a town is removed at once with no death in the feed, so it may be shown standing when it is not),
 "spawns", "kills"}]}`, those standing first. It is kept in the same file, for
 at most 2,000 monsters, and is not cleared when the rankings start over. A
 unique that leaves the world without dying (the server stopping) stays

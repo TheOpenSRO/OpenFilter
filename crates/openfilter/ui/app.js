@@ -1420,11 +1420,11 @@ const pages = {
         ? num(up) + ' of ' + num(got.uniques.length) + ' unique monsters are standing, as far as the game server has reported. A unique counts as standing from when it appears until it dies.'
         : 'No unique has appeared since the filter started listening' + (state.status.control ? '.' : '; this needs [control] set.'), 'dim'));
       box.appendChild(grid('uniques', [
-        { label: 'Unique', get: (u) => u.name || u.code, title: (u) => u.code },
+        { label: 'Unique', get: (u) => u.name || u.code, title: (u) => u.code + (u.by_gm ? ': a GM spawned it; one spawned in a town is removed at once without a death, so it may not be there' : '') },
         {
           label: 'Now', get: (u) => (u.alive.length ? -u.spawned_unix : u.killed_unix),
           show: (u) => (u.alive.length
-            ? el('span', (u.alive.length > 1 ? u.alive.length + ' up' : 'up') + ' for ' + span(nowUnix() - u.spawned_unix), 'tag good')
+            ? el('span', (u.alive.length > 1 ? u.alive.length + ' up' : 'up') + ' for ' + span(nowUnix() - u.spawned_unix) + (u.by_gm ? ' (GM)' : ''), 'tag ' + (u.by_gm ? 'warn' : 'good'))
             : el('span', u.killed_unix ? 'dead ' + ago(u.killed_unix) : 'gone', 'dim')),
         },
         { label: 'Where', get: (u) => u.zone, show: (u) => (u.zone ? zoneName(u.zone) : el('span', '–', 'dim')), title: (u) => 'Region ' + u.region },
