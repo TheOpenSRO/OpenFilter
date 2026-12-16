@@ -686,10 +686,14 @@ or removed one: `by`, `change`, `id`, `name`), `automation` and
 payments: `accounts` paid, at most 100 named, `paid` counting them all,
 `amount`, `balance`, and `failed`, each with why), `rankings_reset` (`by`,
 `characters`: how many were counted), `handout` (see `/handout`),
-`chat_game` and `chat_game_changed` (see `/chatgames`). `seq` rises by one
+`chat_game` and `chat_game_changed` (see `/chatgames`), and `ui`: a player's use
+of the windows in the game (`kind` `ui_menu`, `ui_action` or `ui_closed`,
+the `character` and `account`, the `entry` picked or the `window` and
+`button`, and for a press the window's `inputs` as typed and `picks`, from
+OpenSRO's UI hook, its round 949). `seq` rises by one
 per event; pass the last one seen as `after` to continue. The history keeps the
-most recent 2,000. An event never carries a password or a token, and no payload but one: the
-line of a `gm_command`.
+most recent 2,000. An event never carries a password or a token (the hook has no password
+field), and no payload but one: the line of a `gm_command`.
 
 With `[log] events_file` set, the same objects are also appended to that file,
 one a line, from the moment the filter starts. When the file would pass

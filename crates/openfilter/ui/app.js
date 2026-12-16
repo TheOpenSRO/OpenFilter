@@ -3554,6 +3554,16 @@ function describe(e) {
       if (e.detail) parts.push(': ' + e.detail);
       break;
     }
+    case 'ui': {
+      // A player's use of the windows the filter shows in the game.
+      kind = 'game'; tag = ['in game', 'dim'];
+      const names = { 'of.status': 'Uniques and events', 'of.rankings': 'Rankings' };
+      const name = (id) => names[id] || id;
+      parts = [who(e.character), e.kind === 'ui_menu' ? ' opened ' + name(e.entry) + ' from the game\u2019s menu'
+        : e.kind === 'ui_action' ? ' pressed ' + e.button + ' in ' + name(e.window)
+          : ' closed ' + name(e.window)];
+      break;
+    }
     case 'chat_game_changed':
       kind = 'staff'; tag = ['game', 'warn'];
       parts = [who(e.by), ' ' + e.change + ' the chat game \u201c' + e.name + '\u201d'];

@@ -14,6 +14,7 @@ mod control;
 mod edit;
 mod eventlog;
 mod gamelog;
+mod ingame;
 mod packs;
 mod rankings;
 mod rewards;
@@ -457,6 +458,21 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
         hub.subscribe(),
         until_stopped(stopped.clone()),
     ));
+    // The windows in the game: with [control] only, and a server that has
+    // the UI hook.
+    if let Some(control) = config.control().ok().flatten() {
+        tasks.spawn(ingame::run(
+            ingame::Host::new(
+                config.ingame.clone(),
+                control,
+                Arc::clone(&ranker),
+                Arc::clone(&scheduler),
+                Arc::clone(&games),
+            ),
+            hub.subscribe(),
+            until_stopped(stopped.clone()),
+        ));
+    }
 
     // Validated at load, as above.
     for alert in config.alerts().unwrap_or_default() {

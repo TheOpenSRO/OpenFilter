@@ -24,7 +24,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::broadcast::Receiver;
 
 /// Every kind of event there is, by the name the API gives it.
-pub const KNOWN_EVENTS: [&str; 36] = [
+pub const KNOWN_EVENTS: [&str; 37] = [
     "session_opened",
     "session_closed",
     "rejected",
@@ -61,6 +61,7 @@ pub const KNOWN_EVENTS: [&str; 36] = [
     "chat_game",
     "chat_game_changed",
     "server_control",
+    "ui",
 ];
 
 /// What an alert posts when its `events` is left out: what operators and the
@@ -649,6 +650,19 @@ pub fn sentence(e: &Value) -> String {
             match e["detail"].as_str() {
                 Some(detail) => format!(" ({detail})"),
                 None => String::new(),
+            }
+        ),
+        "ui" => format!(
+            "{} {}",
+            s(&e["character"]),
+            match s(&e["kind"]).as_str() {
+                "ui_menu" => format!("opened {} from the game's menu", s(&e["entry"])),
+                "ui_action" => format!(
+                    "pressed {} in the window {}",
+                    s(&e["button"]),
+                    s(&e["window"])
+                ),
+                _ => format!("closed the window {}", s(&e["window"])),
             }
         ),
         "chat_game_changed" => format!(

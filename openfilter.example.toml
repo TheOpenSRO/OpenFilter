@@ -296,6 +296,19 @@ allow = ["127.0.0.1", "::1"]
 # one_per = "device"       # one earner per PC; "address", or "account" for all
 # bots = false             # characters running a declared bot earn too
 
+# ------------------------------------------------------------------ in game
+# Windows inside the game, drawn by the game's own client through the game
+# server's UI hook ([control], and an OpenSRO server and client with the
+# hook: its round 949). The filter adds entries to the game's menu; a player
+# who picks one is shown the window. Nothing is installed by players, and
+# with this off the game shows no button. With `[session] unlisted = "drop"`
+# add a forward rule for the opcodes 0x0140 and 0x0145, which carry the
+# client's side of it. A restart applies a change here.
+# [ingame]
+# enabled = true
+# status = true            # the unique monsters, and what is coming up
+# rankings = true          # the rankings, and the player's own counts
+
 # -------------------------------------------------------------------- state
 [state]
 dir = "state"          # the bans file lives here

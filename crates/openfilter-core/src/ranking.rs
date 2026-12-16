@@ -70,7 +70,7 @@ impl Board {
         Board::ALL.into_iter().find(|b| b.as_str() == name)
     }
 
-    fn value(self, t: &Tally) -> u64 {
+    pub(crate) fn value(self, t: &Tally) -> u64 {
         match self {
             Board::Uniques => t.uniques,
             Board::Kills => t.kills,

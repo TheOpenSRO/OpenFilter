@@ -109,6 +109,11 @@ impl Ranker {
         })
     }
 
+    /// Reads the counts as they are now.
+    pub fn read<R>(&self, with: impl FnOnce(&Rankings) -> R) -> R {
+        with(&self.lock())
+    }
+
     /// The unique monsters, as `GET /uniques` answers them.
     pub fn uniques(&self) -> Value {
         let counts = self.lock();

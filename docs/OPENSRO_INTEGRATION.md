@@ -390,7 +390,7 @@ body on as it does round 924's fields; the panel's **Change…** dialog offers
 the title, murder record, state and orbs, and the Buffs table ends one buff
 or all.
 
-### 8. Windows the server draws in the client — PROPOSED
+### 8. Windows the server draws in the client — built in OpenSRO, not released
 
 **DECIDED** (2026-12-16): what a filter shows inside the game goes through a
 hook in OpenSRO first, so the stock client shows it and a player installs
@@ -399,30 +399,33 @@ cannot draw. The hook holds no feature: the server passes on what an
 operator's program describes and reports what the player pressed, so any
 filter can use it and a server without one shows nothing.
 
-Asked of OpenSRO on 2026-12-16. The shapes below are a proposal; OpenSRO
-decides its own wire and routes.
+Asked of OpenSRO on 2026-12-16. Its round 949 builds it (OpenSRO's
+`docs/CONTROL_API.md`, "The UI hook", and `docs/protocol/ui_hook.md`; on a
+branch there when this was written, so what follows is **BUILT** here
+against that description and not yet run against a released server):
 
-- **A menu.** `PUT /v1/ui/menu`: a short list of entries (`id`, `label`) the
-  client shows behind one button of its own. Empty, the button is not there.
-- **A window, to one player.** `PUT /v1/players/{character}/ui/windows/{id}`
-  with a document: a `title` and blocks of a few kinds: text, a table
-  (columns and rows), a list to pick one from, a text input, buttons
-  (`id`, `label`), tabs. `DELETE` closes it. Sent again, it replaces what is
-  shown. Text is shown as text: nothing in it is run or opened.
-- **A line on the screen.** `PUT /v1/players/{character}/ui/hud/{id}`: one
-  short line (a counter, the next event), with an optional `until` the client
-  counts down to by itself, so a clock costs no message a second.
-- **What the player did**, in the event feed: `ui_menu` (an entry picked),
-  `ui_action` (a button, with the window's inputs and picked rows, bounded in
-  size) and `ui_closed`. Each names the character and the account.
-- **What holds.** `capabilities.ui` says what the server and a player's
-  client take (kinds of block, most rows, most bytes); a client that cannot
-  show a window answers so, and the write says it did not reach. The server
-  limits how often a player's presses are reported.
-- **A character's name, changed.** `name` on `PATCH /v1/characters/{name}`,
-  by the game's own name rule, for a name change asked from such a window.
+- `GET` / `PUT /v1/ui/menu`: the whole menu, `{"entries":[{"id","label"}]}`,
+  kept by the server in memory only.
+- `PUT` / `DELETE /v1/players/{character}/ui/windows/{id}`: a window's
+  document (`title`, and `blocks` of the kinds `text`, `table`, `list`,
+  `input`, `buttons`, `tabs`); `.../ui/hud/{id}`: a line with an optional
+  countdown. 409 `ui_unsupported` for a client without the hook.
+- The feed's `ui_menu`, `ui_action` and `ui_closed`.
+- On the game connection, OpenSRO's own opcodes `0x0140` to `0x0145`. The
+  filter forwards them as any other frame; with `unlisted = "drop"` an
+  operator adds rules for `0x0140` and `0x0145` (client to server).
 
-What the filter would build on it (PROPOSED): a window of the uniques alive
-and last killed and of what is coming up, the rankings and a player's own
-kill counts, a choice among the titles a player has earned, and a name
-change paid in silk.
+What the filter does with it (**BUILT**, `[ingame]`, off unless turned on):
+
+- `openfilter_core::ingame` builds the documents; `openfilter::ingame` reads
+  the server's menu once a minute and puts the filter's entries (ids
+  starting `of.`) in it when they are not there, leaving another tool's
+  entries as they are; a `ui_menu` or a **Refresh** press is answered with
+  the window.
+- The filter's `/api/v1/server/` passes the routes on, the writes for an
+  admin token, so another tool behind the filter can use the hook too.
+- The feed's three kinds become the filter's `ui` event.
+
+**PROPOSED**, still: a title manager; a name change paid in silk, on
+OpenSRO's rename (`name` on `PATCH /v1/characters/{name}`, its round 950);
+HUD lines for what is about to start.

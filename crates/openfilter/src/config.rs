@@ -102,6 +102,9 @@ pub struct Config {
     /// Silk paid for time in the game (amount 0: off).
     #[serde(default)]
     pub silk_per_hour: openfilter_core::reward::SilkPerHour,
+    /// What the filter shows inside the game (off unless turned on).
+    #[serde(default)]
+    pub ingame: openfilter_core::ingame::InGame,
     /// Webhooks that chosen events are posted to.
     #[serde(default, rename = "alert")]
     pub alerts: Vec<AlertSection>,
@@ -1135,6 +1138,12 @@ impl Config {
                     .to_string(),
             );
         }
+        if self.ingame.enabled && self.control.is_none() {
+            warnings.push(
+                "[ingame] shows its windows through the game server's control API: without [control] nothing is shown"
+                    .to_string(),
+            );
+        }
         if self.listeners.is_empty() {
             return err("no [[listener]]: the filter would listen for nothing");
         }
@@ -1683,6 +1692,16 @@ strikes = 0
             .validate()
             .is_err());
         assert!(with("[silk_per_hour]\nevry_minutes = 5").is_err());
+        // In-game windows: off unless asked for, each window on by itself.
+        assert!(!cafe.ingame.enabled);
+        let shown = with("[ingame]\nenabled = true\nrankings = false").unwrap();
+        assert!(shown.ingame.enabled && shown.ingame.status && !shown.ingame.rankings);
+        assert!(shown
+            .validate()
+            .unwrap()
+            .iter()
+            .any(|w| w.contains("[ingame]")));
+        assert!(with("[ingame]\nenabeld = true").is_err());
         assert!(with("[gate]\nshared = [\"0.0.0.0/0\"]")
             .unwrap()
             .gate()

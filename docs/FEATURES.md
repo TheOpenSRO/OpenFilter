@@ -246,10 +246,14 @@ icons, AFK bubbles, item comparison, Discord presence, unique target, website,
 Facebook and Discord buttons: **CLIENT**. What they show can come from the
 server or this filter (the events and the API); drawing it is the client's.
 
-PROPOSED: windows the server asks the stock client to draw (unique status,
-event times, rankings, kill counters, a title manager and a name changer
-first), through a hook asked of OpenSRO:
-`docs/OPENSRO_INTEGRATION.md`, section 8.
+Some of it the filter shows itself, in windows the stock client draws
+through OpenSRO's UI hook (`docs/OPENSRO_INTEGRATION.md`, section 8):
+
+| Feature | State | Notes |
+| --- | --- | --- |
+| Unique status and event times, in the game | BUILT | `[ingame]`: the menu's **Uniques and events** window. Needs OpenSRO round 949 (built there, not released when this was written) |
+| Rankings and a player's own kill counters, in the game | BUILT | `[ingame]`: the **Rankings** window |
+| Title manager, name changer, in the game | PROPOSED | on the same hook; the name change needs OpenSRO's rename (its round 950) |
 
 ### The game server
 

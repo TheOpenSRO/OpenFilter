@@ -387,6 +387,28 @@ only one account per PC earns: the one that has been earning longest).
 Activity shows each round of payments under Game. It needs `[control]` and
 OpenSRO v0.1.690 or later.
 
+### In the game
+
+With `[ingame] enabled = true` in the file, the filter puts its own entries
+in a menu inside the game, behind a button the game's client draws:
+
+- **Uniques and events**: every unique monster the server has told of, with
+  whether it stands now, where, when it last died and who killed it; and on
+  a second page what the Schedule has planned or running and the chat game
+  being played.
+- **Rankings**: the player's own counts and places first, then the first
+  ten of the boards for uniques, PvP, the job war, guild wars, plus and
+  stall sales.
+
+Each window has **Refresh**. The windows are the game's own: the filter
+describes them to the game server and the client draws them, so players
+install nothing, and each begins with the client's own line saying it comes
+from the server. It needs `[control]` and an OpenSRO server and client with
+the UI hook (round 949); a client without it is shown nothing and misses
+nothing. Activity shows who opened what, under Game. `status = false` or
+`rankings = false` leaves one window out. Another tool's entries in the same
+menu are left alone.
+
 ## Things you will be asked to do
 
 **"Someone is flooding the login."** Overview, *Most trouble from*: ban the

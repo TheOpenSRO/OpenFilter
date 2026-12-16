@@ -335,6 +335,30 @@ pub enum Event {
         #[serde(flatten)]
         fields: BTreeMap<String, serde_json::Value>,
     },
+    /// What a player did with the game server's UI hook (OpenSRO round 949):
+    /// picked an entry of the menu, pressed a button in a window, or closed
+    /// one. From the server's event feed.
+    Ui {
+        /// `ui_menu`, `ui_action` or `ui_closed`.
+        kind: String,
+        /// The character.
+        character: String,
+        /// Its account.
+        account: Option<String>,
+        /// The menu entry picked, by its id.
+        entry: Option<String>,
+        /// The window, by its id.
+        window: Option<String>,
+        /// The button pressed, by its id.
+        button: Option<String>,
+        /// What the window's inputs held, by their ids.
+        inputs: BTreeMap<String, String>,
+        /// The row picked in each table or list with one picked, by its id,
+        /// counted from 0.
+        picks: BTreeMap<String, u64>,
+        /// When, by the server's clock, as it wrote it.
+        time: String,
+    },
     /// Silk per hour paid a round.
     SilkPerHour {
         /// The accounts paid (at most 100 named; `paid` counts them all).

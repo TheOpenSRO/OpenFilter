@@ -24,6 +24,8 @@
 //!   characters, and finds the accounts that share them.
 //! - [`schedule::Schedule`] decides when planned operations are due: rules
 //!   changed for a while, maintenance at a set time, notices.
+//! - [`ingame`] builds the menu and the windows the filter shows inside the
+//!   game, as documents the game server's UI hook draws.
 //! - [`opensro`] holds the few OpenSRO messages the filter reads or writes,
 //!   each taken from OpenSRO's own code and named there.
 //!
@@ -39,6 +41,7 @@ pub mod gamelog;
 pub mod gate;
 pub mod gm;
 pub mod guard;
+pub mod ingame;
 pub mod inspect;
 pub mod net;
 pub mod opensro;

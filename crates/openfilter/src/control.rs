@@ -104,6 +104,9 @@ pub fn route(method: &str, path: &str) -> Option<Access> {
         ("GET", "capabilities" | "characters" | "guilds" | "unions") => Read,
         // Round 936's regions (OpenSRO docs/CONTROL_API.md, "Regions").
         ("GET", "regions") => Read,
+        // Round 949's UI hook (OpenSRO docs/CONTROL_API.md, "The UI hook").
+        ("GET", "ui/menu") => Read,
+        ("PUT", "ui/menu") => Change("ui_menu"),
         _ => return named_route(method, path),
     };
     Some(access)
@@ -113,6 +116,15 @@ pub fn route(method: &str, path: &str) -> Option<Access> {
 /// written as a signed short.
 fn region_id(segment: &str) -> bool {
     digits(segment.strip_prefix('-').unwrap_or(segment), 5)
+}
+
+/// An id of the UI hook, as OpenSRO takes it: 1 to 32 of `A-Z a-z 0-9 . _ :
+/// -` (its `docs/CONTROL_API.md`, "The UI hook").
+pub fn ui_id(segment: &str) -> bool {
+    (1..=32).contains(&segment.len())
+        && segment
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
 }
 
 fn digits(segment: &str, most: usize) -> bool {
@@ -133,6 +145,10 @@ fn named_route(method: &str, path: &str) -> Option<Access> {
         | ("GET", ["characters", _, "items"])
         | ("GET", ["accounts" | "guilds", _, "storage"]) => Read,
         ("GET", ["regions", id]) if region_id(id) => Read,
+        ("GET", ["players", _, "ui"]) => Read,
+        ("PUT" | "DELETE", ["players", _, "ui", "windows" | "hud", id]) if ui_id(id) => {
+            Change("ui")
+        }
         ("PATCH", ["characters", _]) => Change("character"),
         ("POST", ["accounts" | "guilds", _, "storage", "items"]) => Change("storage"),
         ("PATCH", ["guilds", _]) => Change("guild"),
@@ -395,6 +411,60 @@ fn clean(value: &serde_json::Value, depth: u8) -> serde_json::Value {
     }
 }
 
+/// The feed's kinds that are a player's use of the UI hook (OpenSRO round
+/// 949, docs/CONTROL_API.md "The kinds").
+pub const UI_KINDS: [&str; 3] = ["ui_menu", "ui_action", "ui_closed"];
+
+/// The most inputs and picks of a window read from one event: a window
+/// holds at most 32 blocks (OpenSRO's `document_parts`).
+const UI_PARTS_MAX: usize = 32;
+
+/// A player's use of the UI hook; `None` when the event names no character
+/// or an id is not one the hook takes.
+fn ui_event(e: &serde_json::Value, kind: String) -> Option<Event> {
+    let id = |key: &str| feed_text(e, key).filter(|id| ui_id(id));
+    let parts = |key: &str| e.get(key).and_then(|v| v.as_object());
+    let inputs = parts("inputs")
+        .map(|map| {
+            map.iter()
+                .filter(|(k, _)| ui_id(k))
+                .take(UI_PARTS_MAX)
+                .filter_map(|(k, v)| {
+                    // What the player typed: without control characters, at
+                    // most the 64 an input holds (the hook's `input_chars`).
+                    let text: String = v
+                        .as_str()?
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(64)
+                        .collect();
+                    Some((k.clone(), text))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let picks = parts("picks")
+        .map(|map| {
+            map.iter()
+                .filter(|(k, _)| ui_id(k))
+                .take(UI_PARTS_MAX)
+                .filter_map(|(k, v)| Some((k.clone(), v.as_u64()?)))
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(Event::Ui {
+        kind,
+        character: feed_text(e, "character")?,
+        account: feed_text(e, "account"),
+        entry: id("entry"),
+        window: id("window"),
+        button: id("button"),
+        inputs,
+        picks,
+        time: feed_text(e, "time").unwrap_or_default(),
+    })
+}
+
 /// A game event of the feed, with its fields as the server wrote them.
 fn game_event(e: &serde_json::Value, kind: String) -> Event {
     let fields = e
@@ -440,6 +510,9 @@ pub fn read_feed(body: &[u8]) -> Result<FeedPage, String> {
                     let kind = feed_text(e, "kind")?;
                     if GAME_KINDS.contains(&kind.as_str()) {
                         return Some(game_event(e, kind));
+                    }
+                    if UI_KINDS.contains(&kind.as_str()) {
+                        return ui_event(e, kind);
                     }
                     Some(Event::Server {
                         kind,
@@ -741,6 +814,9 @@ mod tests {
         );
         assert_eq!(route("POST", "characters/Aria"), None);
         for (method, path, what) in [
+            ("PUT", "ui/menu", "ui_menu"),
+            ("PUT", "players/Aria/ui/windows/of.status", "ui"),
+            ("DELETE", "players/Aria/ui/hud/next-event", "ui"),
             ("PATCH", "characters/Aria", "character"),
             ("POST", "accounts/alice/storage/items", "storage"),
             ("POST", "guilds/Lions/storage/items", "storage"),
@@ -998,6 +1074,42 @@ mod tests {
             trade["sides"][0]["items"][0]["deep"],
             serde_json::Value::Null
         );
+    }
+
+    #[test]
+    fn a_players_use_of_the_ui_hook_is_a_ui_event() {
+        let page = read_feed(
+            br#"{"boot":"0123456789abcdef","next":4,"events":[
+            {"id":1,"time":"2026-12-16T20:00:00Z","kind":"ui_menu","code":"player","character":"Aria","account":"bob","account_id":7,"entry":"of.status"},
+            {"id":2,"time":"2026-12-16T20:00:01Z","kind":"ui_action","code":"player","character":"Aria","account":"bob","window":"of.rankings","button":"refresh",
+             "inputs":{"name":"Li\u0007ons","bad id":"x"},"picks":{"reward":1,"side":"no"}},
+            {"id":3,"time":"2026-12-16T20:00:02Z","kind":"ui_closed","code":"player","character":"Aria","window":"../etc"},
+            {"id":4,"time":"2026-12-16T20:00:03Z","kind":"ui_menu","code":"player","entry":"of.status"}]}"#,
+        )
+        .unwrap();
+        // The one that names no character is left out.
+        assert_eq!(page.events.len(), 3);
+        let menu = serde_json::to_value(&page.events[0]).unwrap();
+        assert_eq!(menu["type"], "ui");
+        assert_eq!(menu["kind"], "ui_menu");
+        assert_eq!(menu["character"], "Aria");
+        assert_eq!(menu["entry"], "of.status");
+        let action = serde_json::to_value(&page.events[1]).unwrap();
+        assert_eq!(action["window"], "of.rankings");
+        assert_eq!(action["button"], "refresh");
+        // What was typed loses its control characters; an id the hook
+        // would not take, and a pick that is not a row, are dropped.
+        assert_eq!(action["inputs"], serde_json::json!({"name": "Lions"}));
+        assert_eq!(action["picks"], serde_json::json!({"reward": 1}));
+        let closed = serde_json::to_value(&page.events[2]).unwrap();
+        assert_eq!(closed["window"], serde_json::Value::Null);
+
+        assert_eq!(route("GET", "ui/menu"), Some(Access::Read));
+        assert_eq!(route("GET", "players/Aria/ui"), Some(Access::Read));
+        assert_eq!(route("PUT", "players/Aria/ui/windows/bad id"), None);
+        assert_eq!(route("POST", "players/Aria/ui/windows/a"), None);
+        assert!(ui_id("of.status") && ui_id("a:b_c-1"));
+        assert!(!ui_id("") && !ui_id("a/b") && !ui_id(&"x".repeat(33)));
     }
 
     #[test]
