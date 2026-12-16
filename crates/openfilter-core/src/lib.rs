@@ -34,6 +34,7 @@ pub mod automation;
 pub mod bucket;
 pub mod chat;
 pub mod event;
+pub mod gamelog;
 pub mod gate;
 pub mod gm;
 pub mod guard;

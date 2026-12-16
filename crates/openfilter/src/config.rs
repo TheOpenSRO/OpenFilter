@@ -707,10 +707,26 @@ pub struct LogSection {
     /// (omit: the chat log is kept in memory only). What is logged is set in
     /// `[chat]`.
     pub chat_file: Option<PathBuf>,
+    /// How many days the game log keeps (`state/gamelog/`, a file a UTC
+    /// day); 0 keeps none. At most 3650.
+    #[serde(default = "default_game_days")]
+    pub game_days: u32,
+    /// The most a day of the game log may hold, in megabytes: past it that
+    /// day's later events are not kept, and the filter says so once.
+    #[serde(default = "default_game_day_max_mb")]
+    pub game_day_max_mb: u64,
 }
 
 fn default_events_max_mb() -> u64 {
     64
+}
+
+fn default_game_days() -> u32 {
+    90
+}
+
+fn default_game_day_max_mb() -> u64 {
+    256
 }
 
 fn default_log_level() -> String {
@@ -724,6 +740,8 @@ impl Default for LogSection {
             events_file: None,
             events_max_mb: default_events_max_mb(),
             chat_file: None,
+            game_days: default_game_days(),
+            game_day_max_mb: default_game_day_max_mb(),
         }
     }
 }
@@ -1270,6 +1288,12 @@ impl Config {
                     "[log]: level {other:?} is not error, warn, info, debug or trace"
                 ))
             }
+        }
+        if self.log.game_days > openfilter_core::gamelog::DAYS_MAX {
+            return err("[log]: game_days is at most 3650");
+        }
+        if self.log.game_day_max_mb == 0 {
+            return err("[log]: game_day_max_mb must be above 0");
         }
         if self.log.events_max_mb == 0 {
             return err("[log]: events_max_mb must be above 0");

@@ -119,6 +119,7 @@ pub struct Admin {
     automator: Arc<Automator>,
     rewarder: Arc<crate::rewards::Rewarder>,
     ranker: Arc<crate::rankings::Ranker>,
+    gamelog: Arc<crate::gamelog::GameLog>,
 }
 
 /// What runs beside the API and is managed through it.
@@ -131,6 +132,8 @@ pub struct Workers {
     pub rewarder: Arc<crate::rewards::Rewarder>,
     /// The rankings.
     pub ranker: Arc<crate::rankings::Ranker>,
+    /// The game log.
+    pub gamelog: Arc<crate::gamelog::GameLog>,
 }
 
 fn sha256(bytes: &[u8]) -> [u8; 32] {
@@ -207,6 +210,7 @@ impl Admin {
             automator: workers.automator,
             rewarder: workers.rewarder,
             ranker: workers.ranker,
+            gamelog: workers.gamelog,
         })
     }
 
@@ -301,6 +305,7 @@ impl Admin {
             .route("/schedule/{id}/stop", post(schedule_stop))
             .route("/rankings", get(rankings).delete(rankings_reset))
             .route("/uniques", get(uniques))
+            .route("/gamelog", get(gamelog))
             .route("/handout", post(handout))
             .route("/automations", get(automations_list).post(automation_add))
             .route(
@@ -1218,6 +1223,29 @@ async fn handout(
     }
 }
 
+async fn gamelog(
+    State(admin): State<Arc<Admin>>,
+    query: Result<Query<openfilter_core::gamelog::Query>, axum::extract::rejection::QueryRejection>,
+) -> Response {
+    let Ok(Query(query)) = query else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "the game log takes character, account, kind, q, from, to, limit or before",
+        );
+    };
+    if let Err(why) = query.validate() {
+        return error(StatusCode::BAD_REQUEST, &why);
+    }
+    let log = Arc::clone(&admin.gamelog);
+    match tokio::task::spawn_blocking(move || log.search(&query, now_unix())).await {
+        Ok(answer) => Json(answer).into_response(),
+        Err(_) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "the game log could not be read",
+        ),
+    }
+}
+
 async fn uniques(State(admin): State<Arc<Admin>>) -> Response {
     Json(admin.ranker.uniques()).into_response()
 }
@@ -2027,6 +2055,7 @@ role = "read"
                 automator,
                 rewarder,
                 ranker: crate::rankings::Ranker::load(None, Arc::clone(&hub)).unwrap(),
+                gamelog: crate::gamelog::GameLog::new(Some(dir.join("gamelog")), 30, 64),
             },
         );
         Rig {
@@ -2664,6 +2693,51 @@ role = "read"
         rig.admin.scheduler.tick().await;
         let again = seen.lock().unwrap().len();
         assert_eq!(again, sent.len());
+    }
+
+    #[tokio::test]
+    async fn the_game_log_answers_a_search_by_character() {
+        let rig = rig("gamelog");
+        let now = super::now_unix() as u64;
+        let kill = |seq, killer: &str| openfilter_proxy::Stamped {
+            seq,
+            unix: now - 10 + seq,
+            event: Event::Game {
+                kind: "pvp_kill".into(),
+                code: "free_pvp".into(),
+                time: String::new(),
+                fields: serde_json::from_value(json!({
+                    "killer": {"character": killer, "account": "a"},
+                    "victim": {"character": "Cid", "account": "c"}
+                }))
+                .unwrap(),
+            },
+        };
+        rig.admin.gamelog.handle(&kill(1, "Aria"));
+        rig.admin.gamelog.handle(&kill(2, "Bram"));
+        let (status, _, body) = call(&rig, get_as("/api/v1/gamelog?character=aria", READER)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["days"], 30);
+        assert_eq!(body["events"].as_array().unwrap().len(), 1, "{body}");
+        assert_eq!(body["events"][0]["killer"]["character"], "Aria");
+        let (_, _, body) = call(
+            &rig,
+            get_as(
+                "/api/v1/gamelog?character=cid&kind=pvp_kill&limit=1",
+                READER,
+            ),
+        )
+        .await;
+        assert_eq!(body["events"][0]["seq"], 2, "newest first: {body}");
+        assert!(body["next"].is_string(), "{body}");
+        for bad in [
+            "/api/v1/gamelog?who=x",
+            "/api/v1/gamelog?limit=0",
+            "/api/v1/gamelog?before=yesterday",
+        ] {
+            let (status, _, _) = call(&rig, get_as(bad, READER)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+        }
     }
 
     #[tokio::test]

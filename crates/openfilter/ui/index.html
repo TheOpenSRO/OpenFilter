@@ -33,6 +33,7 @@
       <button type="button" data-page="bans">Bans <span id="nav-bans" class="count"></span></button>
       <button type="button" data-page="chat">Chat <span id="nav-chat" class="count"></span></button>
       <button type="button" data-page="activity">Activity</button>
+      <button type="button" data-page="gamelog">Game log</button>
       <button type="button" data-page="audit">Audit trail</button>
       <button type="button" data-page="server">Game server</button>
       <button type="button" data-page="schedule">Schedule</button>
@@ -264,6 +265,21 @@
       <p class="dim">The most recent 2,000 events are kept in memory. Set <code>events_file</code> under <code>[log]</code> to keep all of them on disk.</p>
     </section>
 
+    <section id="page-gamelog" class="page" hidden>
+      <div class="toolbar">
+        <div id="gamelog-kinds" class="seg"></div>
+      </div>
+      <div class="toolbar">
+        <input id="gamelog-character" type="search" placeholder="Character">
+        <input id="gamelog-account" type="search" placeholder="Account">
+        <input id="gamelog-q" type="search" placeholder="Item, word or address">
+        <label class="dim">up to <input id="gamelog-day" type="date"></label>
+        <span id="gamelog-count" class="dim"></span>
+        <button id="gamelog-csv" type="button">Download CSV</button>
+      </div>
+      <div id="gamelog"></div>
+      <p id="gamelog-note" class="dim"></p>
+    </section>
     <section id="page-traffic" class="page" hidden>
       <p class="dim">Every kind of message seen since the filter started, busiest first. A message your server never needs is a candidate for a rule.</p>
       <div class="toolbar">

@@ -88,6 +88,7 @@ do, not how; nothing here was taken from their code.
 | Accounts logged in, with their connections and addresses | BUILT | `/accounts` |
 | Maintenance mode | BUILT | a switch in the panel and the API, kept across restarts: players' logins are refused with the game's "server under inspection" answer, staff (`[accounts] maintenance_accounts`, the gate's allow list) still log in, and players online can be disconnected when it is turned on. The server is not restarted |
 | Events file | BUILT | `[log] events_file`: every event as a line of JSON, rotated at `events_max_mb` with one old file kept |
+| Game log: trades, stall sales, plus, levels, uniques, kills, grants, operators' changes, GM commands, refusals, kept for weeks and searched by character, account, kind, text and day, with a CSV download | BUILT | the Game log page and `GET /api/v1/gamelog`; a file a UTC day in `state/gamelog/`, kept `[log] game_days` (default 90, DECIDED, not measured). The game's events come from OpenSRO's event feed (round 921 on) |
 | Metrics for Prometheus | BUILT | `/metrics`, text format, behind a token like every other route |
 | Ban by address or range, timed or until lifted | BUILT | kept across restarts |
 | Ban by account | BUILT | timed or until lifted, kept across restarts; the login is refused before it reaches the server and the player is shown the reason and the end time. The filter's own list, not the server's account store |

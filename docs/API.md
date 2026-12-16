@@ -610,6 +610,43 @@ one a line, from the moment the filter starts. When the file would pass
 `events_max_mb` it is renamed to `<name>.1`, replacing the one before. `seq`
 starts again at 1 when the filter restarts; `unix` does not.
 
+### `GET /gamelog`
+
+BUILT. The game log: the events of types `game`, `server`, `gm_command`,
+`character_entered`, `handout` and `silk_per_hour`, as `GET /events` writes
+them, kept on disk in `gamelog/` in the state folder, a file a UTC day
+(`YYYY-MM-DD.jsonl`), for `[log] game_days` days (default 90; 0 keeps none).
+A day past `[log] game_day_max_mb` (default 256) keeps none of its later
+events, and the filter's log says so once. Older days are deleted at start
+and when the day turns. Readers may search it.
+
+```json
+{"days": 90, "next": "2026-12-14:120", "events": [
+  {"seq": 980, "unix": 1797310000, "type": "game", "kind": "stall_sold", "code": "stall",
+   "seller": {"character": "Mule_A", "account": "mule"}, "buyer": {"character": "Nagato"},
+   "item": {"id": 3812, "code": "ITEM_X", "plus": 7, "count": 1}, "price": 48000000}]}
+```
+
+Newest first. Every part given must hold:
+
+- `character`, `account`: a name the event carries anywhere, without regard
+  to case. A character is a `character` field or one in `party`; an account
+  an `account`, `username` or one in `accounts`. So a trade is found by
+  either side, a stall sale by its buyer or seller, a kill by killer or
+  victim.
+- `kind`: comma-separated game or server kinds (`exchange_done`,
+  `rule_refused`...) or event types (`gm_command`, `game`...).
+- `q`: text anywhere in the event's line, without regard to case: an item's
+  code, an address, a word of a GM command.
+- `from`, `to`: Unix seconds, both ends included.
+- `limit`: 1 to 500, default 100.
+- `before`: the `next` of the answer before, to go on further back. `next`
+  is `null` when the search reached the oldest day. One search reads at most
+  256 MB of the log; past that it answers what it found and a `next`.
+
+A wrong part is `400`. The log only holds what happened while the filter ran
+with it; the game's own events need `[control]` and the server's event feed.
+
 ### `GET /events/stream`
 
 Server-Sent Events. Each message's `id` is the event's `seq` and its `data` is

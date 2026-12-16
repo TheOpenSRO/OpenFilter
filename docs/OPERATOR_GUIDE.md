@@ -232,6 +232,21 @@ reports from play (OpenSRO v0.1.690 and later, with `[control]`): uniques
 appearing and killed, player kills, trades, stall sales, high plus, levels. It holds the last 2,000 events; set
 `events_file` under `[log]` to keep all of them on disk.
 
+### Game log
+
+What happened in the game, kept on the filter's disk for 90 days
+(`[log] game_days`): trades with both sides' gold and items, stall sales,
+plus reached, levels, uniques, player kills, silk and items given, the
+operators' changes to characters, storage and guilds, GM commands, the
+server's refusals and characters entering the world. Pick a kind, type a
+character, an account or a word (an item's code, an address), or choose a
+day to look back from; **Older** goes further back. **Download CSV** saves
+what is shown for a spreadsheet. A character's page and an account's page
+have a **Game log** button that opens it searched for them.
+
+It holds only what happened while the filter ran with it, and the game's own
+events need `[control]`.
+
 ### Audit trail
 
 Only what operators did: bans, mutes and kicks by hand, maintenance, reloads,
@@ -378,6 +393,10 @@ name the file in an `[[alert]]` section. Restart, then press **Send a test
 alert** in Settings. By default you are told about bans, mutes, kicks,
 maintenance, GM commands and what the game server reports.
 
+**"Where did that sword go?"** Game log, the item's code in the search box,
+or the character's name and *Trades* or *Stalls*: each trade shows what both
+sides gave.
+
 **"Who did that?"** Audit trail. A plan's own changes are under `schedule: <its name>`.
 
 ## What is kept, and where
@@ -394,6 +413,7 @@ In the folder named by `[state] dir`:
 | `players.json` | each account's addresses, PCs and characters, for `remember_days` |
 | `automations.json` | the automations, and how often each has fired |
 | `schedule.json` | the Schedule's plans, and what a running one is to put back |
+| `gamelog/YYYY-MM-DD.jsonl` | the Game log, a file a UTC day, deleted after `[log] game_days` |
 
 Back the folder up with the configuration file. The session list, the
 Activity list, the chat log and the trouble table live in memory and start

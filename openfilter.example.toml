@@ -370,3 +370,10 @@ level = "info"
 # events_max_mb = 64
 # The chat log on disk, kept the same way (what is logged is set in [chat]).
 # chat_file = "state/chat.jsonl"
+# The game log: trades, stall sales, plus, levels, uniques, kills, grants and
+# the operators' changes as the game server reports them ([control]), its
+# refusals, GM commands, characters entering the world and hand-outs. A file
+# a UTC day in state/gamelog/, searched on the Game log page. 0 keeps none.
+# Past game_day_max_mb a day's later events are not kept.
+# game_days = 90
+# game_day_max_mb = 256

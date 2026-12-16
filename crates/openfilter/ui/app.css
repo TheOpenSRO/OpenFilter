@@ -360,3 +360,6 @@ dialog h2 { font-size: 1rem; letter-spacing: 0; text-transform: none; color: var
   .feed .line { grid-template-columns: 4.6rem 1fr; }
   .feed .line .tagcell { display: none; }
 }
+
+.older { margin-top: 0.8rem; }
+#gamelog-note { margin-top: 1rem; }

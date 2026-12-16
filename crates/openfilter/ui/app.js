@@ -35,6 +35,8 @@ const state = {
   guild: '',
   guildsView: 'guilds',
   board: 'tracker',
+  logKind: '',
+  log: null,
   caps: null,
   groups: {},
   capsAt: 0,
@@ -1319,6 +1321,7 @@ const pages = {
     if (c.deleting_since) head.appendChild(el('span', 'being deleted', 'tag warn'));
     const acts = el('span', null, 'acts');
     acts.appendChild(button('Account', () => openPlayer(c.account)));
+    acts.appendChild(button('Game log', () => openGamelog('character', c.name)));
     if (admin && can('silk')) acts.appendChild(button('Silk…', () => silkDialog(c.account)));
     if (admin && c.online && can('items')) acts.appendChild(button('Item…', () => itemDialog([c.name])));
     if (admin && c.online && can('message')) acts.appendChild(button('Message…', () => messageDialog([c.name])));
@@ -1878,6 +1881,7 @@ const pages = {
           acts.appendChild(button('Message…', () => messageDialog(online)));
         }
       }
+      acts.appendChild(button('Game log', () => openGamelog('account', p.account)));
       acts.appendChild(button('Mute…', () => muteDialog('account', p.account)));
       if (p.ban) {
         acts.appendChild(button('Lift ban', () => confirmThen(
@@ -2205,6 +2209,17 @@ const pages = {
     }
     if (!shown) feed.appendChild(el('p', 'Nothing matches.', 'none'));
     clear($('activity')).appendChild(feed);
+  },
+
+  async gamelog() {
+    const query = gamelogQuery();
+    const fresh = state.log && state.log.query === query;
+    // A search is read again every half minute while only its first page is
+    // shown, so what just happened comes in; a page further back stays put.
+    if (fresh && (state.log.pages > 1 || nowUnix() - state.log.at < 30)) return;
+    const got = await api('/gamelog?' + query);
+    state.log = { query: query, events: got.events, next: got.next, days: got.days, pages: 1, at: nowUnix() };
+    showGamelog();
   },
 
   async audit() {
@@ -2609,6 +2624,123 @@ function setting(value) {
     wrap.appendChild(sub);
   });
   return wrap;
+}
+
+// The game log's kinds, as its search takes them.
+const LOG_KINDS = [
+  ['', 'All'],
+  ['exchange_done', 'Trades'],
+  ['stall_sold', 'Stalls'],
+  ['plus_reached', 'Plus'],
+  ['level_up', 'Levels'],
+  ['unique_spawned,unique_killed', 'Uniques'],
+  ['pvp_kill', 'Kills'],
+  ['silk_granted,item_granted,message_sent,handout,silk_per_hour', 'Gifts'],
+  ['character_changed,item_taken,storage_changed,guild_changed,guild_member_kicked,guild_master_changed,guild_disbanded,union_changed', 'Changes'],
+  ['gm_command', 'GM'],
+  ['server', 'Refusals'],
+  ['character_entered', 'Entered'],
+];
+
+function gamelogQuery() {
+  const p = new URLSearchParams();
+  [['character', 'gamelog-character'], ['account', 'gamelog-account'], ['q', 'gamelog-q']].forEach((f) => {
+    const v = $(f[1]).value.trim();
+    if (v) p.set(f[0], v);
+  });
+  if (state.logKind) p.set('kind', state.logKind);
+  const day = $('gamelog-day').value;
+  if (day) {
+    // To the end of that day, in this computer's time.
+    const end = Date.parse(day + 'T23:59:59');
+    if (!Number.isNaN(end)) p.set('to', String(Math.floor(end / 1000)));
+  }
+  return p.toString();
+}
+
+// The names an event carries under one of `keys`, wherever they are.
+function namesIn(v, keys, out) {
+  if (Array.isArray(v)) v.forEach((x) => namesIn(x, keys, out));
+  else if (v && typeof v === 'object') {
+    Object.keys(v).forEach((k) => {
+      if (keys.indexOf(k) >= 0) {
+        if (typeof v[k] === 'string') out.push(v[k]);
+        else if (Array.isArray(v[k])) v[k].forEach((x) => { if (typeof x === 'string') out.push(x); });
+      }
+      namesIn(v[k], keys, out);
+    });
+  }
+  return out;
+}
+
+function showGamelog() {
+  const log = state.log;
+  const box = el('div');
+  let day = '';
+  let feed = null;
+  log.events.forEach((e) => {
+    const date = new Date(e.unix * 1000).toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+    if (date !== day) {
+      day = date;
+      box.appendChild(el('h2', date));
+      feed = el('div', null, 'feed');
+      box.appendChild(feed);
+    }
+    feed.appendChild(describe(e).node);
+  });
+  if (!log.events.length) {
+    box.appendChild(el('p', log.days ? 'Nothing in the game log matches.' : 'The game log is off: [log] game_days is 0.', 'none'));
+  }
+  if (log.next) {
+    box.appendChild(button('Older', async () => {
+      const more = await api('/gamelog?' + log.query + (log.query ? '&' : '') + 'before=' + encodeURIComponent(log.next));
+      if (state.log !== log) return;
+      log.events = log.events.concat(more.events);
+      log.next = more.next;
+      log.pages += 1;
+      showGamelog();
+    }, 'older'));
+  }
+  $('gamelog-count').textContent = num(log.events.length) + (log.next ? '+' : '') + (log.events.length === 1 ? ' event' : ' events');
+  $('gamelog-note').textContent = log.days
+    ? 'Trades, stall sales, plus, levels, uniques, kills, gifts, operators\u2019 changes, GM commands, the server\u2019s refusals and characters entering the world, kept ' + num(log.days) + ' days on the filter\u2019s disk (days are UTC). Newest first.'
+    : '';
+  fill('gamelog', box);
+}
+
+// The game log as shown, as a CSV file.
+function gamelogCsv() {
+  const log = state.log;
+  if (!log || !log.events.length) { toast('There is nothing to download.', true); return; }
+  const cell = (v) => {
+    const s = String(v === undefined || v === null ? '' : v);
+    // A leading = + - @ would be a formula in a spreadsheet.
+    const safe = /^[=+\-@\t\r]/.test(s) ? '\'' + s : s;
+    return /[",\n]/.test(safe) ? '"' + safe.replace(/"/g, '""') + '"' : safe;
+  };
+  const uniq = (list) => list.filter((x, i) => list.indexOf(x) === i).join(' ');
+  const rows = [['time', 'type', 'kind', 'characters', 'accounts', 'what']];
+  log.events.forEach((e) => {
+    rows.push([new Date(e.unix * 1000).toISOString(), e.type, e.kind || '',
+      uniq(namesIn(e, ['character', 'party'], [])), uniq(namesIn(e, ['account', 'username', 'accounts'], [])), describe(e).text]);
+  });
+  const blob = new Blob([rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'game-log-' + new Date().toISOString().slice(0, 10) + '.csv';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// The game log, searched for one character or account.
+function openGamelog(field, name) {
+  ['character', 'account', 'q'].forEach((k) => { $('gamelog-' + k).value = k === field ? name : ''; });
+  $('gamelog-day').value = '';
+  state.logKind = '';
+  document.querySelectorAll('#gamelog-kinds button').forEach((b) => b.classList.toggle('on', b.dataset.kind === ''));
+  go('gamelog');
 }
 
 // One event as a line of the feed.
@@ -3623,8 +3755,16 @@ $('rankings-reset').addEventListener('click', () => confirmThen(
   'Start the rankings over?', 'Every count goes back to nothing, on every board. This cannot be undone.', 'Start over',
   async () => { await api('/rankings', { method: 'DELETE' }); toast('The rankings start over now.'); }
 ));
+LOG_KINDS.forEach((k) => {
+  const b = el('button', k[1]);
+  b.type = 'button';
+  b.dataset.kind = k[0];
+  $('gamelog-kinds').appendChild(b);
+});
+segment('gamelog-kinds', 'kind', state.logKind, (v) => { state.logKind = v; });
+$('gamelog-csv').addEventListener('click', gamelogCsv);
 let typing = null;
-['characters-find-name', 'guilds-find-name'].forEach((id) => {
+['characters-find-name', 'guilds-find-name', 'gamelog-character', 'gamelog-account', 'gamelog-q'].forEach((id) => {
   $(id).addEventListener('input', () => {
     clearTimeout(typing);
     typing = setTimeout(refresh, 300);
@@ -3660,6 +3800,7 @@ document.querySelectorAll('#activity-kinds button').forEach((b) => {
   $(id).addEventListener('input', refresh);
 });
 $('traffic-refused').addEventListener('change', refresh);
+$('gamelog-day').addEventListener('change', refresh);
 
 $('activity-pause').addEventListener('click', () => {
   state.paused = !state.paused;

@@ -12,6 +12,7 @@ mod config;
 mod control;
 mod edit;
 mod eventlog;
+mod gamelog;
 mod packs;
 mod rankings;
 mod rewards;
@@ -425,6 +426,16 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
         hub.subscribe(),
         until_stopped(stopped.clone()),
     ));
+    let gamelog = gamelog::GameLog::new(
+        Some(config.state.dir.join(gamelog::DIR)),
+        config.log.game_days,
+        config.log.game_day_max_mb,
+    );
+    tasks.spawn(gamelog::run(
+        Arc::clone(&gamelog),
+        hub.subscribe(),
+        until_stopped(stopped.clone()),
+    ));
     let ranker = rankings::Ranker::load(
         Some(config.state.dir.join(rankings::FILE)),
         Arc::clone(&hub),
@@ -458,6 +469,7 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
                 automator: Arc::clone(&automator),
                 rewarder: Arc::clone(&rewarder),
                 ranker: Arc::clone(&ranker),
+                gamelog: Arc::clone(&gamelog),
             },
         );
         let router = admin.router();
