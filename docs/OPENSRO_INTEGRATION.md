@@ -389,3 +389,40 @@ the buffs are in the world only (409 `not_in_world`). Round 945 (v0.1.710) reads
 body on as it does round 924's fields; the panel's **Change…** dialog offers
 the title, murder record, state and orbs, and the Buffs table ends one buff
 or all.
+
+### 8. Windows the server draws in the client — PROPOSED
+
+**DECIDED** (2026-12-16): what a filter shows inside the game goes through a
+hook in OpenSRO first, so the stock client shows it and a player installs
+nothing. A client plugin of the filter's own may follow for what the hook
+cannot draw. The hook holds no feature: the server passes on what an
+operator's program describes and reports what the player pressed, so any
+filter can use it and a server without one shows nothing.
+
+Asked of OpenSRO on 2026-12-16. The shapes below are a proposal; OpenSRO
+decides its own wire and routes.
+
+- **A menu.** `PUT /v1/ui/menu`: a short list of entries (`id`, `label`) the
+  client shows behind one button of its own. Empty, the button is not there.
+- **A window, to one player.** `PUT /v1/players/{character}/ui/windows/{id}`
+  with a document: a `title` and blocks of a few kinds: text, a table
+  (columns and rows), a list to pick one from, a text input, buttons
+  (`id`, `label`), tabs. `DELETE` closes it. Sent again, it replaces what is
+  shown. Text is shown as text: nothing in it is run or opened.
+- **A line on the screen.** `PUT /v1/players/{character}/ui/hud/{id}`: one
+  short line (a counter, the next event), with an optional `until` the client
+  counts down to by itself, so a clock costs no message a second.
+- **What the player did**, in the event feed: `ui_menu` (an entry picked),
+  `ui_action` (a button, with the window's inputs and picked rows, bounded in
+  size) and `ui_closed`. Each names the character and the account.
+- **What holds.** `capabilities.ui` says what the server and a player's
+  client take (kinds of block, most rows, most bytes); a client that cannot
+  show a window answers so, and the write says it did not reach. The server
+  limits how often a player's presses are reported.
+- **A character's name, changed.** `name` on `PATCH /v1/characters/{name}`,
+  by the game's own name rule, for a name change asked from such a window.
+
+What the filter would build on it (PROPOSED): a window of the uniques alive
+and last killed and of what is coming up, the rankings and a player's own
+kill counts, a choice among the titles a player has earned, and a name
+change paid in silk.

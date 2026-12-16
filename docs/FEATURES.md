@@ -246,6 +246,11 @@ icons, AFK bubbles, item comparison, Discord presence, unique target, website,
 Facebook and Discord buttons: **CLIENT**. What they show can come from the
 server or this filter (the events and the API); drawing it is the client's.
 
+PROPOSED: windows the server asks the stock client to draw (unique status,
+event times, rankings, kill counters, a title manager and a name changer
+first), through a hook asked of OpenSRO:
+`docs/OPENSRO_INTEGRATION.md`, section 8.
+
 ### The game server
 
 | Feature | State | Notes |
