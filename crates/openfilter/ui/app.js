@@ -1701,6 +1701,35 @@ const pages = {
       figures.appendChild(figure('Server unreachable', num(st.upstream_failures), '', 'connections lost to it', true));
     }
 
+    // What is planned and being played: the same short list a website gets.
+    const next = await cachedApi('/site/events', 15000).catch((e) => { if (e.message === 'signed out') throw e; return null; });
+    const coming = el('div');
+    const line = (when, tagText, tagCls, parts, go) => {
+      const row = el('div', null, 'line');
+      row.appendChild(el('span', when, 't'));
+      const cell = el('span', null, 'tagcell');
+      cell.appendChild(el('span', tagText, 'tag ' + tagCls));
+      row.appendChild(cell);
+      const what = el('span', null, 'what');
+      parts.forEach((p) => what.appendChild(typeof p === 'string' ? document.createTextNode(p) : p));
+      if (go) what.appendChild(button(go[0], go[1], 'link'));
+      row.appendChild(what);
+      coming.appendChild(row);
+    };
+    if (next && next.chat_game) {
+      const g = next.chat_game;
+      line('now', 'playing', 'good', [el('b', g.name), g.rounds ? ', round ' + g.round + ' of ' + g.rounds + '. ' : '. '], ['See it', () => go('chatgames')]);
+    }
+    if (next) {
+      next.planned.slice(0, 4).forEach((p) => {
+        const kind = { settings: 'rates', maintenance: 'maint.', notice: 'notice', handout: 'reward', chat_game: 'game' }[p.kind] || p.kind;
+        line(p.running ? 'now' : until(p.next_unix), kind, p.running ? 'warn' : 'dim', [el('b', p.name), p.running ? ', ends ' + until(p.ends_unix) : ''
+          + (p.duration_secs ? ', for ' + span(p.duration_secs) : '') + (p.every_days ? ', ' + planRepeat(p.every_days) : '')]);
+      });
+    }
+    $('coming').hidden = !coming.childNodes.length;
+    fill('coming-list', coming);
+
     // Past a day the samples are an hour each.
     const h = await api(state.minutes <= 1440 ? '/history?minutes=' + state.minutes : '/history?hours=' + state.minutes / 60);
     state.samples = h.samples;

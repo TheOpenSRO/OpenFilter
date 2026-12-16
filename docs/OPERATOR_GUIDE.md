@@ -107,6 +107,9 @@ shown, filtered and sorted, for a spreadsheet.
 ### Overview
 
 How things stand: who is online, how many were turned away, and two charts.
+**Coming up** lists the chat game being played and the next four plans from
+the Schedule (what is running now, then what starts soonest); it is hidden
+when nothing is planned.
 The upper chart is connections and logged-in accounts; the lower is trouble
 (connections refused at the door, messages refused, failed logins). The
 buttons above them choose 1 hour to 30 days. Up to a day the charts are a
