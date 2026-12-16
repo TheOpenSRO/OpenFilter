@@ -15,6 +15,17 @@ use crate::gate::{Ban, Reject};
 use crate::guard::Reason;
 use crate::opensro::{BotKind, BotVerdict};
 
+/// Where a refused teleport would have arrived, as the game server said.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Destination {
+    /// The zone it would have been kept under.
+    pub zone: Option<String>,
+    /// The region it would have arrived in.
+    pub region: Option<i64>,
+    /// An instance world's code, for a portal or a party recall.
+    pub world: Option<String>,
+}
+
 /// Something that happened.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -289,6 +300,8 @@ pub enum Event {
         zone: Option<String>,
         /// The region the character stood in, where the server says.
         region: Option<i64>,
+        /// Where a refused teleport would have arrived (OpenSRO round 936).
+        destination: Option<Destination>,
         /// The reason given with a punishment.
         reason: Option<String>,
         /// Who did it: a GM, a control token's name, or the server.

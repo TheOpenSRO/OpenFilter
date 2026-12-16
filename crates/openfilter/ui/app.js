@@ -34,6 +34,7 @@ const state = {
   character: '',
   guild: '',
   guildsView: 'guilds',
+  regionsView: 'all',
   board: 'tracker',
   chatgames: null,
   logKind: '',
@@ -296,6 +297,7 @@ const CSV_TABLES = {
   uniques: 'uniques',
   traffic: 'traffic',
   'player-alts': 'alts',
+  regions: 'regions',
 };
 
 function grid(id, columns, rows, opts) {
@@ -662,6 +664,8 @@ const SERVER_ACTIONS = {
   job_join: 'joining a job', job_suit: 'putting on a job suit',
   exchange: 'an exchange', stall: 'a stall', global_chat: 'global chat',
   trade: 'trading goods', party: 'a party', pk: 'striking a player',
+  teleport_gate: 'a gate', teleport_walk_in: 'walking into a cave', teleport_scroll: 'a return scroll',
+  teleport_portal: 'a portal', teleport_recall: 'a recall',
 };
 
 const PUNISHMENTS ={ login: 'ban', login_inspection: 'inspection block', chat: 'mute', trade: 'trade ban' };
@@ -690,6 +694,7 @@ const RULES = {
   logout_trade_seconds: ['Logout countdown with trade goods', 'secs'],
   max_plus: ['Highest plus', 'n'],
   level_cap: ['Level cap', 'level0'],
+  server_name: ['Server name', 'name'],
   welcome_text: ['Welcome line', 'text'],
   welcome_as: ['Welcome shown as', 'as'],
   bot_policy: ['Bots that declare themselves', 'bots'],
@@ -743,6 +748,7 @@ function ruleDialog(r) {
     n0: '0 for no limit.',
     bots: 'This governs bots that say they are bots. It does not detect one that hides. A change applies to bots that declare from now on.',
     text: '{name} becomes the character’s name. Empty for none.',
+    name: 'As the server list shows it, at once. 1 to 64 bytes, no space at either end. Reset goes back to the name the server was started with.',
     skills: 'One a line: a skill’s id or code name. Naming any level blocks every level of it, used or learned, for GMs too. The player is told the skill is not allowed.',
     items: 'One a line: an item’s id or code name. The item cannot be used; the player is told it is unusable.',
     jobs: 'One a line: trader, thief or hunter. Nobody may join it, and those already in it cannot put its suit on.',
@@ -785,7 +791,21 @@ function ruleDialog(r) {
 const PLACE_ACTIONS = [
   ['exchange', 'Exchanges'], ['trade', 'Trade goods'], ['stall', 'Stalls'],
   ['party', 'Parties'], ['pk', 'Striking players'],
+  // Round 936's teleports.
+  ['teleport', 'Any teleport'], ['teleport_gate', 'Gates and teleport NPCs'], ['teleport_walk_in', 'Walking into a cave'],
+  ['teleport_scroll', 'Return scrolls'], ['teleport_portal', 'Portals to dungeons'], ['teleport_recall', 'Answering a recall'],
 ];
+const DAYS = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']];
+
+// A rule's hours and days, in words; empty when it holds at every hour.
+function placeWhen(w) {
+  if (!w) return '';
+  const hour = (h) => (typeof h === 'number' ? String(h).padStart(2, '0') + ':00' : String(h));
+  const parts = [];
+  if ((w.hours || []).length) parts.push(w.hours.map((x) => hour(x[0]) + '\u2013' + hour(x[1])).join(', '));
+  if ((w.days || []).length) parts.push('on ' + w.days.map((d) => { const k = String(d).slice(0, 3).toLowerCase(); return (DAYS.filter((x) => x[0] === k)[0] || [k, d])[1]; }).join(', '));
+  return parts.join(' ');
+}
 
 function someOf(list, word) {
   list = list.map(String);
@@ -815,6 +835,12 @@ function placeWhere(w) {
   return parts.length ? parts.join(', and ') : 'everywhere';
 }
 
+// Where a rule's teleports arrive, as placeWhere words a place.
+function placeTo(to) {
+  if (!to || !Object.keys(to).length) return '';
+  return placeWhere(to).replace('in a town', 'a town');
+}
+
 function placeRules(list, changed) {
   const box = el('div', null, 'settings-group');
   const head = el('div', null, 'block-head');
@@ -836,13 +862,21 @@ function placeRules(list, changed) {
     head.appendChild(acts);
   }
   box.appendChild(head);
-  box.appendChild(el('p', 'A skill, an item or an action refused only in some places: regions, zones or dungeons, in a town or out of one, in a job suit or not. Rules are read top to bottom and the first that fits answers. GMs are not exempt. Learning a skill is refused under Blocked skills above.', 'dim'));
+  box.appendChild(el('p', 'A skill, an item, an action or a teleport refused only in some places or at some hours: regions, zones or dungeons, in a town or out of one, in a job suit or not. A teleport rule can also name where it arrives. Rules are read top to bottom and the first that fits answers. GMs are not exempt, but a GM\u2019s or the panel\u2019s move, the return after death and a dungeon\u2019s exit are never refused. Learning a skill is refused under Blocked skills above.', 'dim'));
   const rows = list.map((rule, i) => ({ rule: rule, i: i }));
   box.appendChild(grid('server-places', [
     { label: '#', show: (r) => String(r.i + 1), cls: 'num' },
     { label: 'Name', show: (r) => r.rule.id, cls: 'mono' },
     { label: 'Refuses', show: (r) => placeWhat(r.rule.what) },
-    { label: 'Where', show: (r) => placeWhere(r.rule.where) },
+    {
+      label: 'Where', show: (r) => {
+        const from = placeWhere(r.rule.where);
+        const to = placeTo(r.rule.to);
+        if (!to) return from;
+        return (from === 'everywhere' ? 'from anywhere' : 'from ' + from) + ', arriving ' + (to === 'everywhere' ? 'anywhere' : 'in ' + to);
+      },
+    },
+    { label: 'When', show: (r) => placeWhen(r.rule.when) || el('span', 'always', 'dim') },
     { label: 'Says', show: (r) => r.rule.message || el('span', 'the game\u2019s own answer', 'dim') },
   ], rows, {
     none: 'No rules: nothing is refused by place.',
@@ -862,8 +896,14 @@ function placeDialog(list, index) {
   const old = index === null ? { what: {}, where: {} } : list[index];
   const what = old.what || {};
   const where = old.where || {};
+  const to = old.to || {};
+  const when = old.when || {};
   const vocab = state.rulesVocab && state.rulesVocab.actions;
+  const clock = state.rulesVocab && state.rulesVocab.server_time;
   const tri = (v) => (v === true ? 'true' : v === false ? 'false' : '');
+  const hour = (h) => (typeof h === 'number' ? String(h).padStart(2, '0') + ':00' : String(h));
+  const teleportsOnly = (v) => !!v.actions && v.actions.split(',').every((a) => a.indexOf('teleport') === 0);
+  const offset = clock ? clock.utc_offset_minutes : null;
   ask({
     title: index === null ? 'Refuse something in a place' : 'Change the rule ' + old.id,
     text: 'The game server applies it at once. Every place you give must hold (a region and a job suit); any entry of a list will do.',
@@ -874,12 +914,22 @@ function placeDialog(list, index) {
         hint: 'Striking players covers every fight: free PvP, a job fight, a guild war, a murder. An exchange or a party is refused if either side stands in the place.' },
       { name: 'skills', label: 'And the skills', value: (what.skills || []).join('\n'), lines: 3, hint: 'One a line, an id or a code name; one level stands for the whole skill. Their use is refused.' },
       { name: 'items', label: 'And the items', value: (what.items || []).join('\n'), lines: 3, hint: 'One a line, an id or a code name. Their use is refused.' },
-      { name: 'regions', label: 'In the regions', value: (where.regions || []).join(', '), hint: 'Region ids, as a character\u2019s page shows them; a dungeon\u2019s may be negative. Empty for any.' },
-      { name: 'zones', label: 'In the zones', value: (where.zones || []).join(', '), hint: 'Zone names as the Players page reads them (jangan, donwhang). Empty for any.' },
-      { name: 'worlds', label: 'Inside the dungeons', value: (where.worlds || []).join(', '), hint: 'Instance world codes. Empty for any.' },
-      { name: 'town', label: 'Town', value: tri(where.town), options: [['', 'In a town or not'], ['true', 'Only in a town'], ['false', 'Only outside towns']],
+      { name: 'regions', label: 'Standing in the regions', value: (where.regions || []).join(', '), hint: 'Region ids, as a character\u2019s page shows them; a dungeon\u2019s may be negative. Empty for any.' },
+      { name: 'zones', label: 'Standing in the zones', value: (where.zones || []).join(', '), hint: 'Zone names as the Players page reads them (jangan, donwhang). Empty for any.' },
+      { name: 'worlds', label: 'Standing inside the dungeons', value: (where.worlds || []).join(', '), hint: 'Instance world codes. Empty for any.' },
+      { name: 'town', label: 'Standing in a town', value: tri(where.town), options: [['', 'In a town or not'], ['true', 'Only in a town'], ['false', 'Only outside towns']],
         hint: 'Needs the server\u2019s town table; without it a rule that names this never holds.' },
-      { name: 'job_mode', label: 'Job suit', value: tri(where.job_mode), options: [['', 'In a job suit or not'], ['true', 'Only in a job suit'], ['false', 'Only out of one']] },
+      { name: 'job_mode', label: 'Wearing a job suit', value: tri(where.job_mode), options: [['', 'In a job suit or not'], ['true', 'Only in a job suit'], ['false', 'Only out of one']] },
+      { name: 'to_regions', label: 'Arriving in the regions', value: (to.regions || []).join(', '), showIf: teleportsOnly, hint: 'For teleports only: where they arrive. Empty for any.' },
+      { name: 'to_zones', label: 'Arriving in the zones', value: (to.zones || []).join(', '), showIf: teleportsOnly },
+      { name: 'to_worlds', label: 'Arriving inside the dungeons', value: (to.worlds || []).join(', '), showIf: teleportsOnly, hint: 'Instance world codes: a portal\u2019s or a party recall\u2019s.' },
+      { name: 'to_town', label: 'Arriving in a town', value: tri(to.town), showIf: teleportsOnly, options: [['', 'A town or not'], ['true', 'Only into a town'], ['false', 'Only outside towns']] },
+      {
+        name: 'hours', label: 'Only at the hours', value: (when.hours || []).map((x) => hour(x[0]) + '-' + hour(x[1])).join(', '),
+        hint: 'Like 22:00-06:00, 18-22 (from, up to but not including). Empty for every hour. On the server\u2019s clock'
+          + (clock ? ' (' + clock.zone + ', UTC' + (offset < 0 ? '\u2212' : '+') + Math.floor(Math.abs(offset) / 60) + (Math.abs(offset) % 60 ? ':' + String(Math.abs(offset) % 60).padStart(2, '0') : '') + '; now ' + String(clock.now).slice(11, 16) + ')' : '') + '.',
+      },
+      { name: 'days', label: 'Only on the days', value: (when.days || []).map((d) => String(d).slice(0, 3).toLowerCase()).join(','), checks: DAYS, hint: 'None ticked for every day. A window past midnight belongs to the day it starts on.' },
       { name: 'message', label: 'Tell the player', value: old.message || '', max: 256, hint: 'Shown as well as the game\u2019s own answer. Empty for that alone.' },
     ],
     run: async (v) => {
@@ -900,6 +950,31 @@ function placeDialog(list, index) {
       if (words(v.worlds).length) rule.where.worlds = words(v.worlds);
       if (v.town) rule.where.town = v.town === 'true';
       if (v.job_mode) rule.where.job_mode = v.job_mode === 'true';
+      if (teleportsOnly(v)) {
+        const dest = {};
+        if (words(v.to_regions).length) {
+          dest.regions = words(v.to_regions).map((x) => {
+            const n = Number(x);
+            if (!Number.isInteger(n)) throw new Error('A region is a number: ' + x);
+            return n;
+          });
+        }
+        if (words(v.to_zones).length) dest.zones = words(v.to_zones);
+        if (words(v.to_worlds).length) dest.worlds = words(v.to_worlds);
+        if (v.to_town) dest.town = v.to_town === 'true';
+        if (Object.keys(dest).length) rule.to = dest;
+      }
+      const windows = words(v.hours).map((x) => {
+        const m = /^(\d{1,2}(?::\d{2})?)\s*-\s*(\d{1,2}(?::\d{2})?)$/.exec(x);
+        if (!m) throw new Error('An hour window is like 22:00-06:00: ' + x);
+        const at = (s) => (s.indexOf(':') < 0 ? s.padStart(2, '0') + ':00' : s.padStart(5, '0'));
+        return [at(m[1]), at(m[2])];
+      });
+      if (windows.length || v.days) {
+        rule.when = {};
+        if (windows.length) rule.when.hours = windows;
+        if (v.days) rule.when.days = v.days.split(',');
+      }
       if (v.message) rule.message = v.message;
       if (list.some((r, i) => i !== index && r.id === rule.id)) throw new Error('Another rule has that name.');
       const next = list.slice();
@@ -1621,6 +1696,57 @@ const pages = {
     }
     box.appendChild(storageGroup('char-storage', 'Storage (every character of ' + c.account + ' shares it)', storage, 'accounts/' + encodeURIComponent(c.account) + '/storage', c.account));
     fill('character', box);
+  },
+
+  // OpenSRO round 936's regions: what the server knows of each, and which
+  // of the rules by place hold there.
+  async regions() {
+    const q = $('regions-q').value.trim();
+    let got;
+    try {
+      if (/^-?\d{1,5}$/.test(q)) {
+        const one = await cachedApi('/server/regions/' + q);
+        got = { count: 1, regions: [one.region], local_time: one.local_time };
+      } else {
+        const filter = state.regionsView === 'towns' ? '&town=true' : state.regionsView === 'occupied' ? '&occupied=true' : '';
+        got = await cachedApi('/server/regions?limit=500' + (q ? '&q=' + encodeURIComponent(q) : '') + filter);
+      }
+    } catch (e) {
+      if (e.message === 'signed out') throw e;
+      fill('regions', el('p', /404/.test(e.message) || /not/.test(e.message) ? 'No region ' + q + ': ' + e.message : 'The game server did not answer: ' + e.message, 'none'));
+      return;
+    }
+    const box = el('div');
+    box.appendChild(el('p', num(got.count) + (got.count === 1 ? ' region' : ' regions')
+      + (got.count > got.regions.length ? '; the first ' + num(got.regions.length) + ' are shown' : '')
+      + '. The server\u2019s clock: ' + (got.local_time || '').replace('T', ' ').slice(0, 16) + '. A list holds the regions the town table has, those someone stands in and those a rule names.', 'dim'));
+    box.appendChild(grid('regions', [
+      { label: 'Region', get: (r) => r.id, cls: 'num mono', title: (r) => (r.x !== undefined ? 'Grid ' + r.x + ', ' + r.y : 'A dungeon') },
+      { label: 'Zone', get: (r) => r.zone || '', show: (r) => (r.zone ? zoneName(r.zone) : el('span', '\u2013', 'dim')) },
+      { label: 'Place', get: (r) => [r.continent, r.area].filter((x) => x).join(', '), show: (r) => (r.known ? [r.continent, r.area].filter((x) => x).join(', ') : el('span', 'not in the town table', 'dim')) },
+      { label: 'Town', get: (r) => (r.town ? 1 : 0), show: (r) => (r.town === null || r.town === undefined ? el('span', '?', 'dim') : r.town ? el('span', 'town', 'tag good') : '') },
+      {
+        label: 'Fights', get: (r) => (r.pvp && r.pvp.battlefield ? 1 : 0),
+        show: (r) => (!r.pvp || r.pvp.battlefield === null ? el('span', '?', 'dim') : r.pvp.battlefield ? el('span', 'allowed', 'tag warn') : el('span', 'refused', 'dim')),
+        title: (r) => (r.pvp ? 'Murder ' + (r.pvp.player_killing ? 'on' : 'off') + ' on this server' : ''),
+      },
+      { label: 'Players', get: (r) => r.players || 0, show: (r) => (r.players ? num(r.players) : el('span', '0', 'dim')), cls: 'num' },
+      {
+        label: 'Rules here', get: (r) => (r.rules || []).length,
+        show: (r) => {
+          const cell = el('span');
+          (r.rules || []).forEach((x, i) => {
+            if (i) cell.appendChild(document.createTextNode(' '));
+            const tag = el('span', x.id + (x.as === 'to' ? ' \u2192' : ''), 'tag asis ' + (x.now ? 'bad' : 'dim'));
+            tag.title = (x.as === 'to' ? 'Holds for a teleport arriving here' : 'Holds for a character standing here')
+              + (x.now ? ', now' : ', but not at this hour') + (x.needs && x.needs.length ? '; it also needs ' + x.needs.join(', ').replace('job_mode', 'a job suit') : '');
+            cell.appendChild(tag);
+          });
+          return cell;
+        },
+      },
+    ], got.regions, { none: q ? 'No region matches.' : 'No regions.' }));
+    fill('regions', box);
   },
 
   async guilds() {
@@ -3323,7 +3449,11 @@ function describe(e) {
       if (e.code && SERVER_PLAIN.indexOf(e.code) < 0) details.push(SERVER_CODES[e.code] || e.code.replace(/_/g, ' '));
       if (e.subject) details.push(e.subject + (e.subject_id ? ' (id ' + e.subject_id + ')' : ''));
       if (e.limit) details.push('the limit is ' + num(e.limit));
-      if (e.rule) details.push('rule ' + e.rule + (e.zone ? ', in ' + zoneName(e.zone) : e.region ? ', in region ' + e.region : ''));
+      if (e.rule) {
+        const d = e.destination;
+        const dest = d ? (d.world ? ' to the dungeon ' + d.world : d.zone ? ' to ' + zoneName(d.zone) : d.region ? ' to region ' + d.region : '') : '';
+        details.push('rule ' + e.rule + (e.zone ? ', in ' + zoneName(e.zone) : e.region ? ', in region ' + e.region : '') + dest);
+      }
       if (e.reason) details.push(e.reason);
       const held = e.kind === 'chat_dropped' ? 'the mute' : 'the trade ban';
       if (!punished && e.forever) details.push(held + ' has no end');
@@ -3581,6 +3711,7 @@ async function loadCaps() {
   }
   $('nav-characters').hidden = !can('characters.read');
   $('nav-guilds').hidden = !can('guilds.read');
+  $('nav-regions').hidden = !can('regions.read');
 }
 
 function can(group) {
@@ -3622,6 +3753,7 @@ const GROUPS = {
   'items.read': ['Look at items', 'what a character wears and carries, its pets'],
   'storage.read': ['Look at storage', 'an account\u2019s and a guild\u2019s'],
   'guilds.read': ['Look at guilds', 'members, notice, union'],
+  'regions.read': ['Look at regions', 'towns, PvP, who stands there, which rules hold'],
   'unions.read': ['Look at unions', ''],
   message: ['Message a player', 'a notice line, a whisper or a banner'],
   silk: ['Give and take silk', ''],
@@ -4213,6 +4345,7 @@ $('player-find').addEventListener('submit', (e) => {
 });
 segment('bans-view', 'view', state.bansView, (v) => { state.bansView = v; });
 segment('guilds-view', 'view', state.guildsView, (v) => { state.guildsView = v; });
+segment('regions-view', 'view', state.regionsView, (v) => { state.regionsView = v; });
 $('server-handout').addEventListener('click', handoutDialog);
 ['tracker'].concat(Object.keys(BOARDS)).forEach((k) => {
   const b = el('button', k === 'tracker' ? 'Uniques now' : BOARDS[k].label);
@@ -4238,7 +4371,7 @@ segment('gamelog-kinds', 'kind', state.logKind, (v) => { state.logKind = v; });
 $('gamelog-csv').addEventListener('click', gamelogCsv);
 ['trivia', 'number', 'lottery'].forEach((k) => $('new-' + k).addEventListener('click', () => chatGameDialog(k)));
 let typing = null;
-['characters-find-name', 'guilds-find-name', 'gamelog-character', 'gamelog-account', 'gamelog-q'].forEach((id) => {
+['characters-find-name', 'guilds-find-name', 'regions-q', 'gamelog-character', 'gamelog-account', 'gamelog-q'].forEach((id) => {
   $(id).addEventListener('input', () => {
     clearTimeout(typing);
     typing = setTimeout(refresh, 300);

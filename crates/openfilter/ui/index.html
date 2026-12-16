@@ -29,6 +29,7 @@
       <button type="button" data-page="players">Players <span id="nav-players" class="count"></span></button>
       <button type="button" data-page="characters" id="nav-characters" hidden>Characters</button>
       <button type="button" data-page="guilds" id="nav-guilds" hidden>Guilds</button>
+        <button type="button" data-page="regions" id="nav-regions" hidden>Regions</button>
       <button type="button" data-page="rankings">Rankings</button>
       <button type="button" data-page="bans">Bans <span id="nav-bans" class="count"></span></button>
       <button type="button" data-page="chat">Chat <span id="nav-chat" class="count"></span></button>
@@ -161,6 +162,18 @@
         <span id="guilds-find"><input id="guilds-find-name" type="search" placeholder="Find a guild by name" autocomplete="off"></span>
       </div>
       <div id="guilds"></div>
+    </section>
+
+    <section id="page-regions" class="page" hidden>
+      <div class="toolbar">
+        <div id="regions-view" class="seg">
+          <button type="button" data-view="all">All</button>
+          <button type="button" data-view="towns">Towns</button>
+          <button type="button" data-view="occupied">With players</button>
+        </div>
+        <input id="regions-q" type="search" placeholder="Find by continent or area, or a region id" autocomplete="off">
+      </div>
+      <div id="regions"></div>
     </section>
 
     <section id="page-rankings" class="page" hidden>

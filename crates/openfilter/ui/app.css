@@ -367,3 +367,4 @@ dialog h2 { font-size: 1rem; letter-spacing: 0; text-transform: none; color: var
 .checks { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; margin-top: 0.3rem; }
 #ask-fields .checks .check { display: inline-flex; align-items: center; gap: 0.3rem; font-size: 14px; font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--ink); }
 #ask-fields .checks input { width: auto; margin: 0; }
+.tag.asis { text-transform: none; letter-spacing: 0; }

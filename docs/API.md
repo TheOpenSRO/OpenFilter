@@ -258,8 +258,10 @@ character's bag). Round 923's reads are passed on too: `capabilities` (which
 optional groups the server offers now), `characters` and
 `characters/{name}`, `characters/{name}/items`, `accounts/{name}/storage`,
 `guilds`, `guilds/{guild}`, `guilds/{guild}/storage`, `unions` and
-`unions/{id}`. A name in the path is sent percent-encoded, 1 to 64 bytes. A
-list takes `q`, `limit` and `offset`, and no other query: anything else is
+`unions/{id}`; round 936's `regions` and `regions/{id}` (an id of up to five
+digits, or negative for a dungeon). A name in the path is sent
+percent-encoded, 1 to 64 bytes. A list takes `q`, `limit` and `offset` (and
+the regions' `town` and `occupied`), and no other query: anything else is
 refused here with `400` and not sent. Round 924's writes (OpenSRO v0.1.694,
 its "Writes") are passed on with an admin token: `PATCH characters/{name}`
 (`character`), `POST accounts/{name}/storage/items` and
@@ -658,7 +660,9 @@ always for a dropped line), `server_control` (see `/server/<path>`),
 `server` (something the game server did, read from its event feed with
 `[control]` set: `kind`, `code`, and where they apply `action`, `character`,
 `account`, `ip`, `device`, `message`, `message_key`, `subject`,
-`subject_id`, `limit`, `rule`, `zone`, `region`, `reason`, `by`, `until`,
+`subject_id`, `limit`, `rule`, `zone`, `region`, `destination` (`zone`,
+`region`, `world`: where a refused teleport would have arrived, round 936),
+`reason`, `by`, `until`,
 `forever`, `suppressed`, `time`; the kinds and codes are OpenSRO's, in its
 `docs/CONTROL_API.md`: a `rule_refused` for a blocked skill, item or job
 names it in `subject` (and the skill's or item's id in `subject_id`), one for

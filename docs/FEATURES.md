@@ -151,10 +151,10 @@ of v0.1.689).
 
 | Feature | State | Notes |
 | --- | --- | --- |
-| Server name in the server list | NEEDS OPENSRO | a setting of the server's; the filter does not rewrite the list it forwards |
+| Server name in the server list | SERVER | `server_name` (OpenSRO round 936), on the Game server page; the filter does not rewrite the list it forwards |
 | Most players online | SERVER / BUILT | `max_players`; `[gate] max_connections` |
 | Fake players | DECLINED | an inflated count misleads players (see below) |
-| Captcha on or off | NEEDS OPENSRO | the server and client would carry it; a proxy cannot add one |
+| Captcha on or off | NEEDS OPENSRO | OpenSRO's login asks no image code (its `docs/CONTROL_API.md`, round 936: `capabilities.login.captcha` is `false`); a proxy cannot add one |
 | Clientless clients | SERVER / BUILT | `bot_policy` for bots that declare themselves; one that hides is not detected |
 | Accounts left out of the limits | BUILT | staff are spared maintenance and automations; shared addresses (a net cafe, a school) have their own per-address limits: `[gate] shared`, `shared_max_per_ip`, `[accounts] shared_max_per_ip`, also on the Settings page. The server's own limits (`max_users_per_ip`, per PC) are not changed by it, and wrong passwords from a shared address still count toward its ban |
 
@@ -200,7 +200,10 @@ character stood.
 | Stall and scrolls outside town | SERVER | `rules`, `town: false` (needs the server's town table) |
 | Drops in town, berserk while riding, alchemy, a duel, buying through the stall network | NEEDS OPENSRO | not covered (the last two are OPEN in OpenSRO's own document) |
 | Academy: create, invite, join, ban, leave | NEEDS OPENSRO | hook: academy actions in the same rules |
-| Teleports open at set hours, or only for thieves, hunters or traders | NEEDS OPENSRO | hook: rules per teleport link |
+| Teleports closed at set hours, from or to a place | SERVER | `rules` with teleport actions, `to` and `when` (OpenSRO round 936, v0.1.703): gates and teleport NPCs, walking into a cave, return scrolls, portals, recalls; on the Game server page |
+| Teleports only for thieves, hunters or traders | SERVER | a teleport rule with `where.job_mode: false` refuses those not in a suit (any suit; a rule cannot name one job) |
+| Any rule only at some hours or days | SERVER | `rules`, `when` (the server's local clock) |
+| Regions: town, fights allowed, who is there, which rules hold | BUILT | the panel's Regions page, from OpenSRO's `GET /v1/regions` (round 936) |
 | PvP cape put on by region; names, titles and guilds hidden in a region | NEEDS OPENSRO | hook: region settings |
 
 ### PC and address limits

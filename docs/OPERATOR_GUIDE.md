@@ -429,6 +429,27 @@ Activity names the rule and where the character stood. Town needs the
 server's town table: without it a rule that names town never holds. (OpenSRO
 v0.1.701 and later.)
 
+**"Close the gates to Donwhang at night on weekends."** (OpenSRO v0.1.703 and
+later.) *Add a rule*, tick *Gates and teleport NPCs*, put Donwhang's region in
+*Arriving in the regions* (the **Regions** page finds its id), `22:00-06:00`
+in *Only at the hours*, and tick Sat and Sun. Hours are on the game server's
+clock, which the dialog shows; a window past midnight belongs to the day it
+starts on. The teleport kinds are gates and teleport NPCs, walking into a
+cave, return scrolls, portals into dungeons and answering a recall, or any of
+them; a GM's or the panel's move, the return after death and a dungeon's exit
+are never refused. Hours work on every rule, not only teleports: stalls only
+in the evening, say.
+
+**Regions** (when the game server offers `regions.read`) lists the regions it
+knows: zone, continent and area, whether it is a town, whether fights are
+allowed there, how many stand there, and which rules hold there now (red) or
+at other hours (grey; an arrow marks a rule that holds for arriving). Type a
+region id to look at one.
+
+**Server name.** On the Game server page; it changes the name in the server
+list at once, and *Reset* goes back to the one the server was started with.
+OpenSRO's login has no captcha, so there is nothing to turn on.
+
 **"Tell me when something happens."** Make a webhook in a Discord channel's
 settings, put its address alone in a file only the filter's user can read, and
 name the file in an `[[alert]]` section. Restart, then press **Send a test

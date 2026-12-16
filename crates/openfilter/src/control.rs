@@ -64,13 +64,14 @@ pub fn wire_path(path: &str) -> String {
 }
 
 /// The query a request may carry, as the browser encoded it: a read only
-/// `q`, `limit` and `offset` (OpenSRO answers 400 to any other), a `DELETE`
+/// `q`, `limit`, `offset`, and the region list's `town` and `occupied`
+/// (OpenSRO answers 400 to any other), a `DELETE`
 /// only `request_id` and `count` (round 924's takes), and nothing else
 /// may; printable ASCII without spaces, at most 400 bytes. `None` when it is
 /// anything else.
 pub fn wire_query<'a>(method: &str, access: Access, query: &'a str) -> Option<&'a str> {
     let allowed: &[&str] = match (method, access) {
-        ("GET", Access::Read) => &["q", "limit", "offset"],
+        ("GET", Access::Read) => &["q", "limit", "offset", "town", "occupied"],
         ("DELETE", Access::Change(_)) => &["request_id", "count"],
         _ => &[],
     };
@@ -101,9 +102,17 @@ pub fn route(method: &str, path: &str) -> Option<Access> {
         ("POST", "unban") | ("DELETE", "ban") => Change("unban"),
         // Round 923's reads (OpenSRO docs/CONTROL_API.md, "Reads").
         ("GET", "capabilities" | "characters" | "guilds" | "unions") => Read,
+        // Round 936's regions (OpenSRO docs/CONTROL_API.md, "Regions").
+        ("GET", "regions") => Read,
         _ => return named_route(method, path),
     };
     Some(access)
+}
+
+/// A region's id as OpenSRO takes it: up to five digits, or a dungeon's
+/// written as a signed short.
+fn region_id(segment: &str) -> bool {
+    digits(segment.strip_prefix('-').unwrap_or(segment), 5)
 }
 
 fn digits(segment: &str, most: usize) -> bool {
@@ -123,6 +132,7 @@ fn named_route(method: &str, path: &str) -> Option<Access> {
         ("GET", ["characters" | "guilds" | "unions", _])
         | ("GET", ["characters", _, "items"])
         | ("GET", ["accounts" | "guilds", _, "storage"]) => Read,
+        ("GET", ["regions", id]) if region_id(id) => Read,
         ("PATCH", ["characters", _]) => Change("character"),
         ("POST", ["accounts" | "guilds", _, "storage", "items"]) => Change("storage"),
         ("PATCH", ["guilds", _]) => Change("guild"),
@@ -447,6 +457,13 @@ pub fn read_feed(body: &[u8]) -> Result<FeedPage, String> {
                         rule: feed_text(e, "rule"),
                         zone: feed_text(e, "zone"),
                         region: e.get("region").and_then(|r| r.as_i64()),
+                        destination: e.get("destination").and_then(|d| {
+                            d.is_object().then(|| openfilter_core::event::Destination {
+                                zone: feed_text(d, "zone"),
+                                region: d.get("region").and_then(|r| r.as_i64()),
+                                world: feed_text(d, "world"),
+                            })
+                        }),
                         reason: feed_text(e, "reason"),
                         by: feed_text(e, "by"),
                         until: feed_text(e, "until"),
@@ -684,6 +701,12 @@ mod tests {
     #[test]
     fn only_the_documented_routes_are_passed_on() {
         assert_eq!(route("GET", "status"), Some(Access::Read));
+        assert_eq!(route("GET", "regions"), Some(Access::Read));
+        assert_eq!(route("GET", "regions/25000"), Some(Access::Read));
+        assert_eq!(route("GET", "regions/-32767"), Some(Access::Read));
+        assert_eq!(route("GET", "regions/jangan"), None);
+        assert_eq!(route("GET", "regions/123456"), None);
+        assert_eq!(route("PATCH", "regions/25000"), None);
         assert_eq!(route("GET", "players"), Some(Access::Read));
         assert_eq!(route("GET", "notices/schedule"), Some(Access::Read));
         assert_eq!(route("PATCH", "settings"), Some(Access::Change("settings")));
@@ -776,6 +799,10 @@ mod tests {
         );
         assert_eq!(wire_query("GET", Access::Read, "q=a b"), None);
         assert_eq!(wire_query("GET", Access::Read, "q=a&sort=name"), None);
+        assert_eq!(
+            wire_query("GET", Access::Read, "town=true&occupied=false"),
+            Some("town=true&occupied=false")
+        );
         assert_eq!(wire_query("GET", Access::Read, &"q=a".repeat(200)), None);
         assert_eq!(route("POST", "items"), Some(Access::Change("items")));
         assert_eq!(route("POST", "message"), Some(Access::Change("message")));
@@ -938,7 +965,8 @@ mod tests {
         {"id":8,"time":"x"},
         {"id":9,"time":"2026-12-15T08:00:09Z","kind":"rule_refused","code":"blocked_skill","action":"skill_use","character":"Bram","subject":"SKILL_EXAMPLE_01","subject_id":7001,"message_key":"UIIT_EXAMPLE","by":"server"},
         {"id":10,"time":"2026-12-15T08:00:10Z","kind":"rule_refused","code":"job_limit_ip","action":"job_suit","character":"Mule","subject":"thief","limit":2},
-        {"id":11,"time":"2026-12-15T08:00:11Z","kind":"rule_refused","code":"scoped_rule","rule":"safe-towns","action":"pk","character":"Bram","subject":"Mule","zone":"jangan","region":25000,"x":10.5,"z":3.25,"message":"Not in town."}]}"#;
+        {"id":11,"time":"2026-12-15T08:00:11Z","kind":"rule_refused","code":"scoped_rule","rule":"safe-towns","action":"pk","character":"Bram","subject":"Mule","zone":"jangan","region":25000,"x":10.5,"z":3.25,"message":"Not in town."},
+        {"id":12,"time":"2026-12-15T08:00:12Z","kind":"rule_refused","code":"scoped_rule","rule":"no-gates-at-night","action":"teleport_gate","character":"Bram","zone":"jangan","region":25000,"destination":{"zone":"donwhang","region":26265,"local":{"region":26265,"x":1.0,"z":2.0}}}]}"#;
 
     #[test]
     fn game_facts_are_game_events_with_the_servers_fields() {
@@ -979,7 +1007,7 @@ mod tests {
         assert_eq!(page.next, 7);
         assert!(!page.reset);
         // The one without a kind is left out.
-        assert_eq!(page.events.len(), 5);
+        assert_eq!(page.events.len(), 6);
         let first = serde_json::to_value(&page.events[0]).unwrap();
         assert_eq!(first["type"], "server");
         assert_eq!(first["kind"], "login_refused");
@@ -1011,6 +1039,12 @@ mod tests {
         assert_eq!(scoped["action"], "pk");
         assert_eq!(scoped["zone"], "jangan");
         assert_eq!(scoped["region"], 25000);
+        assert_eq!(scoped["destination"], serde_json::Value::Null);
+        let gate = serde_json::to_value(&page.events[5]).unwrap();
+        assert_eq!(gate["action"], "teleport_gate");
+        assert_eq!(gate["destination"]["zone"], "donwhang");
+        assert_eq!(gate["destination"]["region"], 26265);
+        assert_eq!(gate["destination"].get("local"), None);
 
         assert!(read_feed(b"[]").is_err());
         assert!(read_feed(br#"{"boot":"../../etc","next":1}"#).is_err());
