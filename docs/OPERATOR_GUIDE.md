@@ -172,6 +172,15 @@ union; **Unions** lists the unions and their guilds. A guild's page shows its
 notice, its members (role, level, points given, what each may do, war kills
 and deaths) and the guild storage.
 
+### Rankings
+
+Who leads in unique kills, player kills (all of them, the job war's and guild
+wars' apart), deaths, the highest plus reached and gold taken in at a stall.
+The filter counts these from what the game server reports as it happens, so
+they start the day the filter first saw them, and need `[control]`. A
+character's page shows where it stands. **Start over** (admins) sets every
+count back to nothing, for a new season; it is in the audit trail.
+
 ### Bans
 
 Two lists: addresses and accounts. A ban can be for a time or until lifted,

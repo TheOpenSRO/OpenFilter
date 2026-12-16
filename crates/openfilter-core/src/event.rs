@@ -377,6 +377,13 @@ pub enum Event {
         /// Its name.
         name: String,
     },
+    /// An operator started the rankings over.
+    RankingsReset {
+        /// Who.
+        by: String,
+        /// How many characters were counted until then.
+        characters: u64,
+    },
     /// An operator added, removed or stopped a plan.
     ScheduleChanged {
         /// Who.
@@ -422,6 +429,7 @@ impl Event {
             | Event::ConfigEdited { by, .. }
             | Event::ScheduleChanged { by, .. }
             | Event::AutomationChanged { by, .. }
+            | Event::RankingsReset { by, .. }
             | Event::ServerControl { by, .. } => by,
             _ => return None,
         };

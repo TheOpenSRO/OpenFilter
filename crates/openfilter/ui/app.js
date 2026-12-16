@@ -34,6 +34,7 @@ const state = {
   character: '',
   guild: '',
   guildsView: 'guilds',
+  board: 'uniques',
   caps: null,
   capsAt: 0,
   cache: {},
@@ -1329,6 +1330,16 @@ const pages = {
       f.add('Job', c.job.kind + ', level ' + c.job.level + (c.job.alias ? ', as ' + c.job.alias : ''));
     }
     if (c.berserk_orbs) f.add('Berserk', c.berserk_orbs + ' orbs');
+    const ranked = await api('/rankings?character=' + enc).catch((e) => { if (e.message === 'signed out') throw e; return null; });
+    if (ranked && Object.keys(ranked.places).length) {
+      const cell = el('span');
+      Object.keys(BOARDS).filter((k) => ranked.places[k]).forEach((k, i) => {
+        if (i) cell.appendChild(document.createTextNode(', '));
+        const v = BOARDS[k].show ? BOARDS[k].show(ranked.tally) : num(BOARDS[k].value(ranked.tally));
+        cell.appendChild(button('#' + ranked.places[k] + ' ' + BOARDS[k].label.toLowerCase() + ' (' + v + ')', () => { state.board = k; markBoard(); go('rankings'); }, 'link'));
+      });
+      f.add('Rankings', cell);
+    }
     box.appendChild(f.box);
 
     if (items) {
@@ -1390,6 +1401,25 @@ const pages = {
       ], got.guilds, { none: q ? 'No guild by that name.' : 'No guilds yet.' }));
     }
     fill('guilds', box);
+  },
+
+  async rankings() {
+    const got = await api('/rankings?board=' + state.board + '&limit=100');
+    const b = BOARDS[got.board] || BOARDS.uniques;
+    const box = el('div');
+    const since = got.since_unix
+      ? 'Counted since ' + stamp(got.since_unix) + ' (' + ago(got.since_unix) + ') from what the game server reports; ' + num(got.characters) + (got.characters === 1 ? ' character' : ' characters') + ' counted.'
+      : 'Nothing counted yet. The counts start with the first kill, high plus or stall sale the game server reports' + (state.status.control ? '.' : ', and need [control] set.');
+    box.appendChild(el('p', since + (got.dropped ? ' ' + num(got.dropped) + ' more were not counted: the rankings hold 100,000 characters.' : ''), 'dim'));
+    box.appendChild(grid('rankings', [
+      { label: '#', get: (r) => r.place, cls: 'num' },
+      { label: 'Character', get: (r) => r.character, show: (r) => charLink(r.character) },
+      { label: 'Account', get: (r) => r.account, show: (r) => (r.account ? playerLink(r.account) : el('span', '–', 'dim')) },
+      { label: b.column, get: b.value, show: (r) => (b.show ? b.show(r) : num(b.value(r))), cls: 'num' },
+      { label: '', show: (r) => (b.more ? b.more(r) : ''), cls: 'dim' },
+      { label: 'Last counted', get: (r) => -r.last_unix, show: (r) => ago(r.last_unix), title: (r) => stamp(r.last_unix) },
+    ], got.rows, { none: 'Nobody on this board yet.' }));
+    fill('rankings', box);
   },
 
   async guild() {
@@ -2591,6 +2621,10 @@ function describe(e) {
         + (e.accounts.length ? ': ' + e.accounts.slice(0, 8).join(', ') + (e.paid > 8 ? ' and ' + num(e.paid - 8) + ' more' : '') : '')
         + (e.failed.length ? '; not paid: ' + e.failed.join('; ') : '')];
       break;
+    case 'rankings_reset':
+      kind = 'staff'; tag = ['ranks', 'warn'];
+      parts = [who(e.by), ' started the rankings over (' + num(e.characters) + (e.characters === 1 ? ' character was' : ' characters were') + ' counted)'];
+      break;
     case 'server_control':
       kind = 'staff'; tag = ['server', e.refused ? 'bad' : 'warn'];
       bad = !!e.refused;
@@ -2812,6 +2846,17 @@ function guildLink(g) {
 function itemName(s) {
   return s.code + (s.plus ? ' +' + s.plus : '') + (s.adv_plus ? ' (adv. +' + s.adv_plus + ')' : '');
 }
+
+// The rankings' boards: what each counts, its column, and the details beside.
+const BOARDS = {
+  uniques: { label: 'Unique kills', column: 'Uniques', value: (r) => r.uniques },
+  kills: { label: 'Player kills', column: 'Kills', value: (r) => r.kills, more: (r) => [r.job_kills && r.job_kills + ' job', r.guild_war_kills && r.guild_war_kills + ' guild war', r.free_pvp_kills && r.free_pvp_kills + ' free PvP', r.murders && r.murders + ' murder'].filter((x) => x).join(', ') },
+  job_kills: { label: 'Job kills', column: 'Job kills', value: (r) => r.job_kills },
+  guild_war_kills: { label: 'Guild war', column: 'War kills', value: (r) => r.guild_war_kills },
+  deaths: { label: 'Deaths', column: 'Deaths', value: (r) => r.deaths, more: (r) => (r.kills ? r.kills + ' kills' : '') },
+  plus: { label: 'Highest plus', column: 'Plus', value: (r) => r.plus, show: (r) => '+' + r.plus, more: (r) => r.plus_item },
+  sales: { label: 'Stall sales', column: 'Gold', value: (r) => r.sales, show: (r) => num(r.sales), more: (r) => num(r.sold) + (r.sold === 1 ? ' item' : ' items') },
+};
 
 // A container of items (equipment, bag, storage, a pet's bag) as a table.
 function itemGrid(id, slots, opts) {
@@ -3070,6 +3115,20 @@ $('player-find').addEventListener('submit', (e) => {
 });
 segment('bans-view', 'view', state.bansView, (v) => { state.bansView = v; });
 segment('guilds-view', 'view', state.guildsView, (v) => { state.guildsView = v; });
+Object.keys(BOARDS).forEach((k) => {
+  const b = el('button', BOARDS[k].label);
+  b.type = 'button';
+  b.dataset.board = k;
+  $('rankings-board').appendChild(b);
+});
+segment('rankings-board', 'board', state.board, (v) => { state.board = v; });
+function markBoard() {
+  document.querySelectorAll('#rankings-board button').forEach((b) => b.classList.toggle('on', b.dataset.board === state.board));
+}
+$('rankings-reset').addEventListener('click', () => confirmThen(
+  'Start the rankings over?', 'Every count goes back to nothing, on every board. This cannot be undone.', 'Start over',
+  async () => { await api('/rankings', { method: 'DELETE' }); toast('The rankings start over now.'); }
+));
 let typing = null;
 ['characters-find-name', 'guilds-find-name'].forEach((id) => {
   $(id).addEventListener('input', () => {

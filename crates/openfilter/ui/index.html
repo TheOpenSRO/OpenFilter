@@ -29,6 +29,7 @@
       <button type="button" data-page="players">Players <span id="nav-players" class="count"></span></button>
       <button type="button" data-page="characters" id="nav-characters" hidden>Characters</button>
       <button type="button" data-page="guilds" id="nav-guilds" hidden>Guilds</button>
+      <button type="button" data-page="rankings">Rankings</button>
       <button type="button" data-page="bans">Bans <span id="nav-bans" class="count"></span></button>
       <button type="button" data-page="chat">Chat <span id="nav-chat" class="count"></span></button>
       <button type="button" data-page="activity">Activity</button>
@@ -153,6 +154,14 @@
         <span id="guilds-find"><input id="guilds-find-name" type="search" placeholder="Find a guild by name" autocomplete="off"></span>
       </div>
       <div id="guilds"></div>
+    </section>
+
+    <section id="page-rankings" class="page" hidden>
+      <div class="toolbar">
+        <div id="rankings-board" class="seg"></div>
+        <button id="rankings-reset" type="button" class="danger admin-only">Start over</button>
+      </div>
+      <div id="rankings"></div>
     </section>
 
     <section id="page-guild" class="page" hidden>

@@ -13,6 +13,7 @@ mod control;
 mod edit;
 mod eventlog;
 mod packs;
+mod rankings;
 mod rewards;
 mod schedule;
 mod serverenv;
@@ -414,6 +415,15 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
         hub.subscribe(),
         until_stopped(stopped.clone()),
     ));
+    let ranker = rankings::Ranker::load(
+        Some(config.state.dir.join(rankings::FILE)),
+        Arc::clone(&hub),
+    )?;
+    tasks.spawn(rankings::run(
+        Arc::clone(&ranker),
+        hub.subscribe(),
+        until_stopped(stopped.clone()),
+    ));
     let rewarder = rewards::Rewarder::new(
         Arc::clone(&hub),
         config.control().ok().flatten(),
@@ -446,6 +456,7 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
                 scheduler: Arc::clone(&scheduler),
                 automator: Arc::clone(&automator),
                 rewarder: Arc::clone(&rewarder),
+                ranker: Arc::clone(&ranker),
             },
         );
         let router = admin.router();

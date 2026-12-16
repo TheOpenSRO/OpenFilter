@@ -48,6 +48,8 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | GET | `/schedule` | read | planned operations (see below) |
 | POST | `/schedule` | admin | plan one |
 | DELETE | `/schedule/{id}` | admin | remove a plan; one that is running is ended first |
+| GET | `/rankings` | read | a ranking board, or one character's standing (see below) |
+| DELETE | `/rankings` | admin | start the rankings over |
 | GET | `/automations` | read | the automations (see below) |
 | POST | `/automations` | admin | add one |
 | PUT | `/automations/{id}` | admin | replace one (to pause it, send it with `"enabled": false`) |
@@ -351,6 +353,35 @@ state folder. What they do is recorded as `scheduled` events, and their calls
 to the game server as `server_control` with `by` `schedule: <name>`, both in
 the audit trail.
 
+### `/rankings`: who leads, by the game's own facts
+
+Counted from the game server's events (`game`): `unique_killed` with a
+killer, to the killer; `pvp_kill`, a kill to the killer and a death to the
+victim; `plus_reached`, the highest plus to the character; `stall_sold`, the
+price and the count to the seller. Kept in `rankings.json` in the state
+directory (written once a minute when changed, and at a stop), for at most
+100,000 characters (a starting point, not measured; one more is counted in
+`dropped`). What happened before the filter saw the feed is not known.
+
+`GET /rankings?board=<board>&limit=<1-500, default 100>`: `board` is
+`uniques` (the default), `kills`, `job_kills`, `guild_war_kills`, `deaths`,
+`plus` or `sales`. Characters with nothing on the board are left out; a tie
+goes to who got there first.
+
+```json
+{"board": "uniques", "boards": ["uniques", "kills", "..."], "since_unix": 1797300000,
+ "characters": 214, "dropped": 0,
+ "rows": [{"place": 1, "character": "Aria", "account": "alice", "uniques": 41,
+           "kills": 12, "job_kills": 2, "guild_war_kills": 6, "free_pvp_kills": 3,
+           "murders": 1, "deaths": 4, "plus": 11, "plus_item": "ITEM_...",
+           "sales": 0, "sold": 0, "last_unix": 1797378000}]}
+```
+
+`GET /rankings?character=<name>`: that character's tally and its place on
+each board it is on, `{"since_unix", "tally", "places": {"uniques": 3}}`;
+`404` when nothing is counted for it. `DELETE /rankings` (admin) starts every
+count over and records `rankings_reset`.
+
 ### `/automations`: when this happens, do that
 
 BUILT. A rule names a kind of event, the fields it must have, how many it
@@ -509,7 +540,8 @@ or `failed`, and `detail`), `schedule_changed` (an operator planned, stopped
 or removed one: `by`, `change`, `id`, `name`), `automation` and
 `automation_changed` (see `/automations`), `silk_per_hour` (a round of
 payments: `accounts` paid, at most 100 named, `paid` counting them all,
-`amount`, `balance`, and `failed`, each with why). `seq` rises by one
+`amount`, `balance`, and `failed`, each with why), `rankings_reset` (`by`,
+`characters`: how many were counted). `seq` rises by one
 per event; pass the last one seen as `after` to continue. The history keeps the
 most recent 2,000. An event never carries a password or a token, and no payload but one: the
 line of a `gm_command`.

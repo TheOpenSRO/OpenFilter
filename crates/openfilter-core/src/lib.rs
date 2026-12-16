@@ -41,6 +41,7 @@ pub mod inspect;
 pub mod net;
 pub mod opensro;
 pub mod policy;
+pub mod ranking;
 pub mod records;
 pub mod reward;
 pub mod schedule;

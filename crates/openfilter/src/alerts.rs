@@ -24,7 +24,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::broadcast::Receiver;
 
 /// Every kind of event there is, by the name the API gives it.
-pub const KNOWN_EVENTS: [&str; 32] = [
+pub const KNOWN_EVENTS: [&str; 33] = [
     "session_opened",
     "session_closed",
     "rejected",
@@ -56,6 +56,7 @@ pub const KNOWN_EVENTS: [&str; 32] = [
     "server",
     "game",
     "silk_per_hour",
+    "rankings_reset",
     "server_control",
 ];
 
@@ -562,6 +563,11 @@ pub fn sentence(e: &Value) -> String {
                 Some(f) if !f.is_empty() => format!(", {} could not be", f.len()),
                 _ => String::new(),
             }
+        ),
+        "rankings_reset" => format!(
+            "{} started the rankings over ({} characters were counted)",
+            s(&e["by"]),
+            e["characters"]
         ),
         "scheduled" => format!(
             "Schedule: {} {}{}",

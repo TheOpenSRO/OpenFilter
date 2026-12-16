@@ -118,6 +118,7 @@ pub struct Admin {
     /// The automations.
     automator: Arc<Automator>,
     rewarder: Arc<crate::rewards::Rewarder>,
+    ranker: Arc<crate::rankings::Ranker>,
 }
 
 /// What runs beside the API and is managed through it.
@@ -128,6 +129,8 @@ pub struct Workers {
     pub automator: Arc<Automator>,
     /// Silk per hour.
     pub rewarder: Arc<crate::rewards::Rewarder>,
+    /// The rankings.
+    pub ranker: Arc<crate::rankings::Ranker>,
 }
 
 fn sha256(bytes: &[u8]) -> [u8; 32] {
@@ -203,6 +206,7 @@ impl Admin {
             scheduler: workers.scheduler,
             automator: workers.automator,
             rewarder: workers.rewarder,
+            ranker: workers.ranker,
         })
     }
 
@@ -295,6 +299,7 @@ impl Admin {
             .route("/schedule", get(schedule_list).post(schedule_add))
             .route("/schedule/{id}", delete(schedule_remove))
             .route("/schedule/{id}/stop", post(schedule_stop))
+            .route("/rankings", get(rankings).delete(rankings_reset))
             .route("/automations", get(automations_list).post(automation_add))
             .route(
                 "/automations/{id}",
@@ -1144,6 +1149,65 @@ async fn schedule_stop(
     }
 }
 
+/// `GET /rankings`'s query.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RankingsQuery {
+    board: Option<String>,
+    limit: Option<usize>,
+    character: Option<String>,
+}
+
+async fn rankings(
+    State(admin): State<Arc<Admin>>,
+    query: Result<Query<RankingsQuery>, axum::extract::rejection::QueryRejection>,
+) -> Response {
+    use openfilter_core::ranking::{Board, TOP_MAX};
+    let Ok(Query(query)) = query else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "the rankings take board, limit or character",
+        );
+    };
+    if let Some(name) = &query.character {
+        return match admin.ranker.character(name) {
+            Some(answer) => Json(answer).into_response(),
+            None => error(
+                StatusCode::NOT_FOUND,
+                "nothing ranked is counted for that character",
+            ),
+        };
+    }
+    let board = match query.board.as_deref() {
+        None => Board::Uniques,
+        Some(name) => match Board::parse(name) {
+            Some(board) => board,
+            None => {
+                let names: Vec<&str> = Board::ALL.iter().map(|b| b.as_str()).collect();
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    &format!("no board called {name}: {}", names.join(", ")),
+                );
+            }
+        },
+    };
+    let limit = query.limit.unwrap_or(100).clamp(1, TOP_MAX);
+    Json(admin.ranker.board(board, limit)).into_response()
+}
+
+async fn rankings_reset(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+) -> Response {
+    if let Err(refused) = admin_only(&identity) {
+        return refused;
+    }
+    admin
+        .ranker
+        .reset(&identity.name, u64::try_from(now_unix()).unwrap_or(0));
+    Json(json!({ "reset": true })).into_response()
+}
+
 async fn automations_list(State(admin): State<Arc<Admin>>) -> Response {
     Json(crate::automations::listed(&admin.automator)).into_response()
 }
@@ -1931,6 +1995,7 @@ role = "read"
                 scheduler,
                 automator,
                 rewarder: crate::rewards::Rewarder::new(Arc::clone(&hub), None, Default::default()),
+                ranker: crate::rankings::Ranker::load(None, Arc::clone(&hub)).unwrap(),
             },
         );
         Rig {
@@ -2424,6 +2489,68 @@ role = "read"
             }
         });
         (addr, seen)
+    }
+
+    #[tokio::test]
+    async fn rankings_count_the_game_and_start_over_for_an_admin() {
+        let rig = rig("rankings");
+        let fields: std::collections::BTreeMap<String, serde_json::Value> =
+            serde_json::from_value(json!({"killer": {"character": "Aria", "account": "alice"}}))
+                .unwrap();
+        let stamped = |seq| openfilter_proxy::Stamped {
+            seq,
+            unix: 1_000 + seq,
+            event: Event::Game {
+                kind: "unique_killed".into(),
+                code: "kill".into(),
+                time: String::new(),
+                fields: fields.clone(),
+            },
+        };
+        rig.admin.ranker.handle(&stamped(1));
+        rig.admin.ranker.handle(&stamped(2));
+
+        let (status, _, body) = call(&rig, get_as("/api/v1/rankings", READER)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["board"], "uniques");
+        assert_eq!(body["rows"][0]["character"], "Aria");
+        assert_eq!(body["rows"][0]["uniques"], 2);
+        assert_eq!(body["rows"][0]["place"], 1);
+        let (_, _, body) = call(&rig, get_as("/api/v1/rankings?board=kills", READER)).await;
+        assert_eq!(body["rows"], json!([]));
+        let (_, _, body) = call(&rig, get_as("/api/v1/rankings?character=aria", READER)).await;
+        assert_eq!(body["places"]["uniques"], 1);
+        for bad in ["/api/v1/rankings?board=levels", "/api/v1/rankings?sort=x"] {
+            let (status, _, _) = call(&rig, get_as(bad, READER)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+        }
+        let (status, _, _) = call(&rig, get_as("/api/v1/rankings?character=Nobody", READER)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let reset = |token| Call {
+            method: Method::DELETE,
+            path: "/api/v1/rankings",
+            from: "127.0.0.1",
+            token: Some(token),
+            body: None,
+        };
+        let (status, _, _) = call(&rig, reset(READER)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _, _) = call(&rig, reset(ADMIN)).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, _, body) = call(&rig, get_as("/api/v1/rankings", READER)).await;
+        assert_eq!(body["characters"], 0);
+        let events = serde_json::to_value(rig.hub.recent_events(5)).unwrap();
+        assert!(
+            events
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["type"] == "rankings_reset"
+                    && e["by"] == "owner"
+                    && e["characters"] == 1),
+            "{events}"
+        );
     }
 
     #[tokio::test]
