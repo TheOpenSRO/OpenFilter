@@ -163,9 +163,14 @@ read the game's own records and change nothing.
 **Characters** finds any character, online or not, by its name or its
 account's. Click one for its page: level, experience, skill and stat points,
 life and mana, gold, the three silk balances, where it stands (or was last
-saved), its guild and job; then what it wears, its bag, its pets' bags and its
+saved), its guild and job, its title, the suit it wears, its berserk orbs and
+whether a berserk runs, its murder record and PvP state, and its buffs with
+the time each has left (OpenSRO v0.1.699 and later; what the server does not
+keep for a character out of the world is not shown); then what it wears, its bag, its pets' bags and its
 account's storage, each item with its plus, durability and blue options. A
-character's name anywhere in the panel links here.
+character's name anywhere in the panel links here. On **Players**, a State
+column tags who wears a job suit, who is an assaulter or a murderer, and who
+is in a berserk.
 
 **Guilds** lists every guild with its level, points, members, master and
 union; **Unions** lists the unions and their guilds. A guild's page shows its

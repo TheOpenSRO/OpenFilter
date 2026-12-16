@@ -1366,7 +1366,28 @@ const pages = {
     if (c.job && c.job.kind !== 'none') {
       f.add('Job', c.job.kind + ', level ' + c.job.level + (c.job.alias ? ', as ' + c.job.alias : ''));
     }
-    if (c.berserk_orbs) f.add('Berserk', c.berserk_orbs + ' orbs');
+    if (c.hwan_level !== null && c.hwan_level !== undefined) {
+      f.add('Title', c.hwan_level === 0 ? el('span', 'none', 'dim')
+        : c.hwan_level === 255 ? (c.custom_title ? '\u201c' + c.custom_title + '\u201d (custom)' : 'custom, without text')
+          : 'title level ' + c.hwan_level);
+    }
+    if (c.job_suit && c.job_suit !== 'none') f.add('Wearing', 'a ' + c.job_suit + '\u2019s suit');
+    if (c.berserk) {
+      f.add('Berserk', num(c.berserk.orbs) + ' of 5 orbs' + (c.berserk.active ? '; berserk now, ' + msLeft(c.berserk.remaining_ms) + ' left' : ''));
+    } else if (c.berserk_orbs) {
+      f.add('Berserk', c.berserk_orbs + ' orbs');
+    }
+    if (c.pk) {
+      const pk = c.pk;
+      const parts = [];
+      if (pk.state) parts.push(pk.state === 'neutral' ? 'neutral' : pk.state);
+      parts.push(num(pk.daily) + ' today, ' + num(pk.total) + ' in all');
+      if (pk.penalty) parts.push('penalty ' + num(pk.penalty));
+      if (pk.keeper_seconds) parts.push('kept for ' + span(pk.keeper_seconds) + ' more in the world');
+      const cell = el('span', parts.join('; '));
+      if (pk.state === 'murderer') cell.className = 'bad';
+      f.add('Murders', cell);
+    }
     const ranked = await api('/rankings?character=' + enc).catch((e) => { if (e.message === 'signed out') throw e; return null; });
     if (ranked && Object.keys(ranked.places).length) {
       const cell = el('span');
@@ -1378,6 +1399,13 @@ const pages = {
       f.add('Rankings', cell);
     }
     box.appendChild(f.box);
+    if (c.buffs && c.buffs.length) {
+      box.appendChild(titled('Buffs', grid('char-buffs', [
+        { label: 'Skill', get: (b) => b.code || String(b.skill_id), show: (b) => b.code || 'skill ' + b.skill_id, title: (b) => 'Skill id ' + b.skill_id },
+        { label: 'Level', get: (b) => b.level, cls: 'num', show: (b) => String(b.level) },
+        { label: 'Left', get: (b) => (b.remaining_ms === null ? Infinity : b.remaining_ms), show: (b) => msLeft(b.remaining_ms) },
+      ], c.buffs)));
+    }
 
     if (items) {
       const from = (bag) => (s) => 'characters/' + enc + '/items/' + (bag === 'equipment' && s.slot === 8 ? 'job_slot' : bag) + '/' + s.slot;
@@ -3746,6 +3774,7 @@ function zoneName(zone) {
 function gameColumns(game) {
   if (!game) return [];
   const of = (r) => (r.character && game[r.character.toLowerCase()]) || null;
+  const states = Object.keys(game).some((k) => stateTags(game[k]).length);
   return [
     {
       label: 'Level', cls: 'num',
@@ -3758,7 +3787,39 @@ function gameColumns(game) {
       show: (r) => (of(r) ? zoneName(of(r).zone) : el('span', '–', 'dim')),
       title: (r) => (of(r) ? 'Region ' + of(r).region + ' at ' + of(r).x + ', ' + of(r).z : ''),
     },
-  ];
+  ].concat(states ? [
+    {
+      // OpenSRO round 931: the suit worn, the PvP state, a berserk running.
+      label: 'State',
+      get: (r) => stateTags(of(r)).map((t) => t[0]).join(' '),
+      show: (r) => {
+        const tags = stateTags(of(r));
+        if (!tags.length) return el('span', '', 'dim');
+        const cell = el('span');
+        tags.forEach((t, i) => {
+          if (i) cell.appendChild(document.createTextNode(' '));
+          cell.appendChild(el('span', t[0], 'tag ' + t[1]));
+        });
+        return cell;
+      },
+    },
+  ] : []);
+}
+
+// What /players says of a player's state, as tags: [text, colour].
+function stateTags(p) {
+  const tags = [];
+  if (!p) return tags;
+  if (p.job_suit && p.job_suit !== 'none') tags.push([p.job_suit, p.job_suit === 'thief' ? 'bad' : 'warn']);
+  if (p.pk_state === 'murderer') tags.push(['murderer', 'bad']);
+  else if (p.pk_state === 'assaulter') tags.push(['assaulter', 'warn']);
+  if (p.berserk) tags.push(['berserk', 'good']);
+  return tags;
+}
+
+// A time left in milliseconds, as people read it.
+function msLeft(ms) {
+  return ms === null || ms === undefined ? 'no end' : span(Math.max(1, Math.round(ms / 1000)));
 }
 
 // A connection's character, with a tag when its client declared a bot the
