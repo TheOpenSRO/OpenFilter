@@ -1,0 +1,118 @@
+// Browser regression for the embedded Game server page. From the repo root,
+// with Playwright and its Chromium installed, run node tools/world_settings_test.cjs.
+// All requests go to fixtures. No game, panel or saved settings are needed.
+'use strict';
+
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+
+async function check(browser) {
+  const page = await browser.newPage({ timezoneId: 'America/New_York', viewport: { width: 390, height: 850 } });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  const defaults = { macro: 1, chest: 2, server_menu: 3, quests: 4, letters: 5 };
+  const settings = { weather_enabled: true, minimap_buttons: defaults, seasonal_decorations: [], exp_rate: 2 };
+  const patches = [];
+  let role = 'admin';
+  await page.route('**/*', async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (['/', '/app.css', '/app.js'].includes(path)) {
+      return route.fulfill({ path: 'crates/openfilter/ui' + (path === '/' ? '/index.html' : path) });
+    }
+    if (req.method() === 'PATCH') {
+      assert.equal(path, '/api/v1/server/settings');
+      const patch = req.postDataJSON();
+      patches.push(patch);
+      Object.assign(settings, patch);
+      if (settings.minimap_buttons === null) settings.minimap_buttons = defaults;
+    }
+    const fixtures = {
+      '/api/v1/whoami': { role, name: 'Operator' },
+      '/api/v1/status': { control: true, stats: {} },
+      '/api/v1/opcodes/names': { names: [] },
+      '/api/v1/config': { config: {} },
+      '/api/v1/server/settings': { settings, overrides: Object.keys(settings), persistent: true },
+    };
+    await route.fulfill({ json: fixtures[path] || {} });
+  });
+  await page.addInitScript(() => sessionStorage.setItem('openfilter.token', 'fixture'));
+  await page.goto('https://panel.invalid/#/server');
+  const server = page.locator('#server');
+  const dialog = page.locator('#ask');
+  const open = async (text) => server.getByRole('button', { name: text, exact: true }).click();
+  const submit = async () => {
+    await page.locator('#ask-ok').click();
+    await dialog.waitFor({ state: 'hidden' });
+  };
+  await open('Turn off');
+  await submit();
+  assert.deepEqual(patches.pop(), { weather_enabled: false });
+  await open('Turn on');
+  await submit();
+  assert.deepEqual(patches.pop(), { weather_enabled: true });
+  const xmas = server.locator('tr').filter({ hasText: 'Christmas' });
+  await xmas.getByText('Change').click();
+  await dialog.locator('select').selectOption('scheduled');
+  const dates = dialog.locator('[type="datetime-local"]');
+  await dates.first().fill('2030-03-10T02:30');
+  await dates.last().fill('2030-03-10T04:00');
+  await page.locator('#ask-ok').click();
+  assert.match(await page.locator('#ask-error').innerText(), /does not exist/);
+  await dates.first().fill('2030-03-10T04:00');
+  await page.locator('#ask-ok').click();
+  assert.match(await page.locator('#ask-error').innerText(), /later/);
+  assert.equal(patches.length, 0);
+  // Save across the spring change, and preserve another operator's edit.
+  await dates.first().fill('2030-03-10T01:30');
+  const summer = { set: 'summer', mode: 'on' };
+  settings.seasonal_decorations = [summer];
+  await submit();
+  const saved = { set: 'christmas', mode: 'scheduled', start: '2030-03-10T06:30:00.000Z', end: '2030-03-10T08:00:00.000Z' };
+  assert.deepEqual(patches.pop(), { seasonal_decorations: [summer, saved] });
+  await xmas.getByText('Change').click();
+  assert.equal(await dates.first().inputValue(), '2030-03-10T01:30');
+  await dialog.locator('select').selectOption('off');
+  await submit();
+  assert.deepEqual(patches.pop(), { seasonal_decorations: [summer, { ...saved, mode: 'off' }] });
+  // Changes to the same set need a fresh review before the operator saves.
+  await xmas.getByText('Change').click();
+  await dialog.locator('select').selectOption('on');
+  settings.seasonal_decorations = [summer, saved];
+  await page.locator('#ask-ok').click();
+  assert.match(await page.locator('#ask-error').innerText(), /changed while you were editing/);
+  assert.equal(patches.length, 0);
+  await page.locator('#ask-cancel').click();
+  await open('Arrange');
+  const cells = dialog.locator('.minimap-grid button');
+  assert.equal(await cells.count(), 12);
+  await cells.nth(1).click();
+  assert.match(await cells.first().innerText(), /Item chest/);
+  await dialog.locator('select').selectOption('letters');
+  await cells.last().click();
+  assert.match(await cells.nth(4).innerText(), /Empty/);
+  await submit();
+  assert.deepEqual(patches.pop(), { minimap_buttons: { ...defaults, macro: 2, chest: 1, letters: 12 } });
+  await server.locator('.settings-group').filter({ hasText: 'Minimap buttons' }).getByText('Reset').click();
+  await submit();
+  assert.deepEqual(patches.pop(), { minimap_buttons: null });
+  role = 'read';
+  await page.reload();
+  await server.locator('.minimap-grid').waitFor();
+  assert.equal(await server.locator('.minimap-grid button').count(), 0);
+  assert.equal(await server.getByRole('button', { name: /^(Change|Turn on|Turn off|Arrange|Reset)$/ }).count(), 0);
+  delete settings.minimap_buttons;
+  delete settings.weather_enabled;
+  delete settings.seasonal_decorations;
+  await page.reload();
+  await server.getByRole('heading', { name: 'Rules', exact: true }).waitFor();
+  assert.doesNotMatch(await server.innerText(), /Seasonal decorations|Minimap buttons|Weather/);
+  assert.deepEqual(errors, []);
+  console.log('World settings passed');
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  try { await check(browser); } finally { await browser.close(); }
+})();

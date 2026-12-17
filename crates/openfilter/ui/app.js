@@ -258,6 +258,7 @@ function ask(opts) {
     Object.keys(inputs).forEach((k) => { values[k] = inputs[k].value.trim(); });
     return values;
   }
+  if (opts.setup) opts.setup(inputs, holder);
   const form = $('ask-form');
   form.onsubmit = async (e) => {
     e.preventDefault();
@@ -785,6 +786,183 @@ function ruleDialog(r) {
       toast(ruleLabel(r.name) + ' changed.');
     },
   });
+}
+
+// OpenSRO's live world settings (docs/CONTROL_API.md). Servers advertise
+// each field independently. The game owns both the weather and the clock.
+const SEASONS = [
+  ['christmas', 'Christmas'], ['halloween', 'Halloween'],
+  ['summer', 'Summer festival'], ['obt', 'China open beta'],
+];
+const MAP_BUTTONS = [
+  ['macro', 'Macro'], ['chest', 'Item chest'], ['server_menu', 'Server menu'],
+  ['quests', 'Quests'], ['letters', 'Letters'],
+];
+
+async function saveWorld(name, value) {
+  await api('/server/settings', { method: 'PATCH', body: { [name]: value } });
+  toast(value === null ? 'Reset to the server setting.' : 'Saved.');
+}
+
+function worldGroup(se, name, title, actions) {
+  const group = el('div', null, 'settings-group');
+  const head = el('div', null, 'block-head');
+  head.appendChild(el('h2', title));
+  if (role === 'admin') {
+    const buttons = el('div', null, 'row');
+    if ((se.overrides || []).includes(name)) {
+      buttons.appendChild(button('Reset', () => confirmThen('Reset ' + title.toLowerCase() + '?',
+        name === 'seasonal_decorations' ? 'All four sets and their schedules return to the server defaults.' : 'This restores the setting the server started with.', 'Reset',
+        () => saveWorld(name, null)), 'small'));
+    }
+    if (actions) actions(buttons);
+    head.appendChild(buttons);
+  }
+  group.appendChild(head);
+  return group;
+}
+
+function weatherGroup(se) {
+  const enabled = se.settings.weather_enabled;
+  const action = enabled ? 'Turn off' : 'Turn on';
+  const group = worldGroup(se, 'weather_enabled', 'Weather', (buttons) => {
+    buttons.appendChild(button(action, () => ask({
+      title: action + ' weather?', ok: action,
+      text: enabled ? 'The sky will stay clear.' : 'Rain and snow will come and go by region.',
+      run: () => saveWorld('weather_enabled', !enabled),
+    }), 'small'));
+  });
+  group.appendChild(el('p', enabled ? 'On · Rain and snow come and go by region.' : 'Off · Skies stay clear.'));
+  return group;
+}
+
+// Preserve a saved instant when the operator leaves its displayed minute
+// alone, including seconds and either occurrence of a repeated autumn hour.
+function seasonTime(value, saved) {
+  if (!value) throw new Error('Enter both the start and end times.');
+  if (saved && localInput(Date.parse(saved) / 1000) === value) return saved;
+  const d = new Date(value);
+  if (!Number.isFinite(d.getTime()) || localInput(d.getTime() / 1000) !== value) {
+    throw new Error('That local time does not exist. Check the date and daylight saving time.');
+  }
+  return d.toISOString();
+}
+
+function seasonDialog(row) {
+  const current = row.saved || { set: row.key, mode: 'off' };
+  const local = (s) => s ? localInput(Date.parse(s) / 1000) : '';
+  ask({
+    title: row.label + ' decorations', ok: 'Save',
+    text: 'Times use ' + Intl.DateTimeFormat().resolvedOptions().timeZone + '. On and Off override the schedule and keep the saved dates.',
+    fields: [
+      { name: 'mode', label: 'Show decorations', value: current.mode,
+        options: [['off', 'Off'], ['on', 'On'], ['scheduled', 'On a schedule']] },
+      { name: 'start', label: 'Turn on', type: 'datetime-local', value: local(current.start) },
+      { name: 'end', label: 'Turn off', type: 'datetime-local', value: local(current.end) },
+    ],
+    setup(inputs) {
+      const sync = () => {
+        for (const input of [inputs.start, inputs.end]) {
+          input.disabled = inputs.mode.value !== 'scheduled';
+          input.parentNode.hidden = input.disabled;
+        }
+      };
+      inputs.mode.addEventListener('change', sync);
+      sync();
+    },
+    async run(v) {
+      const next = { ...current, mode: v.mode };
+      if (v.mode === 'scheduled') {
+        next.start = seasonTime(v.start, current.start);
+        next.end = seasonTime(v.end, current.end);
+        if (Date.parse(next.end) <= Date.parse(next.start)) throw new Error('Turn off must be later than Turn on.');
+      }
+      // PATCH replaces the whole array. Keep edits to other sets made
+      // while this dialog was open, and flag conflicting edits to this one.
+      const latest = (await api('/server/settings')).settings.seasonal_decorations;
+      if (!Array.isArray(latest)) throw new Error('Seasonal decorations are unavailable. Refresh this page.');
+      const i = latest.findIndex((r) => r.set === row.key);
+      if (JSON.stringify(latest[i]) !== JSON.stringify(row.saved)) {
+        throw new Error('This set changed while you were editing. Cancel and reopen it.');
+      }
+      if (i < 0) latest.push(next);
+      else latest[i] = next;
+      await saveWorld('seasonal_decorations', latest);
+    },
+  });
+}
+
+function seasonGroup(se) {
+  const group = worldGroup(se, 'seasonal_decorations', 'Seasonal decorations');
+  group.appendChild(el('p', 'Times in ' + Intl.DateTimeFormat().resolvedOptions().timeZone + '. The game server runs each schedule even with the panel closed.', 'dim'));
+  const list = se.settings.seasonal_decorations;
+  const rows = SEASONS.map(([key, label]) => ({ key, label, saved: list.find((entry) => entry.set === key) }));
+  group.appendChild(grid('seasons', [
+    { label: 'Set', get: (r) => r.label },
+    { label: 'Mode', show: (r) => {
+      const entry = r.saved;
+      if (!entry || entry.mode !== 'scheduled') return entry && entry.mode === 'on' ? 'On' : 'Off';
+      const now = Date.now();
+      const status = now < Date.parse(entry.start) ? 'Upcoming' : now < Date.parse(entry.end) ? 'Active' : 'Ended';
+      const cell = el('div', status);
+      cell.appendChild(el('div', new Date(entry.start).toLocaleString() + ' – ' + new Date(entry.end).toLocaleString(), 'dim'));
+      return cell;
+    } },
+  ], rows, {
+    acts: role === 'admin' ? (r, td) => td.appendChild(button('Change', () => seasonDialog(r), 'small')) : null,
+  }));
+  return group;
+}
+
+// Keep empty positions and hidden buttons in the same six rows. Moving a
+// button onto an occupied slot sends the other button to the vacated slot.
+function minimapGrid(slots, picker) {
+  const grid = el('div', null, 'minimap-grid');
+  const cells = [];
+  function draw() {
+    cells.forEach((cell, index) => {
+      const slot = index + 1;
+      const owner = MAP_BUTTONS.find(([name]) => slots[name] === slot);
+      cell.textContent = slot + ' · ' + (owner ? owner[1] : 'Empty');
+      cell.classList.toggle('dim', !owner);
+      if (picker) cell.setAttribute('aria-pressed', String(slots[picker.value] === slot));
+    });
+  }
+  function move(slot) {
+    const other = MAP_BUTTONS.find(([name]) => slots[name] === slot);
+    if (other) slots[other[0]] = slots[picker.value];
+    slots[picker.value] = slot;
+    draw();
+  }
+  for (let i = 1; i <= 12; i++) {
+    const cell = picker ? button('', () => move(i)) : el('div');
+    cells.push(cell);
+    grid.appendChild(cell);
+  }
+  if (picker) picker.addEventListener('change', draw);
+  draw();
+  return grid;
+}
+
+function minimapDialog(current) {
+  const slots = { ...current };
+  ask({
+    title: 'Arrange minimap buttons', ok: 'Save layout',
+    text: 'Choose a button, then its destination. An occupied slot swaps the two buttons.',
+    fields: [{ name: 'move', label: 'Move', options: MAP_BUTTONS }],
+    setup(inputs, holder) { holder.appendChild(minimapGrid(slots, inputs.move)); },
+    run: () => saveWorld('minimap_buttons', slots),
+  });
+}
+
+function minimapGroup(se) {
+  const slots = se.settings.minimap_buttons;
+  const group = worldGroup(se, 'minimap_buttons', 'Minimap buttons', (buttons) => {
+    buttons.appendChild(button('Arrange', () => minimapDialog(slots), 'small'));
+  });
+  group.appendChild(el('p', 'The gap between columns lines up with South (S) on the minimap. Hidden buttons keep their slots.', 'dim'));
+  group.appendChild(minimapGrid(slots));
+  return group;
 }
 
 // OpenSRO round 934's scoped rules: a skill, an item or an action refused
@@ -2505,13 +2683,22 @@ const pages = {
     });
     box.appendChild(facts);
 
+    if ('weather_enabled' in se.settings) box.appendChild(weatherGroup(se));
+    const world = el('div', null, 'world-settings');
+    if (Array.isArray(se.settings.seasonal_decorations)) world.appendChild(seasonGroup(se));
+    if (se.settings.minimap_buttons) world.appendChild(minimapGroup(se));
+    if (world.childNodes.length) box.appendChild(world);
+
     const rules = el('div', null, 'settings-group');
     rules.appendChild(el('h2', 'Rules'));
     rules.appendChild(el('p', se.persistent
       ? 'A change takes effect at once and is kept across a server restart.'
       : 'A change takes effect at once, and lasts until the server restarts: it has no state file to keep changes in.', 'dim'));
     const changed = se.overrides || [];
-    const fields = Object.keys(se.settings).filter((name) => ['control_enabled_routes', 'control_disabled_routes', 'rules'].indexOf(name) < 0).map((name) => ({ name: name, value: se.settings[name], changed: changed.indexOf(name) >= 0 }));
+    const fields = Object.keys(se.settings).filter((name) => [
+      'control_enabled_routes', 'control_disabled_routes', 'rules',
+      'weather_enabled', 'seasonal_decorations', 'minimap_buttons',
+    ].indexOf(name) < 0).map((name) => ({ name: name, value: se.settings[name], changed: changed.indexOf(name) >= 0 }));
     rules.appendChild(grid('server-rules', [
       { label: 'Rule', get: (r) => ruleLabel(r.name), title: (r) => r.name },
       { label: 'Now', show: (r) => ruleValue(r.name, r.value), cls: 'mono' },

@@ -323,6 +323,20 @@ td.wrap { word-break: break-word; }
 .kv + .settings-group { margin-top: 1.6rem; }
 .settings-sub { margin: 0.5rem 0 0.9rem 1.2rem; }
 
+.world-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 0 2rem; }
+.world-settings .block-head { flex-wrap: wrap; gap: 0.4rem; }
+.minimap-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.3rem; }
+.minimap-grid::before {
+  content: "S";
+  grid-column: 1 / -1;
+  justify-self: center;
+  color: var(--mark);
+  font: 700 0.86rem var(--mono);
+}
+.minimap-grid > * { padding: 0.3rem 0.6rem; text-align: left; background: var(--sheet); border: 1px solid var(--rule); }
+.minimap-grid > [aria-pressed="true"] { color: var(--paper); background: var(--ink); }
+.minimap-grid button { white-space: normal; }
+
 /* --- dialog and toasts --- */
 
 dialog {

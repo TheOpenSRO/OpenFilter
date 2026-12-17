@@ -289,6 +289,19 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"device": "a0b1c2d3e4f5", "m
      http://127.0.0.1:15790/api/v1/server/ban
 ```
 
+Check `GET server/settings` for available fields before sending a patch.
+On servers that offer them (OpenSRO's `docs/CONTROL_API.md`), these settings
+can be changed independently. Send `null` for a field to reset it.
+
+- `weather_enabled` takes a boolean. The default is `true`.
+- `seasonal_decorations` replaces the whole array. Each entry names one
+  `set` (`christmas`, `halloween`, `summer`, `obt`) and a `mode` (`on`, `off`,
+  `scheduled`). A schedule requires RFC 3339 `start` (inclusive) and `end`
+  (exclusive) times. Omitted sets are off. The default is `[]`.
+- `minimap_buttons` replaces all five positions. Use distinct integers
+  from 1 through 12. The default layout is
+  `{"macro":1,"chest":2,"server_menu":3,"quests":4,"letters":5}`.
+
 - A `GET` takes any token; anything else takes an admin token, and is
   recorded as a `server_control` event (`by`, `what`, `detail`: the request as
   sent, and `refused`: the server's reason, or `null`).

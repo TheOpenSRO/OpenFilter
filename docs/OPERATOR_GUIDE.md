@@ -286,6 +286,22 @@ player is told properly and they hold even if the filter is taken away.
 
 The page is empty unless `[control]` is set.
 
+When OpenSRO offers these settings, admins can also change the following.
+
+- **Weather** lets rain and snow come and go by region. Turn it off for
+  clear skies.
+- **Seasonal decorations** lets you change Christmas, Halloween, Summer
+  festival and China open beta separately. Choose **On a schedule** and
+  enter both times in the browser time zone shown. The panel sends UTC to the game server.
+  Decorations appear at the start and disappear at the end, even if
+  the panel is closed. Switching to **On** or **Off** keeps the saved
+  dates for later. **Reset** restores all four sets to server defaults.
+- **Minimap buttons** shows six rows of slots. Choose **Arrange**, pick
+  a button, then choose a slot. Choosing an occupied slot swaps the two
+  buttons. Slot 1 is top left, 2 top right and 3 starts the second row.
+  The gap lines up with South on the minimap. Hidden buttons keep their
+  slots. Choose **Save layout** to apply or **Reset** to restore defaults.
+
 **Reward everyone online** (admins) gives silk to every account in the world,
 or an item to every character, for an event or an apology. Choose the
 lowest level, whether one per PC, per address or every account, and whether
