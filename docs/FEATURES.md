@@ -251,9 +251,10 @@ through OpenSRO's UI hook (`docs/OPENSRO_INTEGRATION.md`, section 8):
 
 | Feature | State | Notes |
 | --- | --- | --- |
-| Unique status and event times, in the game | BUILT | `[ingame]`: the menu's **Uniques and events** window. Needs OpenSRO round 949 (built there, not released when this was written) |
+| Unique status and event times, in the game | BUILT | `[ingame]`: the menu's **Uniques and events** window. Needs OpenSRO v0.1.717 (round 949) and its client |
 | Rankings and a player's own kill counters, in the game | BUILT | `[ingame]`: the **Rankings** window |
-| Title manager, name changer, in the game | PROPOSED | on the same hook; the name change needs OpenSRO's rename (its round 950) |
+| Title manager, in the game | BUILT | `[[ingame.title]]`: titles earned by the rankings' counts, put on and taken off by the player (the game's custom title, OpenSRO round 944) |
+| Name changer, in the game | BUILT | `[ingame.rename]`: a new name for a price in silk, through OpenSRO's rename (round 950); the price is given back when the name is refused |
 
 ### The game server
 

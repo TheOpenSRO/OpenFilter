@@ -1138,6 +1138,9 @@ impl Config {
                     .to_string(),
             );
         }
+        self.ingame
+            .validate()
+            .map_err(|why| ConfigError(format!("[ingame] {why}")))?;
         if self.ingame.enabled && self.control.is_none() {
             warnings.push(
                 "[ingame] shows its windows through the game server's control API: without [control] nothing is shown"
@@ -1702,6 +1705,17 @@ strikes = 0
             .iter()
             .any(|w| w.contains("[ingame]")));
         assert!(with("[ingame]\nenabeld = true").is_err());
+        let titled = with(
+            "[ingame]\nenabled = true\n[[ingame.title]]\ntext = \"Unique Hunter\"\nboard = \"uniques\"\nneeds = 10\n[ingame.rename]\nprice = 500",
+        )
+        .unwrap();
+        assert_eq!(titled.ingame.titles[0].needs, 10);
+        assert_eq!(titled.ingame.rename.balance, "silk");
+        assert!(titled.validate().is_ok());
+        assert!(with("[[ingame.title]]\ntext = \"<b>\"")
+            .unwrap()
+            .validate()
+            .is_err());
         assert!(with("[gate]\nshared = [\"0.0.0.0/0\"]")
             .unwrap()
             .gate()

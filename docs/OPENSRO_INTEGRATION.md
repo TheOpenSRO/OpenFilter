@@ -390,7 +390,7 @@ body on as it does round 924's fields; the panel's **Change…** dialog offers
 the title, murder record, state and orbs, and the Buffs table ends one buff
 or all.
 
-### 8. Windows the server draws in the client — built in OpenSRO, not released
+### 8. Windows the server draws in the client — BUILT in OpenSRO
 
 **DECIDED** (2026-12-16): what a filter shows inside the game goes through a
 hook in OpenSRO first, so the stock client shows it and a player installs
@@ -400,9 +400,8 @@ operator's program describes and reports what the player pressed, so any
 filter can use it and a server without one shows nothing.
 
 Asked of OpenSRO on 2026-12-16. Its round 949 builds it (OpenSRO's
-`docs/CONTROL_API.md`, "The UI hook", and `docs/protocol/ui_hook.md`; on a
-branch there when this was written, so what follows is **BUILT** here
-against that description and not yet run against a released server):
+`docs/CONTROL_API.md`, "The UI hook", and `docs/protocol/ui_hook.md`; released as
+v0.1.717 with round 950's rename):
 
 - `GET` / `PUT /v1/ui/menu`: the whole menu, `{"entries":[{"id","label"}]}`,
   kept by the server in memory only.
@@ -426,6 +425,17 @@ What the filter does with it (**BUILT**, `[ingame]`, off unless turned on):
   admin token, so another tool behind the filter can use the hook too.
 - The feed's three kinds become the filter's `ui` event.
 
-**PROPOSED**, still: a title manager; a name change paid in silk, on
-OpenSRO's rename (`name` on `PATCH /v1/characters/{name}`, its round 950);
-HUD lines for what is about to start.
+- **Titles** (`[[ingame.title]]`): a player wears a title it has earned by
+  the rankings' counts, as `custom_title` on `PATCH /v1/characters/{name}`
+  (round 944); the title it had before is kept in `state/ingame.json` and
+  given back with `hwan_level` when it takes the filter's off.
+- **A name change** (`[ingame.rename]`): the price is taken with
+  `POST /v1/silk` (a negative amount; `changed` says what moved), then
+  `{"name"}` on `PATCH /v1/characters/{name}` (round 950, which disconnects
+  the player and retires the old name). A name the server refuses gives the
+  price back. Each request carries a `request_id`.
+
+Run against v0.1.717: the menu is taken by the server. **OPEN**: the windows
+have not yet been looked at in a client.
+
+**PROPOSED**, still: HUD lines for what is about to start.

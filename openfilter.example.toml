@@ -308,6 +308,24 @@ allow = ["127.0.0.1", "::1"]
 # enabled = true
 # status = true            # the unique monsters, and what is coming up
 # rankings = true          # the rankings, and the player's own counts
+#
+# # Titles players put on themselves from the Titles window: the game's
+# # custom title, with this text (1 to 20 letters, digits and single spaces).
+# # `board` and `needs` say what earns it, by the Rankings' counts: uniques,
+# # kills, job_kills, guild_war_kills, deaths, plus or sales. Without them
+# # anyone may wear it. At most 50.
+# [[ingame.title]]
+# text = "Unique Hunter"
+# board = "uniques"
+# needs = 10
+#
+# # A new character name for a price, from the Change name window (OpenSRO
+# # round 950). The price is taken first and given back when the name is
+# # refused. The player is disconnected and logs in under the new name; the
+# # old name is retired. Price 0 (the default): not offered.
+# [ingame.rename]
+# price = 500
+# balance = "silk"         # "silk", "gift" or "point"
 
 # -------------------------------------------------------------------- state
 [state]

@@ -3557,7 +3557,7 @@ function describe(e) {
     case 'ui': {
       // A player's use of the windows the filter shows in the game.
       kind = 'game'; tag = ['in game', 'dim'];
-      const names = { 'of.status': 'Uniques and events', 'of.rankings': 'Rankings' };
+      const names = { 'of.status': 'Uniques and events', 'of.rankings': 'Rankings', 'of.titles': 'Titles', 'of.rename': 'Change name' };
       const name = (id) => names[id] || id;
       parts = [who(e.character), e.kind === 'ui_menu' ? ' opened ' + name(e.entry) + ' from the game\u2019s menu'
         : e.kind === 'ui_action' ? ' pressed ' + e.button + ' in ' + name(e.window)

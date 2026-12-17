@@ -8,6 +8,8 @@
 //! already keeps (the rankings, the unique monsters, what is planned) and the
 //! time it is given; who is sent it, and when, is the caller's.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -17,6 +19,22 @@ use crate::ranking::{Board, Rankings, Unique};
 pub const STATUS: &str = "of.status";
 /// The menu entry and window of the rankings.
 pub const RANKINGS: &str = "of.rankings";
+/// The menu entry and window of the titles a player may wear.
+pub const TITLES: &str = "of.titles";
+/// The menu entry and window of the name change.
+pub const RENAME: &str = "of.rename";
+/// The button that puts the picked title on.
+pub const WEAR: &str = "wear";
+/// The button that takes a title of the filter's off.
+pub const TAKE_OFF: &str = "off";
+/// The button that asks for the name typed.
+pub const CHANGE: &str = "change";
+/// The list of titles, and the input of the new name.
+const PICK: &str = "title";
+const NAME: &str = "name";
+/// The most titles an operator may offer. DECIDED: they are one list in a
+/// window.
+pub const TITLES_MAX: usize = 50;
 /// The start of every id the filter uses, so another tool's entries in the
 /// same menu are told from its own.
 pub const OWN: &str = "of.";
@@ -40,6 +58,46 @@ pub struct InGame {
     pub status: bool,
     /// The window of the rankings and the player's own counts.
     pub rankings: bool,
+    /// `[[ingame.title]]`: the titles players may wear, each for what it
+    /// asks. With none there is no Titles window.
+    #[serde(rename = "title")]
+    pub titles: Vec<Title>,
+    /// `[ingame.rename]`: a new name for a price. Off at price 0.
+    pub rename: Rename,
+}
+
+/// A title a player may put on: the game's custom title, with this text.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Title {
+    /// The text on the name plate: 1 to 20 letters, digits and single
+    /// spaces (the game's custom title holds 20).
+    pub text: String,
+    /// The count it is earned by; left out, everyone may wear it.
+    #[serde(default)]
+    pub board: Option<Board>,
+    /// How much of that count it takes.
+    #[serde(default)]
+    pub needs: u64,
+}
+
+/// What a new name costs.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Rename {
+    /// The price; 0 (the default) offers no name change.
+    pub price: u32,
+    /// The balance it is taken from: `silk`, `gift` or `point`.
+    pub balance: String,
+}
+
+impl Default for Rename {
+    fn default() -> Self {
+        Rename {
+            price: 0,
+            balance: "silk".to_string(),
+        }
+    }
 }
 
 impl Default for InGame {
@@ -48,6 +106,8 @@ impl Default for InGame {
             enabled: false,
             status: true,
             rankings: true,
+            titles: Vec::new(),
+            rename: Rename::default(),
         }
     }
 }
@@ -72,6 +132,23 @@ pub enum Show {
     Status,
     /// The rankings.
     Rankings,
+    /// The titles.
+    Titles,
+    /// The name change.
+    Rename,
+}
+
+/// What a player asked for with a pick or a press.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// A window, shown or shown again.
+    Show(Show),
+    /// To wear the title at this place in `[[ingame.title]]`.
+    Wear(usize),
+    /// To take the filter's title off.
+    TakeOff,
+    /// This new name.
+    Rename(String),
 }
 
 impl Show {
@@ -80,6 +157,8 @@ impl Show {
         match self {
             Show::Status => STATUS,
             Show::Rankings => RANKINGS,
+            Show::Titles => TITLES,
+            Show::Rename => RENAME,
         }
     }
 }
@@ -93,6 +172,12 @@ impl InGame {
         }
         if self.enabled && self.rankings {
             entries.push(json!({ "id": RANKINGS, "label": "Rankings" }));
+        }
+        if self.enabled && !self.titles.is_empty() {
+            entries.push(json!({ "id": TITLES, "label": "Titles" }));
+        }
+        if self.enabled && self.rename.price > 0 {
+            entries.push(json!({ "id": RENAME, "label": "Change name" }));
         }
         entries
     }
@@ -115,13 +200,174 @@ impl InGame {
         match entry {
             STATUS if self.enabled && self.status => Some(Show::Status),
             RANKINGS if self.enabled && self.rankings => Some(Show::Rankings),
+            TITLES if self.enabled && !self.titles.is_empty() => Some(Show::Titles),
+            RENAME if self.enabled && self.rename.price > 0 => Some(Show::Rename),
             _ => None,
         }
     }
 
-    /// What a pressed button asks for: only "again", of a window of ours.
-    pub fn pressed(&self, window: &str, button: &str) -> Option<Show> {
-        (button == REFRESH).then(|| self.picked(window)).flatten()
+    /// What a pressed button asks for, in a window of ours that is on, with
+    /// what the window's inputs held and the rows picked.
+    pub fn pressed(
+        &self,
+        window: &str,
+        button: &str,
+        inputs: &BTreeMap<String, String>,
+        picks: &BTreeMap<String, u64>,
+    ) -> Option<Ask> {
+        let show = self.picked(window)?;
+        Some(match (show, button) {
+            (_, REFRESH) => Ask::Show(show),
+            (Show::Titles, WEAR) => match picks
+                .get(PICK)
+                .and_then(|row| usize::try_from(*row).ok())
+                .filter(|row| *row < self.titles.len())
+            {
+                Some(row) => Ask::Wear(row),
+                // Nothing picked: the window again.
+                None => Ask::Show(show),
+            },
+            (Show::Titles, TAKE_OFF) => Ask::TakeOff,
+            (Show::Rename, CHANGE) => {
+                Ask::Rename(inputs.get(NAME).map_or("", |n| n.trim()).to_string())
+            }
+            _ => return None,
+        })
+    }
+
+    /// Checks `[ingame]`: each title's text is one the game's custom title
+    /// takes, used once, and names what earns it; the price has a balance.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.titles.len() > TITLES_MAX {
+            return Err(format!("at most {TITLES_MAX} titles"));
+        }
+        for (i, t) in self.titles.iter().enumerate() {
+            let text = &t.text;
+            let fits = (1..=20).contains(&text.chars().count())
+                && text.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ')
+                && !text.starts_with(' ')
+                && !text.ends_with(' ')
+                && !text.contains("  ");
+            if !fits {
+                return Err(format!(
+                    "title {text:?}: 1 to 20 letters, digits and single spaces"
+                ));
+            }
+            if self.titles[..i]
+                .iter()
+                .any(|o| o.text.eq_ignore_ascii_case(text))
+            {
+                return Err(format!("title {text:?} is there twice"));
+            }
+            if t.board.is_some() != (t.needs > 0) {
+                return Err(format!(
+                    "title {text:?}: give both `board` and `needs`, or neither (anyone may wear it)"
+                ));
+            }
+        }
+        if !matches!(self.rename.balance.as_str(), "silk" | "gift" | "point") {
+            return Err("rename: balance is \"silk\", \"gift\" or \"point\"".to_string());
+        }
+        if self.rename.price > 1_000_000 {
+            return Err("rename: a price of at most 1,000,000".to_string());
+        }
+        Ok(())
+    }
+
+    /// Whether `text` is one of the titles offered.
+    pub fn is_title(&self, text: &str) -> bool {
+        self.titles.iter().any(|t| t.text == text)
+    }
+
+    /// Whether the character `me` may wear the title at `row`.
+    pub fn earned(&self, row: usize, rankings: &Rankings, me: &str) -> bool {
+        self.titles.get(row).is_some_and(|t| match t.board {
+            Some(board) => rankings.get(me).map_or(0, |tally| board.value(tally)) >= t.needs,
+            None => true,
+        })
+    }
+
+    /// The window of the titles, for the character `me`, under `note` (what
+    /// just happened, or empty).
+    pub fn titles_window(&self, rankings: &Rankings, me: &str, note: &str) -> Value {
+        let items: Vec<Value> = self
+            .titles
+            .iter()
+            .map(|t| {
+                let line = match t.board {
+                    None => format!("{}: for everyone", t.text),
+                    Some(board) => {
+                        let has = rankings.get(me).map_or(0, |tally| board.value(tally));
+                        let what = match board {
+                            Board::Uniques => "unique monsters killed",
+                            Board::Kills => "players killed",
+                            Board::JobKills => "kills in the job war",
+                            Board::GuildWarKills => "kills in a guild war",
+                            Board::Deaths => "deaths to a player",
+                            Board::Plus => "as the highest plus",
+                            Board::Sales => "gold from your stall",
+                        };
+                        if has >= t.needs {
+                            format!("{}: earned ({} {what})", t.text, grouped(t.needs))
+                        } else {
+                            format!(
+                                "{}: {} {what}, you have {}",
+                                t.text,
+                                grouped(t.needs),
+                                grouped(has)
+                            )
+                        }
+                    }
+                };
+                json!(plain(&line, CELL))
+            })
+            .collect();
+        let intro = "Pick a title you have earned and press Wear. It shows beside your name.";
+        let text = if note.is_empty() {
+            intro.to_string()
+        } else {
+            format!("{}\n{intro}", plain(note, 300))
+        };
+        json!({
+            "title": "Titles",
+            "blocks": [
+                { "kind": "text", "text": text },
+                { "kind": "list", "id": PICK, "items": items },
+                { "kind": "buttons", "buttons": [
+                    { "id": WEAR, "label": "Wear" },
+                    { "id": TAKE_OFF, "label": "Take it off" },
+                    { "id": REFRESH, "label": "Refresh" },
+                ]},
+            ],
+        })
+    }
+
+    /// The window of the name change, under `note` (why the last try did
+    /// not go through, or empty).
+    pub fn rename_window(&self, note: &str) -> Value {
+        let balance = match self.rename.balance.as_str() {
+            "gift" => "gift silk",
+            "point" => "silk points",
+            _ => "silk",
+        };
+        let terms = format!(
+            "A new name costs {} {balance}. You are disconnected and log in again under the \
+             new name. The old name cannot be taken again, by you or anyone.",
+            grouped(u64::from(self.rename.price))
+        );
+        let text = if note.is_empty() {
+            terms
+        } else {
+            format!("{}\n{terms}", plain(note, 300))
+        };
+        json!({
+            "title": "Change name",
+            "blocks": [
+                { "kind": "text", "text": text },
+                { "kind": "input", "id": NAME, "label": "New name", "max": 12 },
+                { "kind": "buttons", "buttons": [{ "id": CHANGE, "label": "Change my name" }] },
+            ],
+        })
     }
 }
 
@@ -328,7 +574,10 @@ pub fn rankings_window(rankings: &Rankings, me: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
+
+    fn none() -> BTreeMap<String, String> {
+        BTreeMap::new()
+    }
 
     fn on() -> InGame {
         InGame {
@@ -343,7 +592,10 @@ mod tests {
         assert!(!off.enabled);
         assert!(off.entries().is_empty());
         assert_eq!(off.picked(STATUS), None);
-        assert_eq!(off.pressed(RANKINGS, REFRESH), None);
+        assert_eq!(
+            off.pressed(RANKINGS, REFRESH, &none(), &BTreeMap::new()),
+            None
+        );
     }
 
     #[test]
@@ -372,8 +624,14 @@ mod tests {
         assert_eq!(config.entries().len(), 1);
         assert_eq!(config.picked(RANKINGS), None);
         assert_eq!(config.picked(STATUS), Some(Show::Status));
-        assert_eq!(config.pressed(STATUS, REFRESH), Some(Show::Status));
-        assert_eq!(config.pressed(STATUS, "other"), None);
+        assert_eq!(
+            config.pressed(STATUS, REFRESH, &none(), &BTreeMap::new()),
+            Some(Ask::Show(Show::Status))
+        );
+        assert_eq!(
+            config.pressed(STATUS, "other", &none(), &BTreeMap::new()),
+            None
+        );
         assert_eq!(config.picked("shop"), None);
     }
 
@@ -537,5 +795,127 @@ mod tests {
                 assert!(t["columns"].as_array().unwrap().len() <= 8);
             }
         }
+    }
+
+    fn titled() -> InGame {
+        InGame {
+            titles: vec![
+                Title {
+                    text: "Newcomer".into(),
+                    board: None,
+                    needs: 0,
+                },
+                Title {
+                    text: "Unique Hunter".into(),
+                    board: Some(Board::Uniques),
+                    needs: 2,
+                },
+            ],
+            rename: Rename {
+                price: 500,
+                balance: "silk".into(),
+            },
+            ..on()
+        }
+    }
+
+    #[test]
+    fn titles_are_worn_when_earned_and_the_window_says_how_far() {
+        let config = titled();
+        assert!(config.validate().is_ok());
+        assert_eq!(config.entries().len(), 4);
+        let mut r = Rankings::default();
+        let killed = fields(&[
+            ("monster", json!({ "code": "MOB_A", "id": 1 })),
+            ("killer", json!({ "character": "Aria", "account": "a" })),
+        ]);
+        r.count("unique_killed", "kill", &killed, 5);
+        assert!(config.earned(0, &r, "Aria"));
+        assert!(!config.earned(1, &r, "Aria"));
+        assert!(!config.earned(9, &r, "Aria"));
+        let w = config.titles_window(&r, "Aria", "");
+        assert_eq!(w["blocks"][1]["items"][0], "Newcomer: for everyone");
+        assert_eq!(
+            w["blocks"][1]["items"][1],
+            "Unique Hunter: 2 unique monsters killed, you have 1"
+        );
+        r.count("unique_killed", "kill", &killed, 6);
+        assert!(config.earned(1, &r, "Aria"));
+        let w = config.titles_window(&r, "Aria", "You now wear Newcomer.");
+        assert_eq!(
+            w["blocks"][1]["items"][1],
+            "Unique Hunter: earned (2 unique monsters killed)"
+        );
+        assert!(w["blocks"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("You now wear Newcomer.\n"));
+
+        let pick = |row: u64| BTreeMap::from([("title".to_string(), row)]);
+        assert_eq!(
+            config.pressed(TITLES, WEAR, &none(), &pick(1)),
+            Some(Ask::Wear(1))
+        );
+        // A row that is not there, or none picked: the window again.
+        assert_eq!(
+            config.pressed(TITLES, WEAR, &none(), &pick(7)),
+            Some(Ask::Show(Show::Titles))
+        );
+        assert_eq!(
+            config.pressed(TITLES, WEAR, &none(), &BTreeMap::new()),
+            Some(Ask::Show(Show::Titles))
+        );
+        assert_eq!(
+            config.pressed(TITLES, TAKE_OFF, &none(), &BTreeMap::new()),
+            Some(Ask::TakeOff)
+        );
+        // With no titles offered, a press in that window is nobody's.
+        assert_eq!(on().pressed(TITLES, WEAR, &none(), &pick(0)), None);
+        assert!(config.is_title("Unique Hunter") && !config.is_title("Other"));
+    }
+
+    #[test]
+    fn a_name_change_is_asked_with_the_name_typed_and_only_when_it_has_a_price() {
+        let config = titled();
+        let typed = BTreeMap::from([("name".to_string(), " Nova ".to_string())]);
+        assert_eq!(
+            config.pressed(RENAME, CHANGE, &typed, &BTreeMap::new()),
+            Some(Ask::Rename("Nova".into()))
+        );
+        assert_eq!(on().pressed(RENAME, CHANGE, &typed, &BTreeMap::new()), None);
+        assert_eq!(on().picked(RENAME), None);
+        let w = config.rename_window("That name is taken.");
+        let text = w["blocks"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with("That name is taken.\nA new name costs 500 silk."));
+        assert_eq!(w["blocks"][1]["max"], 12);
+    }
+
+    #[test]
+    fn titles_and_the_price_are_checked() {
+        let with = |text: &str, board: Option<Board>, needs: u64| InGame {
+            titles: vec![Title {
+                text: text.into(),
+                board,
+                needs,
+            }],
+            ..on()
+        };
+        assert!(with("Night Guard", None, 0).validate().is_ok());
+        assert!(with("", None, 0).validate().is_err());
+        assert!(with("Twenty one characters", None, 0).validate().is_err());
+        assert!(with("two  spaces", None, 0).validate().is_err());
+        assert!(with("<b>", None, 0).validate().is_err());
+        assert!(with("Hunter", Some(Board::Uniques), 0).validate().is_err());
+        assert!(with("Hunter", None, 5).validate().is_err());
+        let mut twice = titled();
+        twice.titles.push(Title {
+            text: "newcomer".into(),
+            board: None,
+            needs: 0,
+        });
+        assert!(twice.validate().is_err());
+        let mut odd = titled();
+        odd.rename.balance = "gold".into();
+        assert!(odd.validate().is_err());
     }
 }

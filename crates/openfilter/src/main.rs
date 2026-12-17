@@ -462,13 +462,14 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
     // the UI hook.
     if let Some(control) = config.control().ok().flatten() {
         tasks.spawn(ingame::run(
-            ingame::Host::new(
+            ingame::Host::load(
+                Some(config.state.dir.join(ingame::FILE)),
                 config.ingame.clone(),
                 control,
                 Arc::clone(&ranker),
                 Arc::clone(&scheduler),
                 Arc::clone(&games),
-            ),
+            )?,
             hub.subscribe(),
             until_stopped(stopped.clone()),
         ));

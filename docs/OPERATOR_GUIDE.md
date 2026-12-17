@@ -400,6 +400,19 @@ in a menu inside the game, behind a button the game's client draws:
   ten of the boards for uniques, PvP, the job war, guild wars, plus and
   stall sales.
 
+- **Titles**, when the file has `[[ingame.title]]`: the titles you offer,
+  each with what earns it by the Rankings' counts (ten unique kills, say)
+  and how far the player is. **Wear** puts the picked one beside the
+  player's name, as the game's custom title; **Take it off** gives back the
+  title the character had before. A title is checked again when it is put
+  on, and the counts start over when you start the rankings over.
+- **Change name**, when `[ingame.rename]` has a price: the player types a
+  new name and pays in silk, gift silk or points. The price is taken first
+  and given back if the game server refuses the name (taken, not allowed).
+  The game server then disconnects the player, who logs in under the new
+  name; the old name cannot be taken again by anyone. The Game log has the
+  silk taken and the rename.
+
 Each window has **Refresh**. The windows are the game's own: the filter
 describes them to the game server and the client draws them, so players
 install nothing, and each begins with the client's own line saying it comes
