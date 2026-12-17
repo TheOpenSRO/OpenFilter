@@ -12,7 +12,7 @@ async function check(browser) {
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
   const defaults = { macro: 1, chest: 2, server_menu: 3, quests: 4, letters: 5 };
-  const settings = { weather_enabled: true, minimap_buttons: defaults, seasonal_decorations: [], exp_rate: 2 };
+  const settings = { stack_sizes: {}, weather_enabled: true, minimap_buttons: defaults, seasonal_decorations: [], exp_rate: 2 };
   const patches = [];
   let role = 'admin';
   await page.route('**/*', async (route) => {
@@ -26,6 +26,7 @@ async function check(browser) {
       const patch = req.postDataJSON();
       patches.push(patch);
       Object.assign(settings, patch);
+      if (settings.stack_sizes === null) settings.stack_sizes = {};
       if (settings.minimap_buttons === null) settings.minimap_buttons = defaults;
     }
     const fixtures = {
@@ -46,6 +47,25 @@ async function check(browser) {
     await page.locator('#ask-ok').click();
     await dialog.waitFor({ state: 'hidden' });
   };
+  await open('Set limit');
+  const stack = dialog.locator('input[type=number]');
+  await stack.fill('32768');
+  await page.locator('#ask-ok').click();
+  assert.equal(patches.length, 0);
+  await stack.fill('5000');
+  settings.stack_sizes.bolts = 300;
+  await submit();
+  assert.deepEqual(patches.pop(), { stack_sizes: { hp_potions: 5000, bolts: 300 } });
+  await server.getByText('HP potions', { exact: true }).waitFor();
+  await open('Set limit');
+  await dialog.locator('select').selectOption('bolts');
+  assert.equal(await stack.inputValue(), '300');
+  await stack.fill('');
+  await submit();
+  assert.deepEqual(patches.pop(), { stack_sizes: { hp_potions: 5000 } });
+  await server.locator('.settings-group').filter({ hasText: 'Stack sizes' }).getByText('Reset', { exact: true }).click();
+  await submit();
+  assert.deepEqual(patches.pop(), { stack_sizes: null });
   await open('Turn off');
   await submit();
   assert.deepEqual(patches.pop(), { weather_enabled: false });
@@ -101,13 +121,14 @@ async function check(browser) {
   await page.reload();
   await server.locator('.minimap-grid').waitFor();
   assert.equal(await server.locator('.minimap-grid button').count(), 0);
-  assert.equal(await server.getByRole('button', { name: /^(Change|Turn on|Turn off|Arrange|Reset)$/ }).count(), 0);
+  assert.equal(await server.getByRole('button', { name: /^(Set limit|Change|Turn on|Turn off|Arrange|Reset)$/ }).count(), 0);
   delete settings.minimap_buttons;
   delete settings.weather_enabled;
+  delete settings.stack_sizes;
   delete settings.seasonal_decorations;
   await page.reload();
   await server.getByRole('heading', { name: 'Rules', exact: true }).waitFor();
-  assert.doesNotMatch(await server.innerText(), /Seasonal decorations|Minimap buttons|Weather/);
+  assert.doesNotMatch(await server.innerText(), /Stack sizes|Seasonal decorations|Minimap buttons|Weather/);
   assert.deepEqual(errors, []);
   console.log('World settings passed');
 }

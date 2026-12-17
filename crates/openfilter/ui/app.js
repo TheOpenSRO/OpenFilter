@@ -822,6 +822,59 @@ function worldGroup(se, name, title, actions) {
   return group;
 }
 
+// OpenSRO internal/settings/stacks.go. A missing key keeps each item's
+// server baseline, even if two items in one category have different limits.
+const STACK_CATEGORIES = [
+  ['hp_potions', 'HP potions'], ['mp_potions', 'MP potions'], ['recovery', 'Other recovery items'],
+  ['cures', 'Cures and pills'], ['scrolls', 'Scrolls and transport'], ['arrows', 'Arrows'],
+  ['bolts', 'Bolts'], ['crates', 'Crates'], ['fireworks', 'Fireworks'],
+  ['trade_goods', 'Trade goods'], ['quest_items', 'Quest items'], ['elixirs', 'Elixirs'],
+  ['stones', 'Alchemy stones'], ['tablets', 'Alchemy tablets'], ['materials', 'Alchemy materials'],
+  ['elements', 'Elements'], ['alchemy_other', 'Other alchemy items'], ['tickets', 'Tickets and talismans'],
+  ['consumables', 'Other consumables'], ['summons', 'Summons'],
+];
+
+function stackGroup(se) {
+  const sizes = se.settings.stack_sizes;
+  const group = worldGroup(se, 'stack_sizes', 'Stack sizes', (buttons) => {
+    buttons.appendChild(button('Set limit', () => ask({
+      title: 'Stack size by category', ok: 'Save',
+      text: 'Limits apply to new stacks and merges. Larger stacks already held stay intact.',
+      fields: [
+        { name: 'category', label: 'Category', options: STACK_CATEGORIES },
+        { name: 'limit', label: 'Items per slot', type: 'number', min: 1, placeholder: 'Server baseline',
+          hint: 'Enter 1 to 32,767. Clear the field to restore the individual item limits in this category.' },
+      ],
+      setup(inputs) {
+        const sync = () => { inputs.limit.value = sizes[inputs.category.value] || ''; };
+        inputs.limit.max = 32767;
+        inputs.category.addEventListener('change', sync);
+        sync();
+      },
+      async run(v) {
+        const key = v.category;
+        const value = Number(v.limit);
+        if (v.limit && (!Number.isInteger(value) || value < 1 || value > 32767)) {
+          throw new Error('Enter a whole number from 1 to 32,767.');
+        }
+        const latest = (await api('/server/settings')).settings.stack_sizes;
+        if (!latest || latest[key] !== sizes[key]) throw new Error('This category changed. Reopen the dialog to see its current limit.');
+        if (v.limit) latest[key] = value;
+        else delete latest[key];
+        await saveWorld('stack_sizes', Object.keys(latest).length ? latest : null);
+      },
+    }), 'small'));
+  });
+  group.appendChild(el('p', 'Only stackable items are affected. Other categories keep the server’s item limits.', 'dim'));
+  const rows = STACK_CATEGORIES.filter(([key]) => sizes[key]).map(([key, label]) => ({ label, limit: sizes[key] }));
+  if (rows.length) group.appendChild(grid('stack-sizes', [
+    { label: 'Category', get: (r) => r.label },
+    { label: 'Items per slot', get: (r) => r.limit },
+  ], rows, {}));
+  else group.appendChild(el('p', 'All categories use the server baseline.'));
+  return group;
+}
+
 function weatherGroup(se) {
   const enabled = se.settings.weather_enabled;
   const action = enabled ? 'Turn off' : 'Turn on';
@@ -2683,6 +2736,7 @@ const pages = {
     });
     box.appendChild(facts);
 
+    if (se.settings.stack_sizes) box.appendChild(stackGroup(se));
     if ('weather_enabled' in se.settings) box.appendChild(weatherGroup(se));
     const world = el('div', null, 'world-settings');
     if (Array.isArray(se.settings.seasonal_decorations)) world.appendChild(seasonGroup(se));
@@ -2697,7 +2751,7 @@ const pages = {
     const changed = se.overrides || [];
     const fields = Object.keys(se.settings).filter((name) => [
       'control_enabled_routes', 'control_disabled_routes', 'rules',
-      'weather_enabled', 'seasonal_decorations', 'minimap_buttons',
+      'weather_enabled', 'seasonal_decorations', 'minimap_buttons', 'stack_sizes',
     ].indexOf(name) < 0).map((name) => ({ name: name, value: se.settings[name], changed: changed.indexOf(name) >= 0 }));
     rules.appendChild(grid('server-rules', [
       { label: 'Rule', get: (r) => ruleLabel(r.name), title: (r) => r.name },

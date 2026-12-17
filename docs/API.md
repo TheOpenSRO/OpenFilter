@@ -298,6 +298,13 @@ can be changed independently. Send `null` for a field to reset it.
   `set` (`christmas`, `halloween`, `summer`, `obt`) and a `mode` (`on`, `off`,
   `scheduled`). A schedule requires RFC 3339 `start` (inclusive) and `end`
   (exclusive) times. Omitted sets are off. The default is `[]`.
+- `stack_sizes` replaces the category overrides on OpenSRO servers that
+  offer it. Each value is a whole number from 1 through 32767. For example,
+  `{"stack_sizes":{"hp_potions":5000,"arrows":2500}}` sets two categories.
+  Omit a key to use the server baseline for that category. Send
+  `{"stack_sizes":null}` to reset all categories. See OpenSRO
+  `docs/CONTROL_API.md` and `server/internal/settings/stacks.go` for the
+  supported keys and the item classification.
 - `minimap_buttons` replaces all five positions. Use distinct integers
   from 1 through 12. The default layout is
   `{"macro":1,"chest":2,"server_menu":3,"quests":4,"letters":5}`.

@@ -64,6 +64,7 @@ do, not how; nothing here was taken from their code.
 | Inventory size, starting silk, GM accounts, inspection mode, PK, free teleport | SERVER | |
 | Any other `OPENSRO_*` setting | SERVER | `[server.env]` |
 | Changing these without a restart | BUILT | the panel's Game server page and `/api/v1/server/settings`, passed on to OpenSRO's control API (`[control]`); the server applies a change at once |
+| Stack limits by category | BUILT | Game server → Stack sizes sets or clears one category at a time. Unchanged categories retain the server's per-item limits. |
 | Weather on or off, seasonal decorations on, off or scheduled by set, minimap button slots | BUILT | Game server page when offered by OpenSRO (`weather_enabled`, `seasonal_decorations`, `minimap_buttons`, OpenSRO's `docs/CONTROL_API.md`). The server runs the schedules. |
 | Which connections are declared bots, and of what kind, on the Players page and in the session list; each declaration and the server's answer in Activity | BUILT | Read from the bot hello and the server's answer as they pass (`docs/protocol/bot_hello.md`). The filter decides nothing here, and a bot that hides is not detected |
 | Bot policy: declared bots allowed, only the client's built-in bot, or refused; declared bots per address | BUILT | OpenSRO's rules (`bot_policy`, `max_bots_per_ip`, round 907, `docs/protocol/bot_hello.md`), set from the Game server page on a server that has them. It governs bots that declare themselves; it does not detect one that hides |

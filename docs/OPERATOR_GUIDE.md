@@ -288,6 +288,12 @@ The page is empty unless `[control]` is set.
 
 When OpenSRO offers these settings, admins can also change the following.
 
+- Under **Stack sizes**, choose **Set limit** and select a category. Enter
+  the number of items per inventory slot and save. A blank value restores
+  that category's original per-item limits. Reset clears every category.
+  Equipment and unique items stay separate. Lowering a limit preserves
+  larger stacks already held and prevents adding to them. This requires
+  an OpenSRO server that offers `stack_sizes`.
 - **Weather** lets rain and snow come and go by region. Turn it off for
   clear skies.
 - **Seasonal decorations** lets you change Christmas, Halloween, Summer
