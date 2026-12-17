@@ -295,7 +295,7 @@ can be changed independently. Send `null` for a field to reset it.
 
 - `weather_enabled` takes a boolean. The default is `true`.
 - `seasonal_decorations` replaces the whole array. Each entry names one
-  `set` (`christmas`, `halloween`, `summer`, `obt`) and a `mode` (`on`, `off`,
+  `set` (`christmas`, `halloween`, `summer`, `obt`, `newyear`) and a `mode` (`on`, `off`,
   `scheduled`). A schedule requires RFC 3339 `start` (inclusive) and `end`
   (exclusive) times. Omitted sets are off. The default is `[]`.
 - `stack_sizes` replaces the category overrides on OpenSRO servers that

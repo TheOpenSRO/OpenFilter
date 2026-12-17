@@ -793,6 +793,7 @@ function ruleDialog(r) {
 const SEASONS = [
   ['christmas', 'Christmas'], ['halloween', 'Halloween'],
   ['summer', 'Summer festival'], ['obt', 'China open beta'],
+  ['newyear', 'Lunar New Year'],
 ];
 const MAP_BUTTONS = [
   ['macro', 'Macro'], ['chest', 'Item chest'], ['server_menu', 'Server menu'],
@@ -812,7 +813,7 @@ function worldGroup(se, name, title, actions) {
     const buttons = el('div', null, 'row');
     if ((se.overrides || []).includes(name)) {
       buttons.appendChild(button('Reset', () => confirmThen('Reset ' + title.toLowerCase() + '?',
-        name === 'seasonal_decorations' ? 'All four sets and their schedules return to the server defaults.' : 'This restores the setting the server started with.', 'Reset',
+        name === 'seasonal_decorations' ? 'All seasonal decorations and their schedules return to the server defaults.' : 'This restores the setting the server started with.', 'Reset',
         () => saveWorld(name, null)), 'small'));
     }
     if (actions) actions(buttons);

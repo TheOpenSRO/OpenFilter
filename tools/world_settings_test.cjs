@@ -72,6 +72,18 @@ async function check(browser) {
   await open('Turn on');
   await submit();
   assert.deepEqual(patches.pop(), { weather_enabled: true });
+  const lanterns = server.locator('tr').filter({ hasText: 'Lunar New Year' });
+  assert.match(await lanterns.innerText(), /Off/);
+  await lanterns.getByText('Change').click();
+  await dialog.locator('select').selectOption('scheduled');
+  const windowInputs = dialog.locator('[type="datetime-local"]');
+  await windowInputs.first().fill('2030-02-01T12:00');
+  await windowInputs.last().fill('2030-02-02T12:00');
+  await submit();
+  assert.deepEqual(patches.pop(), { seasonal_decorations: [
+    { set: 'newyear', mode: 'scheduled', start: '2030-02-01T17:00:00.000Z', end: '2030-02-02T17:00:00.000Z' },
+  ] });
+  settings.seasonal_decorations = [];
   const xmas = server.locator('tr').filter({ hasText: 'Christmas' });
   await xmas.getByText('Change').click();
   await dialog.locator('select').selectOption('scheduled');
