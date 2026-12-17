@@ -1,0 +1,93 @@
+name: Release OpenFilter
+on:
+  push:
+    tags: ['v*', 'publish/v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: openfilter-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: [self-hosted, openfilter]
+    env:
+      ZIG_VERSION: 0.13.0
+      # Of zig-linux-x86_64-0.13.0.tar.xz, as ziglang.org/download/index.json
+      # gives it.
+      ZIG_SHA256: d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea
+      ZIGBUILD_VERSION: 0.23.4
+    steps:
+      - name: Resolve release version
+        shell: bash
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#publish/}"
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v5
+        with:
+          ref: refs/tags/${{ env.VERSION }}
+          persist-credentials: false
+      - name: Check version and notes
+        run: |
+          set -eu
+          test "$VERSION" = "v$(python3 -c 'import tomllib;print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')"
+          test -s "docs/release_notes/$VERSION.md"
+      - run: rustup show active-toolchain || rustup toolchain install
+      - name: zig and cargo-zigbuild
+        run: |
+          set -e
+          zig_dir="$HOME/.cache/openfilter-ci/zig-$ZIG_VERSION"
+          if [ ! -x "$zig_dir/zig" ]; then
+            tmp="$(mktemp -d)"
+            curl -fsSL -o "$tmp/zig.tar.xz" \
+              "https://ziglang.org/download/$ZIG_VERSION/zig-linux-x86_64-$ZIG_VERSION.tar.xz"
+            echo "$ZIG_SHA256  $tmp/zig.tar.xz" | sha256sum -c -
+            mkdir -p "$zig_dir"
+            tar -xJf "$tmp/zig.tar.xz" --strip-components=1 -C "$zig_dir"
+            rm -rf "$tmp"
+          fi
+          echo "$zig_dir" >> "$GITHUB_PATH"
+          if ! cargo zigbuild --help >/dev/null 2>&1; then
+            cargo install --locked cargo-zigbuild --version "$ZIGBUILD_VERSION"
+          fi
+      - name: Build and check six packages
+        run: |
+          set -eu
+          rustup target add x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm \
+            x86_64-apple-darwin aarch64-apple-darwin aarch64-unknown-linux-gnu
+          python3 tools/package_release.py --build
+          target/x86_64-unknown-linux-gnu/release/openfilter version
+          cd "target/dist/$VERSION"
+          sha256sum -c SHA256SUMS
+          for file in *.zip; do python3 -m zipfile -t "$file"; done
+      - name: Upload draft, verify digests and publish
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const fs = require('node:fs')
+            const crypto = require('node:crypto')
+            const tag = process.env.VERSION
+            const dir = 'target/dist/' + tag
+            const files = fs.readdirSync(dir).sort()
+            const names = ['SHA256SUMS']
+            for (const os of ['linux','macos','windows']) {
+              for (const cpu of ['arm64','x64']) names.push('openfilter-' + tag + '-' + os + '-' + cpu + '.zip')
+            }
+            if (JSON.stringify(files) !== JSON.stringify(names.sort())) throw Error('Unexpected release files')
+            const repo = context.repo
+            const api = github.rest.repos
+            const body = fs.readFileSync('docs/release_notes/' + tag + '.md','utf8')
+            const {data: draft} = await api.createRelease({...repo, tag_name: tag,
+              name: 'OpenFilter ' + tag, body, draft: true})
+            for (const name of files) {
+              const data = fs.readFileSync(dir + '/' + name)
+              const {data: saved} = await api.uploadReleaseAsset({...repo, release_id: draft.id, name, data})
+              const hash = crypto.createHash('sha256').update(data).digest('hex')
+              if (saved.digest !== 'sha256:' + hash || saved.state !== 'uploaded') throw Error(name + ' failed verification')
+            }
+            const {data: release} = await api.updateRelease({...repo, release_id: draft.id, draft: false})
+            core.info(release.html_url)
