@@ -97,6 +97,8 @@ def subject(path):
 
 
 def plain(name, path):
+    if name == "OpHwanLevel":
+        return "title scroll level"
     legacy = name.startswith("legacy")
     core = re.sub(r"^(legacy)?[Oo]p", "", name)
     out = [LONGER.get(w, w) for w in words(core)]

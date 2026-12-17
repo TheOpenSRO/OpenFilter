@@ -235,7 +235,7 @@
 0x30D5	quest update	OpUpdate	server/internal/quest/wire.go
 0x30D6	quest mark	OpMark	server/internal/quest/wire.go
 0x30D7	quest unmark	OpUnmark	server/internal/quest/wire.go
-0x30DF	title scroll hwan level	OpHwanLevel	server/internal/session/titlescroll.go
+0x30DF	title scroll level	OpHwanLevel	server/internal/session/titlescroll.go
 0x30E0	specialty trade prices	OpTradePrices	server/internal/session/specialtytrade.go
 0x30E6	job exp	OpJobExp	server/internal/jobs/wire.go
 0x30E7	specialty trade leash	OpTradeLeash	server/internal/session/specialtytrade.go

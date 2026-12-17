@@ -2,6 +2,10 @@
 
 OpenFilter and OpenSRO have independent version numbers. Each entry links to the changes, compatibility notes and downloads for that version.
 
+## [v0.1.1](https://github.com/TheOpenSRO/OpenFilter/releases/tag/v0.1.1) · 2026-12-17
+
+Renames the orb rate to Berserk gain and clarifies the title-level label. [Release notes](docs/release_notes/v0.1.1.md)
+
 ## [v0.1.0](https://github.com/TheOpenSRO/OpenFilter/releases/tag/v0.1.0) · 2026-12-17
 
 First versioned release. Adds the equipment wear switch for OpenSRO v0.1.733 and includes category stack limits, weather, seasonal schedules and minimap layout controls. [Release notes](docs/release_notes/v0.1.0.md)

@@ -12,7 +12,7 @@ async function check(browser) {
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
   const defaults = { macro: 1, chest: 2, server_menu: 3, quests: 4, letters: 5 };
-  const settings = { stack_sizes: {}, durability_enabled: true, weather_enabled: true, minimap_buttons: defaults, seasonal_decorations: [], exp_rate: 2 };
+  const settings = { stack_sizes: {}, durability_enabled: true, weather_enabled: true, minimap_buttons: defaults, seasonal_decorations: [], exp_rate: 2, hwan_gain_factor: 1 };
   const patches = [];
   let role = 'admin';
   await page.route('**/*', async (route) => {
@@ -41,6 +41,7 @@ async function check(browser) {
   await page.addInitScript(() => sessionStorage.setItem('openfilter.token', 'fixture'));
   await page.goto('https://panel.invalid/#/server');
   const server = page.locator('#server');
+  await server.getByText("Berserk gain", { exact: true }).waitFor();
   const dialog = page.locator('#ask');
   const open = async (text) => server.getByRole('button', { name: text, exact: true }).click();
   const submit = async () => {
@@ -119,7 +120,7 @@ async function check(browser) {
   await dialog.locator('select').selectOption('on');
   settings.seasonal_decorations = [summer, saved];
   await page.locator('#ask-ok').click();
-  assert.match(await page.locator('#ask-error').innerText(), /changed while you were editing/);
+  await page.locator('#ask-error').filter({ hasText: /changed while you were editing/ }).waitFor();
   assert.equal(patches.length, 0);
   await page.locator('#ask-cancel').click();
   await open('Arrange');

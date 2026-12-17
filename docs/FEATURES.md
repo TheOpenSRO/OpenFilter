@@ -267,7 +267,7 @@ through OpenSRO's UI hook (`docs/OPENSRO_INTEGRATION.md`, section 8):
 | Highest pet level, Chinese and European mastery level, grab pet inventory size, astral stone item levels, PK level minimum, job NPCs on or off, quest event messages | NEEDS OPENSRO | hook: settings |
 | A crash fix for null object instances | not needed | a fix for another server's bug, not OpenSRO's |
 | Instant changes to a character: items, gold, skill points, experience, stat points, level, send to town or to another character or a unique | BUILT | OpenSRO rounds 921 and 924 (`/v1/items`, `/v1/silk`, `PATCH /v1/characters/{name}`); the character page |
-| Instant changes to a character: title (hwan level) and custom title, murder record, clearing a murderer or an assaulter, berserk orbs, ending one buff or all | BUILT | OpenSRO round 944 (v0.1.709, `PATCH /v1/characters/{name}`); the character page's **Change…** and its Buffs table. Buffs and the PvP state only for a character in the world |
+| Instant changes to a character: title level and custom title, murder record, clearing a murderer or an assaulter, berserk orbs, ending one buff or all | BUILT | OpenSRO round 944 (v0.1.709, `PATCH /v1/characters/{name}`); the character page's **Change…** and its Buffs table. Buffs and the PvP state only for a character in the world |
 | Instant changes to a character: reload, damage | NEEDS OPENSRO | hook: more fields on `PATCH /v1/characters/{name}` |
 | Monsters spawned near players or at a position | NEEDS OPENSRO | hook: a spawn route |
 

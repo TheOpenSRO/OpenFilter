@@ -681,7 +681,7 @@ const RULES = {
   party_sp_rate: ['Skill point rate in a party', 'x0'],
   drop_item_rate: ['Drop rate', 'x'],
   gold_rate: ['Gold rate', 'x'],
-  hwan_gain_factor: ['Hwan gain', 'x'],
+  hwan_gain_factor: ['Berserk gain', 'x'],
   max_players: ['Capacity', 'n'],
   inspection: ['Inspection (only GMs log in)', 'yes'],
   max_users_per_ip: ['Accounts per address', 'n0'],
