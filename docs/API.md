@@ -293,6 +293,7 @@ Check `GET server/settings` for available fields before sending a patch.
 On servers that offer them (OpenSRO's `docs/CONTROL_API.md`), these settings
 can be changed independently. Send `null` for a field to reset it.
 
+- `durability_enabled` is a boolean, default `true`. Set it to `false` to prevent combat wear and new durability flaws from failed reinforcement. See OpenSRO `docs/CONTROL_API.md`.
 - `weather_enabled` takes a boolean. The default is `true`.
 - `seasonal_decorations` replaces the whole array. Each entry names one
   `set` (`christmas`, `halloween`, `summer`, `obt`, `newyear`) and a `mode` (`on`, `off`,

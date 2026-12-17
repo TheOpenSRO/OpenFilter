@@ -876,6 +876,22 @@ function stackGroup(se) {
   return group;
 }
 
+function durabilityGroup(se) {
+  const enabled = se.settings.durability_enabled;
+  const action = enabled ? 'Disable wear' : 'Enable wear';
+  const group = worldGroup(se, 'durability_enabled', 'Durability', (buttons) => {
+    buttons.appendChild(button(action, () => ask({
+      title: action + '?', ok: action,
+      text: 'Current durability stays the same. Repairs and the risk of destroying an item during reinforcement are unchanged.',
+      run: () => saveWorld('durability_enabled', !enabled),
+    }), 'small'));
+  });
+  group.appendChild(el('p', enabled
+    ? 'On · Combat wears equipment and failed reinforcement can reduce maximum durability.'
+    : 'Off · Combat wear and new durability flaws from failed reinforcement are disabled.'));
+  return group;
+}
+
 function weatherGroup(se) {
   const enabled = se.settings.weather_enabled;
   const action = enabled ? 'Turn off' : 'Turn on';
@@ -2738,6 +2754,7 @@ const pages = {
     box.appendChild(facts);
 
     if (se.settings.stack_sizes) box.appendChild(stackGroup(se));
+    if ('durability_enabled' in se.settings) box.appendChild(durabilityGroup(se));
     if ('weather_enabled' in se.settings) box.appendChild(weatherGroup(se));
     const world = el('div', null, 'world-settings');
     if (Array.isArray(se.settings.seasonal_decorations)) world.appendChild(seasonGroup(se));
@@ -2752,7 +2769,7 @@ const pages = {
     const changed = se.overrides || [];
     const fields = Object.keys(se.settings).filter((name) => [
       'control_enabled_routes', 'control_disabled_routes', 'rules',
-      'weather_enabled', 'seasonal_decorations', 'minimap_buttons', 'stack_sizes',
+      'weather_enabled', 'seasonal_decorations', 'minimap_buttons', 'stack_sizes', 'durability_enabled',
     ].indexOf(name) < 0).map((name) => ({ name: name, value: se.settings[name], changed: changed.indexOf(name) >= 0 }));
     rules.appendChild(grid('server-rules', [
       { label: 'Rule', get: (r) => ruleLabel(r.name), title: (r) => r.name },

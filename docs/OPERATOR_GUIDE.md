@@ -288,6 +288,7 @@ The page is empty unless `[control]` is set.
 
 When OpenSRO offers these settings, admins can also change the following.
 
+- Under **Durability**, choose **Disable wear** or **Enable wear**. Changes apply immediately. Existing damage stays until repaired. With wear off, combat costs no durability and failed reinforcement cannot add durability flaws. Enhancement loss and item destruction are still possible. See OpenSRO `docs/CONTROL_API.md` for `durability_enabled`.
 - Under **Stack sizes**, choose **Set limit** and select a category. Enter
   the number of items per inventory slot and save. A blank value restores
   that category's original per-item limits. Reset clears every category.

@@ -16,6 +16,12 @@ setting OpenFilter manages is one the server already has. The filter is shipped
 alongside the server so that an operator gets protection and a panel by default,
 and can take it away without changing the server.
 
+## Releases
+
+[Download OpenFilter](https://github.com/TheOpenSRO/OpenFilter/releases/latest) · [Changelog and compatibility](CHANGELOG.md)
+
+The panel and `openfilter version` show the installed OpenFilter version. Game server settings appear when the connected OpenSRO server supports them.
+
 ## Status
 
 This is an early version. What is listed as built is built and tested; nothing

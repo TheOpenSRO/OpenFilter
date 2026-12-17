@@ -12,7 +12,7 @@ async function check(browser) {
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
   const defaults = { macro: 1, chest: 2, server_menu: 3, quests: 4, letters: 5 };
-  const settings = { stack_sizes: {}, weather_enabled: true, minimap_buttons: defaults, seasonal_decorations: [], exp_rate: 2 };
+  const settings = { stack_sizes: {}, durability_enabled: true, weather_enabled: true, minimap_buttons: defaults, seasonal_decorations: [], exp_rate: 2 };
   const patches = [];
   let role = 'admin';
   await page.route('**/*', async (route) => {
@@ -66,6 +66,12 @@ async function check(browser) {
   await server.locator('.settings-group').filter({ hasText: 'Stack sizes' }).getByText('Reset', { exact: true }).click();
   await submit();
   assert.deepEqual(patches.pop(), { stack_sizes: null });
+  await open('Disable wear');
+  await submit();
+  assert.deepEqual(patches.pop(), { durability_enabled: false });
+  await open('Enable wear');
+  await submit();
+  assert.deepEqual(patches.pop(), { durability_enabled: true });
   await open('Turn off');
   await submit();
   assert.deepEqual(patches.pop(), { weather_enabled: false });
@@ -133,14 +139,15 @@ async function check(browser) {
   await page.reload();
   await server.locator('.minimap-grid').waitFor();
   assert.equal(await server.locator('.minimap-grid button').count(), 0);
-  assert.equal(await server.getByRole('button', { name: /^(Set limit|Change|Turn on|Turn off|Arrange|Reset)$/ }).count(), 0);
+  assert.equal(await server.getByRole('button', { name: /^(Set limit|Enable wear|Disable wear|Change|Turn on|Turn off|Arrange|Reset)$/ }).count(), 0);
   delete settings.minimap_buttons;
+  delete settings.durability_enabled;
   delete settings.weather_enabled;
   delete settings.stack_sizes;
   delete settings.seasonal_decorations;
   await page.reload();
   await server.getByRole('heading', { name: 'Rules', exact: true }).waitFor();
-  assert.doesNotMatch(await server.innerText(), /Stack sizes|Seasonal decorations|Minimap buttons|Weather/);
+  assert.doesNotMatch(await server.innerText(), /Stack sizes|Seasonal decorations|Minimap buttons|Durability|Weather/);
   assert.deepEqual(errors, []);
   console.log('World settings passed');
 }

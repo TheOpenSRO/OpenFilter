@@ -1,0 +1,9 @@
+# Publishing OpenFilter
+
+OpenFilter has its own version in the workspace manifest. The panel, API and command line use that version.
+
+1. Update the workspace version in `Cargo.toml` and refresh the workspace entries in `Cargo.lock`. Add `docs/release_notes/vX.Y.Z.md` and link it in `CHANGELOG.md`. Include the minimum OpenSRO version for new game settings.
+2. Run the checks in `AGENTS.md` and `node tools/world_settings_test.cjs`. Use the cross-compilation targets and toolchain in `.github/workflows/ci.yml`.
+3. From the tested release commit, run `python3 tools/package_release.py --build` on Linux with Python 3.11 or newer. The script writes six ZIPs and `SHA256SUMS` under `target/dist/vX.Y.Z`. Only the executable, example config, licence and listed documents enter the archives.
+4. Run `sha256sum -c SHA256SUMS` in that directory. Test the archives and check `openfilter version` on available platforms. Note which targets were only cross-compiled.
+5. Sign the release commit and tag with GPG. Push the commit to dev and the tag to origin. Create a draft GitHub release from the tag with the notes and the seven files. Verify the uploaded hashes and publish.
