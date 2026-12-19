@@ -166,6 +166,24 @@ pub struct Unique {
     pub kills: u64,
 }
 
+/// Number of recent unique deaths retained across restarts.
+pub const HISTORY_MAX: usize = 100;
+
+/// A public snapshot of one death. Excludes account and connection data.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UniqueDeath {
+    /// Display name or the monster code when no name was supplied.
+    pub monster: String,
+    /// Zone reported for this death, if any.
+    pub zone: String,
+    /// Character credited, empty for an uncredited death.
+    pub killer: String,
+    /// Whether a party took the kill.
+    pub party_kill: bool,
+    /// Time the filter saw the event, in Unix seconds.
+    pub killed_unix: u64,
+}
+
 /// Every character's tally, and the unique monsters.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -179,6 +197,7 @@ pub struct Rankings {
     /// Kept when the counts start over: they are the game's state, not a
     /// score.
     uniques: BTreeMap<String, Unique>,
+    history: std::collections::VecDeque<UniqueDeath>,
 }
 
 /// A region-local point as the server wrote it, kept only when it is one:
@@ -307,8 +326,25 @@ impl Rankings {
                 .get("party_kill")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            self.history.push_front(UniqueDeath {
+                monster: if u.name.is_empty() {
+                    u.code.clone()
+                } else {
+                    u.name.clone()
+                },
+                zone: text(fields.get("zone"), 64).unwrap_or_default(),
+                killer: u.killer.clone(),
+                party_kill: u.party_kill,
+                killed_unix: now,
+            });
+            self.history.truncate(HISTORY_MAX);
         }
         true
+    }
+
+    /// The last unique deaths in feed order, newest first.
+    pub fn history(&self) -> impl Iterator<Item = &UniqueDeath> {
+        self.history.iter().take(HISTORY_MAX)
     }
 
     /// The unique monsters: those standing first, then by name.
@@ -455,6 +491,30 @@ mod tests {
 
     fn fields(v: Value) -> BTreeMap<String, Value> {
         serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn history_is_bounded_public_and_independent_of_scores() {
+        let mut r: Rankings = serde_json::from_str("{}").unwrap();
+        let mut death = fields(
+            json!({"monster":{"code":"SYNTHETIC"},"killer":{"account":"private","character":"Dawn"},"party_kill":true,"zone":"Hills"}),
+        );
+        for t in 0..=HISTORY_MAX {
+            r.count("unique_killed", "kill", &death, t as u64);
+        }
+        death.remove("zone");
+        death.remove("killer");
+        death.remove("party_kill");
+        r.count("unique_killed", "no_killer", &death, 200);
+        r.reset(300);
+        let kept: Rankings = serde_json::from_value(serde_json::to_value(&r).unwrap()).unwrap();
+        let recent = kept.history().collect::<Vec<_>>();
+        assert_eq!(recent.len(), HISTORY_MAX);
+        assert!(recent[0].zone.is_empty() && recent[0].killer.is_empty());
+        assert_eq!(recent[1].killer, "Dawn");
+        assert!(recent[1].party_kill);
+        assert_eq!(recent.last().unwrap().killed_unix, 2);
+        assert!(!serde_json::to_string(&recent).unwrap().contains("private"));
     }
 
     #[test]

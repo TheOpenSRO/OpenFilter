@@ -307,6 +307,7 @@ allow = ["127.0.0.1", "::1"]
 # [ingame]
 # enabled = true
 # status = true            # the unique monsters, and what is coming up
+# event_register = true    # chat game schedule, live rounds and lottery entry
 # rankings = true          # the rankings, and the player's own counts
 #
 # # Titles players put on themselves from the Titles window: the game's

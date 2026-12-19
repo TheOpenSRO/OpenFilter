@@ -1450,7 +1450,7 @@ async fn site_uniques(State(admin): State<Arc<Admin>>) -> Response {
                 .collect()
         })
         .unwrap_or_default();
-    Json(json!({ "uniques": uniques })).into_response()
+    Json(json!({ "uniques": uniques, "history":all["history"] })).into_response()
 }
 
 async fn site_events(State(admin): State<Arc<Admin>>) -> Response {
@@ -2797,6 +2797,8 @@ role = "site"
                         "401 Unauthorized",
                         r#"{"error":{"code":"unauthorized","message":"no"}}"#,
                     )
+                } else if line.starts_with("PUT /v1/players/Aria/ui/windows/") {
+                    ("200 OK", r#"{"ok":true}"#)
                 } else if line.starts_with("GET /v1/status ") {
                     ("200 OK", r#"{"api":"v1","players_online":3}"#)
                 } else if line.starts_with("GET /v1/players ") {
@@ -2965,6 +2967,64 @@ role = "site"
         rig.admin.scheduler.tick().await;
         let again = seen.lock().unwrap().len();
         assert_eq!(again, sent.len());
+    }
+
+    #[tokio::test]
+    async fn register_opens_over_control_and_does_not_trust_form_identity() {
+        let (addr, seen) = control_stand_in().await;
+        let rig = rig_with(
+            "register",
+            &format!("[control]\nurl = \"http://{addr}\"\ntoken_file = \"control-token.txt\"\n"),
+        );
+        std::fs::write(rig.dir.join("control-token.txt"), "filter-control-secret\n").unwrap();
+        let a = &rig.admin;
+        let host = crate::ingame::Host::load(
+            None,
+            openfilter_core::ingame::InGame {
+                enabled: true,
+                ..Default::default()
+            },
+            a.control.clone().unwrap(),
+            a.ranker.clone(),
+            a.scheduler.clone(),
+            a.games.clone(),
+        )
+        .unwrap();
+        let game = serde_json::from_value(
+            json!({"name":"Evening draw","game":{"kind":"lottery","word":"join"}}),
+        )
+        .unwrap();
+        a.games.add(game, "owner").unwrap();
+        let play = a.games.start(1, "owner").await.unwrap();
+        let event = |button: Option<String>| Event::Ui {
+            kind: if button.is_some() {
+                "ui_action"
+            } else {
+                "ui_menu"
+            }
+            .to_string(),
+            character: "Aria".into(),
+            account: Some("os_test".into()),
+            entry: Some("of.events".into()),
+            window: Some("of.events".into()),
+            button,
+            inputs: [("account".into(), "forged".into())].into_iter().collect(),
+            picks: Default::default(),
+            time: String::new(),
+        };
+        host.handle(&event(None)).await;
+        let button = format!("join.{}", play["run"]);
+        host.handle(&event(Some(button.clone()))).await;
+        let requests = seen.lock().unwrap();
+        let windows = requests
+            .iter()
+            .filter(|s| s.starts_with("PUT /v1/players/Aria/ui/windows/of.events "))
+            .collect::<Vec<_>>();
+        assert_eq!(windows.len(), 2);
+        assert!(windows[0].contains(&button));
+        assert!(windows[1].contains("Unable to confirm your session"));
+        assert!(!windows[1].contains("forged"));
+        assert_eq!(a.games.list()["playing"]["entrants"], 0);
     }
 
     #[tokio::test]
@@ -3146,6 +3206,8 @@ role = "site"
         let u = &body["uniques"][0];
         assert_eq!(u["killer"], "Aria");
         assert_eq!(u["zone"], "somewhere");
+        assert_eq!(body["history"][0]["killer"], "Aria");
+        assert_eq!(body["history"][0]["zone"], "somewhere");
         let text = body.to_string();
         assert!(!text.contains("alice") && !text.contains("local"), "{text}");
 

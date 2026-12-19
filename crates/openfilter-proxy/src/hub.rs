@@ -821,6 +821,30 @@ impl Hub {
         });
     }
 
+    /// Match a server UI action to exactly one authenticated session. Use
+    /// the same device tag or fallback address as public chat entries.
+    pub fn player_place(&self, account: &str, character: &str) -> Option<String> {
+        if account.is_empty() || character.is_empty() {
+            return None;
+        }
+        let sessions = lock(&self.sessions);
+        let mut found = sessions.values().filter(|s| {
+            s.authenticated.load(Ordering::Relaxed)
+                && lock(&s.character).as_deref() == Some(character)
+                && lock(&s.username).as_deref() == Some(account)
+        });
+        let player = found.next()?;
+        if found.next().is_some() {
+            return None;
+        }
+        let device = lock(&player.device).clone();
+        Some(
+            device
+                .filter(|d| !d.is_empty())
+                .unwrap_or_else(|| player.peer.ip().to_string()),
+        )
+    }
+
     /// The open connections, oldest first.
     pub fn sessions(&self) -> Vec<SessionInfo> {
         let mut out: Vec<SessionInfo> = lock(&self.sessions).values().map(|s| s.info()).collect();
@@ -1448,5 +1472,28 @@ impl Hub {
     /// A live stream of events from now on.
     pub fn subscribe(&self) -> broadcast::Receiver<Stamped> {
         self.event_tx.subscribe()
+    }
+}
+
+#[cfg(test)]
+mod registration_tests {
+    use super::*;
+    #[test]
+    fn place_requires_one_authenticated_matching_character() {
+        let hub = Hub::new(Policy::default(), GateConfig::default(), None).unwrap();
+        let peer = "192.0.2.4:5000".parse().unwrap();
+        let first = hub.admit("game", peer).unwrap();
+        hub.entered_world(&first, "Aria");
+        assert_eq!(hub.player_place("a", "Aria"), None);
+        hub.logged_in(&first, Some("a".into()), Some("device".into()));
+        assert_eq!(hub.player_place("a", "Aria").as_deref(), Some("device"));
+        assert_eq!(hub.player_place("b", "Aria"), None);
+        assert_eq!(hub.player_place("a", "Bob"), None);
+        let second = hub.admit("game", peer).unwrap();
+        hub.logged_in(&second, Some("a".into()), None);
+        hub.entered_world(&second, "Aria");
+        assert_eq!(hub.player_place("a", "Aria"), None);
+        hub.release(&first, "test");
+        assert_eq!(hub.player_place("a", "Aria").as_deref(), Some("192.0.2.4"));
     }
 }

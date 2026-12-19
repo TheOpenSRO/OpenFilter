@@ -2121,9 +2121,18 @@ const pages = {
           }), 'small'));
         } : null,
       }));
+      box.appendChild(el('h3', 'Recent unique deaths'));
+      box.appendChild(grid('unique-history', [
+        { label: 'When', get: (h) => h.killed_unix, show: (h) => ago(h.killed_unix), title: (h) => new Date(h.killed_unix * 1000).toISOString() },
+        { label: 'Unique', get: (h) => h.monster },
+        { label: 'Where', get: (h) => h.zone, show: (h) => h.zone ? zoneName(h.zone) : '–' },
+        { label: 'Killer', get: (h) => h.killer, show: (h) => h.killer ? charLink(h.killer) : 'Uncredited' },
+        { label: 'Credit', get: (h) => h.party_kill ? 'Party' : h.killer ? 'Solo' : '–' },
+      ], got.history || [], { none: 'No unique deaths recorded yet.' }));
       fill('rankings', box);
       return;
-    }    const got = await api('/rankings?board=' + state.board + '&limit=100');
+    }
+    const got = await api('/rankings?board=' + state.board + '&limit=100');
     const b = BOARDS[got.board] || BOARDS.uniques;
     const box = el('div');
     const since = got.since_unix
@@ -3816,7 +3825,7 @@ function describe(e) {
     case 'ui': {
       // A player's use of the windows the filter shows in the game.
       kind = 'game'; tag = ['in game', 'dim'];
-      const names = { 'of.status': 'Uniques and events', 'of.rankings': 'Rankings', 'of.titles': 'Titles', 'of.rename': 'Change name' };
+      const names = { 'of.status': 'Uniques and events', 'of.history': 'Unique kill history', 'of.events': 'Event register', 'of.rankings': 'Rankings', 'of.titles': 'Titles', 'of.rename': 'Change name' };
       const name = (id) => names[id] || id;
       parts = [who(e.character), e.kind === 'ui_menu' ? ' opened ' + name(e.entry) + ' from the game\u2019s menu'
         : e.kind === 'ui_action' ? ' pressed ' + e.button + ' in ' + name(e.window)

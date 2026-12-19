@@ -32,6 +32,10 @@ async function check(browser) {
     const fixtures = {
       '/api/v1/whoami': { role, name: 'Operator' },
       '/api/v1/status': { control: true, stats: {} },
+      '/api/v1/uniques': { uniques: [], history: [
+        { monster: 'Dawn Beast', zone: 'hills', killer: 'Aria', party_kill: true, killed_unix: 100 },
+        { monster: 'Dawn Beast', zone: '', killer: '', party_kill: false, killed_unix: 80 },
+      ] },
       '/api/v1/opcodes/names': { names: [] },
       '/api/v1/config': { config: {} },
       '/api/v1/server/settings': { settings, overrides: Object.keys(settings), persistent: true },
@@ -149,6 +153,13 @@ async function check(browser) {
   await page.reload();
   await server.getByRole('heading', { name: 'Rules', exact: true }).waitFor();
   assert.doesNotMatch(await server.innerText(), /Stack sizes|Seasonal decorations|Minimap buttons|Durability|Weather/);
+  await page.goto('https://panel.invalid/#/rankings');
+  const tracker = page.locator('#rankings');
+  await tracker.getByText('Recent unique deaths').waitFor();
+  assert.equal(await tracker.getByText('Dawn Beast', { exact: true }).count(), 2);
+  await tracker.getByText('Party', { exact: true }).waitFor();
+  await tracker.getByText('Uncredited', { exact: true }).waitFor();
+  assert.equal(await page.locator('#rankings-reset').isVisible(), false);
   assert.deepEqual(errors, []);
   console.log('World settings passed');
 }

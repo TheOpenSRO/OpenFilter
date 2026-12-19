@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::chatgame::{Game, Kind, Play};
 use crate::ranking::{Board, Rankings, Unique};
 
 /// The menu entry and window of the unique monsters and what is coming up.
@@ -23,6 +24,10 @@ pub const RANKINGS: &str = "of.rankings";
 pub const TITLES: &str = "of.titles";
 /// The menu entry and window of the name change.
 pub const RENAME: &str = "of.rename";
+/// Menu entry for scheduled and active chat games.
+pub const EVENTS: &str = "of.events";
+/// Window reached from the unique tracker.
+pub const HISTORY: &str = "of.history";
 /// The button that puts the picked title on.
 pub const WEAR: &str = "wear";
 /// The button that takes a title of the filter's off.
@@ -58,6 +63,8 @@ pub struct InGame {
     pub status: bool,
     /// The window of the rankings and the player's own counts.
     pub rankings: bool,
+    /// Event register, including one-click entry to live lotteries.
+    pub event_register: bool,
     /// `[[ingame.title]]`: the titles players may wear, each for what it
     /// asks. With none there is no Titles window.
     #[serde(rename = "title")]
@@ -106,6 +113,7 @@ impl Default for InGame {
             enabled: false,
             status: true,
             rankings: true,
+            event_register: true,
             titles: Vec::new(),
             rename: Rename::default(),
         }
@@ -130,6 +138,10 @@ pub struct Coming {
 pub enum Show {
     /// The unique monsters and what is coming up.
     Status,
+    /// Active game and upcoming games.
+    Events,
+    /// Recent unique monster deaths.
+    History(usize),
     /// The rankings.
     Rankings,
     /// The titles.
@@ -143,6 +155,8 @@ pub enum Show {
 pub enum Ask {
     /// A window, shown or shown again.
     Show(Show),
+    /// Enter the specific draw displayed in the player's window.
+    Enter(u64),
     /// To wear the title at this place in `[[ingame.title]]`.
     Wear(usize),
     /// To take the filter's title off.
@@ -156,6 +170,8 @@ impl Show {
     pub fn window(self) -> &'static str {
         match self {
             Show::Status => STATUS,
+            Show::History(_) => HISTORY,
+            Show::Events => EVENTS,
             Show::Rankings => RANKINGS,
             Show::Titles => TITLES,
             Show::Rename => RENAME,
@@ -172,6 +188,9 @@ impl InGame {
         }
         if self.enabled && self.rankings {
             entries.push(json!({ "id": RANKINGS, "label": "Rankings" }));
+        }
+        if self.enabled && self.event_register {
+            entries.push(json!({"id":EVENTS,"label":"Event register"}));
         }
         if self.enabled && !self.titles.is_empty() {
             entries.push(json!({ "id": TITLES, "label": "Titles" }));
@@ -199,6 +218,7 @@ impl InGame {
     pub fn picked(&self, entry: &str) -> Option<Show> {
         match entry {
             STATUS if self.enabled && self.status => Some(Show::Status),
+            EVENTS if self.enabled && self.event_register => Some(Show::Events),
             RANKINGS if self.enabled && self.rankings => Some(Show::Rankings),
             TITLES if self.enabled && !self.titles.is_empty() => Some(Show::Titles),
             RENAME if self.enabled && self.rename.price > 0 => Some(Show::Rename),
@@ -215,9 +235,22 @@ impl InGame {
         inputs: &BTreeMap<String, String>,
         picks: &BTreeMap<String, u64>,
     ) -> Option<Ask> {
-        let show = self.picked(window)?;
+        let show = if window == HISTORY && self.enabled && self.status {
+            Show::History(0)
+        } else {
+            self.picked(window)?
+        };
         Some(match (show, button) {
             (_, REFRESH) => Ask::Show(show),
+            (Show::Status, "history") => Ask::Show(Show::History(0)),
+            (Show::History(_), id) => {
+                let page: usize = id.strip_prefix("page.")?.parse().ok()?;
+                if page >= crate::ranking::HISTORY_MAX.div_ceil(TOP) {
+                    return None;
+                }
+                Ask::Show(Show::History(page))
+            }
+            (Show::Events, id) => Ask::Enter(id.strip_prefix("join.")?.parse().ok()?),
             (Show::Titles, WEAR) => match picks
                 .get(PICK)
                 .and_then(|row| usize::try_from(*row).ok())
@@ -481,9 +514,157 @@ pub fn status_window(uniques: &[&Unique], coming: &[Coming], now: u64) -> Value 
                 { "label": "Uniques", "blocks": unique_blocks },
                 { "label": "Coming up", "blocks": coming_blocks },
             ]},
-            again(),
+            { "kind":"buttons","buttons":[{"id":REFRESH,"label":"Refresh"},{"id":"history","label":"Kill history"}] },
         ],
     })
+}
+
+/// The newest deaths first. Keep even a full page of four-byte characters
+/// inside the 16 KiB UI hook document limit.
+pub fn history_window(rankings: &Rankings, now: u64, page: usize) -> Value {
+    let pages = rankings.history().count().div_ceil(TOP).max(1);
+    let page = page.min(pages - 1);
+    let rows: Vec<Value> = rankings
+        .history()
+        .skip(page * TOP)
+        .take(TOP)
+        .map(|h| {
+            json!([
+                ago(h.killed_unix, now),
+                plain(&h.monster, CELL),
+                plain(&h.zone, CELL),
+                plain(&h.killer, CELL),
+                if h.party_kill {
+                    "Party"
+                } else if h.killer.is_empty() {
+                    "-"
+                } else {
+                    "Solo"
+                }
+            ])
+        })
+        .collect();
+    let table = if rows.is_empty() {
+        json!({"kind":"text","text":"No unique deaths recorded yet."})
+    } else {
+        json!({"kind":"table","columns":["When","Unique","Where","Killer","Credit"],"rows":rows})
+    };
+    let mut buttons = vec![json!({"id":REFRESH,"label":"Latest"})];
+    if page > 0 {
+        buttons.push(json!({"id":format!("page.{}",page-1),"label":"Newer"}));
+    }
+    if page + 1 < pages {
+        buttons.push(json!({"id":format!("page.{}",page+1),"label":"Older"}));
+    }
+    json!({"title":format!("Unique kill history ({}/{pages})",page+1),"blocks":[table,{"kind":"buttons","buttons":buttons}]})
+}
+
+fn game_label(game: &Game) -> &'static str {
+    match game.game {
+        Kind::Trivia { .. } => "Trivia",
+        Kind::Number { .. } => "Guess the number",
+        Kind::Lottery { .. } => "Lottery",
+    }
+}
+
+/// The active game, the player's own registration and the next ten starts.
+/// Render only public fields. Neither operator data nor accepted answers
+/// are part of a player's window.
+pub fn event_window(
+    play: Option<&Play>,
+    upcoming: &[(i64, &Game)],
+    account: Option<&str>,
+    now: u64,
+    note: &str,
+) -> Value {
+    let mut blocks = Vec::new();
+    let mut buttons = vec![json!({"id":REFRESH,"label":"Refresh"})];
+    if !note.is_empty() {
+        blocks.push(json!({"kind":"text","text":plain(note,180)}));
+    }
+    if let Some(p) = play {
+        let game = p.game();
+        let remaining = left(p.ends_unix, now);
+        let title = format!("{}  |  {}", plain(&p.name, CELL), game_label(game));
+        let mut lines = vec![title];
+        if p.over {
+            lines.push("Event ended.".into());
+        } else if p.pause {
+            lines.push(format!("Next round in {}.", span(remaining)));
+        } else if remaining == 0 {
+            lines.push("Round closed. Refresh for the result.".into());
+        } else if let Kind::Lottery { winners, .. } = game.game {
+            lines.push(format!(
+                "{} left  |  Entries: {}  |  Winners: {winners}",
+                span(remaining),
+                p.entrants
+            ));
+            if account.is_none_or(str::is_empty) {
+                lines.push("Enter through public chat.".into());
+            } else if account.is_some_and(|a| p.registered(a)) {
+                lines.push("Your account is registered.".into());
+            } else {
+                lines.push("One entry per account and device or address.".into());
+                buttons.push(json!({"id":format!("join.{}",p.run),"label":"Enter draw"}));
+            }
+        } else {
+            lines.push(format!(
+                "Round {} of {}  |  {} left",
+                p.round,
+                p.rounds,
+                span(remaining)
+            ));
+            if let Some(q) = &p.asked {
+                lines.push(plain(q, 300));
+            }
+            lines.push("Answer in public chat.".into());
+        }
+        let prize = game.prize.words();
+        if !prize.is_empty() {
+            lines.push(format!("Prize: {}", plain(&prize, 100)));
+        }
+        blocks.push(json!({"kind":"text","text":lines.join("\n")}));
+        if let Some(w) = p.winners.last() {
+            let names = p
+                .winners
+                .iter()
+                .rev()
+                .take(5)
+                .map(|w| plain(&w.character, CELL))
+                .collect::<Vec<_>>();
+            let label = if w.round == 0 {
+                "Winners"
+            } else {
+                "Recent winners"
+            };
+            blocks.push(json!({"kind":"text","text":format!("{label}: {}",names.join(", "))}));
+        }
+    } else {
+        blocks.push(json!({"kind":"text","text":"No chat game is running."}));
+    }
+    blocks.push(json!({"kind":"buttons","buttons":buttons}));
+    let mut next = upcoming.to_vec();
+    next.sort_by_key(|(at, _)| *at);
+    let rows: Vec<Value> = next
+        .iter()
+        .take(TOP)
+        .map(|(at, g)| {
+            json!([
+                span(left(*at, now)),
+                plain(&g.name, CELL),
+                game_label(g),
+                plain(&g.prize.words(), CELL)
+            ])
+        })
+        .collect();
+    if rows.is_empty() {
+        blocks.push(json!({"kind":"text","text":"No upcoming chat games."}));
+    } else {
+        blocks.push(
+            json!({"kind":"table","columns":["Starts in","Game","Type","Prize"],"rows":rows}),
+        );
+    }
+    json!({"title":"Event register","blocks":blocks})
 }
 
 fn left(until: i64, now: u64) -> u64 {
@@ -604,7 +785,7 @@ mod tests {
         let theirs = json!({ "id": "shop", "label": "Shop" });
         let stale = json!({ "id": "of.old", "label": "Gone" });
         let want = config.menu(&[theirs.clone(), stale]).unwrap();
-        assert_eq!(want.len(), 3);
+        assert_eq!(want.len(), 4);
         assert_eq!(want[0], theirs);
         assert_eq!(want[1]["id"], STATUS);
         assert_eq!(want[2]["id"], RANKINGS);
@@ -621,7 +802,7 @@ mod tests {
             rankings: false,
             ..on()
         };
-        assert_eq!(config.entries().len(), 1);
+        assert_eq!(config.entries().len(), 2);
         assert_eq!(config.picked(RANKINGS), None);
         assert_eq!(config.picked(STATUS), Some(Show::Status));
         assert_eq!(
@@ -700,6 +881,119 @@ mod tests {
         let w = status_window(&[], &[], 1600);
         assert_eq!(w["blocks"][0]["tabs"][0]["blocks"][0]["kind"], "text");
         assert_eq!(w["blocks"][0]["tabs"][1]["blocks"][0]["kind"], "text");
+    }
+
+    #[test]
+    fn event_register_is_gated_and_reveals_only_public_fields() {
+        let lottery:Game=serde_json::from_value(json!({"name":"Evening draw","game":{"kind":"lottery","word":"join"},"prize":{"item":{"item":"TICKET","count":2}}})).unwrap();
+        let quiz:Game=serde_json::from_value(json!({"name":"Quiz","game":{"kind":"trivia","rounds":1,"questions":[{"q":"Public prompt","a":["HiddenAnswer"]}]}})).unwrap();
+        let (mut draw, _) = Play::start(9, &lottery, "operator", 100, 42);
+        let games = [(500, &lottery), (200, &quiz)];
+        let view =
+            |play: &Play, now| event_window(Some(play), &games, Some("PrivateAccount"), now, "");
+        let w = view(&draw, 110);
+        assert_eq!(w["blocks"][2]["rows"][0][1], "Quiz");
+        assert!(w.to_string().contains("TICKET"));
+        let button = w["blocks"][1]["buttons"][1]["id"].as_str().unwrap();
+        let press = |cfg: InGame| cfg.pressed(EVENTS, button, &none(), &BTreeMap::new());
+        assert_eq!(press(on()), Some(Ask::Enter(draw.run)));
+        assert_eq!(
+            press(InGame {
+                event_register: false,
+                ..on()
+            }),
+            None
+        );
+        assert_eq!(press(InGame::default()), None);
+        assert!(!view(&draw, 160).to_string().contains("join."));
+        draw.register(
+            draw.run,
+            crate::chatgame::Said {
+                character: "Dawn",
+                account: "PrivateAccount",
+                place: "DeviceTag",
+                text: "",
+                staff: false,
+            },
+            112,
+        )
+        .unwrap();
+        let accepted = view(&draw, 113).to_string();
+        assert!(accepted.contains("registered") && !accepted.contains("join."));
+        draw.tick(161);
+        let (mut q, _) = Play::start(1, &quiz, "operator", 100, 77);
+        assert!(view(&q, 111).to_string().contains("Public prompt"));
+        assert!(q
+            .register(
+                q.run,
+                crate::chatgame::Said {
+                    character: "Dawn",
+                    account: "a",
+                    place: "pc",
+                    text: "",
+                    staff: false
+                },
+                115
+            )
+            .is_err());
+        for doc in [
+            w,
+            view(&draw, 162),
+            view(&q, 110),
+            event_window(None, &games, None, 100, ""),
+        ] {
+            let s = doc.to_string();
+            for private in ["PrivateAccount", "DeviceTag", "operator", "HiddenAnswer"] {
+                assert!(!s.contains(private));
+            }
+        }
+    }
+
+    #[test]
+    fn history_has_bounded_pages_and_disabled_navigation_is_ignored() {
+        let mut r = Rankings::default();
+        for t in 1..=100 {
+            r.count(
+                "unique_killed",
+                "kill",
+                &fields(&[
+                    (
+                        "monster",
+                        json!({"code":format!("CODE_{t}"),"name":"🌙".repeat(64)}),
+                    ),
+                    (
+                        "killer",
+                        json!({"character":"🌟".repeat(64),"account":"private"}),
+                    ),
+                    ("zone", json!("山".repeat(64))),
+                ]),
+                t,
+            );
+        }
+        let first = history_window(&r, 100, 0);
+        assert!(first.to_string().len() <= 16_384);
+        assert!(!first.to_string().contains("private"));
+        let next = first["blocks"][1]["buttons"][1]["id"].as_str().unwrap();
+        let press = |cfg: InGame, id: &str| cfg.pressed(HISTORY, id, &none(), &BTreeMap::new());
+        assert_eq!(press(on(), next), Some(Ask::Show(Show::History(1))));
+        assert_eq!(press(on(), "page.10"), None);
+        assert_eq!(
+            press(
+                InGame {
+                    status: false,
+                    ..on()
+                },
+                next
+            ),
+            None
+        );
+        assert_eq!(
+            history_window(&r, 100, 9)["blocks"][0]["rows"]
+                .as_array()
+                .unwrap()
+                .len(),
+            10
+        );
     }
 
     #[test]
@@ -823,7 +1117,7 @@ mod tests {
     fn titles_are_worn_when_earned_and_the_window_says_how_far() {
         let config = titled();
         assert!(config.validate().is_ok());
-        assert_eq!(config.entries().len(), 4);
+        assert_eq!(config.entries().len(), 5);
         let mut r = Rankings::default();
         let killed = fields(&[
             ("monster", json!({ "code": "MOB_A", "id": 1 })),

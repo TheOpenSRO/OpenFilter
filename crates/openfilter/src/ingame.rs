@@ -114,26 +114,42 @@ impl Host {
                 })
             })
             .collect();
-        let playing = &self.games.list()["playing"];
-        if playing.is_object() && playing["over"] != true {
-            if let Some(name) = playing["name"].as_str() {
-                coming.push(Coming {
-                    name: format!("{name} (a chat game)"),
-                    at_unix: 0,
-                    running: true,
-                    ends_unix: None,
-                });
-            }
+        if let Some(name) = self.games.live_name() {
+            coming.push(Coming {
+                name: format!("{name} (a chat game)"),
+                at_unix: 0,
+                running: true,
+                ends_unix: None,
+            });
         }
         coming
     }
 
-    fn window(&self, show: Show, character: &str, note: &str) -> Value {
+    fn window(&self, show: Show, character: &str, account: Option<&str>, note: &str) -> Value {
         match show {
             Show::Status => {
                 let coming = self.coming();
                 self.ranker
                     .read(|r| ingame::status_window(&r.uniques(), &coming, now_unix()))
+            }
+            Show::History(page) => self
+                .ranker
+                .read(|r| ingame::history_window(r, now_unix(), page)),
+            Show::Events => {
+                let starts = self
+                    .scheduler
+                    .list()
+                    .into_iter()
+                    .filter_map(|e| {
+                        if let openfilter_core::schedule::Action::ChatGame { game } = e.plan.action
+                        {
+                            Some((e.next_unix?, game))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                self.games.register_window(&starts, account, note)
             }
             Show::Rankings => self.ranker.read(|r| ingame::rankings_window(r, character)),
             Show::Titles => self
@@ -307,6 +323,7 @@ impl Host {
         let Event::Ui {
             kind,
             character,
+            account,
             entry,
             window,
             button,
@@ -335,6 +352,12 @@ impl Host {
         }
         let (show, note) = match asked {
             Ask::Show(show) => (show, String::new()),
+            Ask::Enter(run) => (
+                Show::Events,
+                self.games
+                    .enter(run, character, account.as_deref())
+                    .to_owned(),
+            ),
             Ask::Wear(row) => (Show::Titles, self.wear(character, row).await),
             Ask::TakeOff => (Show::Titles, self.take_off(character).await),
             Ask::Rename(name) => match self.rename(character, &name).await {
@@ -346,7 +369,9 @@ impl Host {
         if !ui_id(show.window()) {
             return;
         }
-        let document = self.window(show, character, &note).to_string();
+        let document = self
+            .window(show, character, account.as_deref(), &note)
+            .to_string();
         let path = wire_path(&format!("players/{character}/ui/windows/{}", show.window()));
         match self
             .control

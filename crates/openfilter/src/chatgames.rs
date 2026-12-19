@@ -164,8 +164,13 @@ impl Host {
             if let Some((play, _)) = playing.as_ref().filter(|(p, _)| !p.over) {
                 return Err(format!("{} is being played: end it first", play.name));
             }
-            let (play, dos) =
+            let (mut play, dos) =
                 Play::start(id, &entry.game, by, now_unix(), u64::from_le_bytes(seed));
+            // Starting another draw in the same second must invalidate
+            // every button from the previous draw and use new prize IDs.
+            if let Some((previous, _)) = playing.as_ref() {
+                play.run = play.run.max(previous.run.saturating_add(1));
+            }
             *playing = Some((play, 0));
             dos
         };
@@ -190,6 +195,72 @@ impl Host {
         Ok(())
     }
 
+    /// A public snapshot for the current game, using only scheduled game
+    /// numbers and start times. Never serialize the operator's game list.
+    pub fn register_window(
+        &self,
+        starts: &[(i64, u64)],
+        account: Option<&str>,
+        note: &str,
+    ) -> Value {
+        let games = self.games();
+        let upcoming = starts
+            .iter()
+            .filter_map(|(at, id)| games.get(*id).map(|e| (*at, &e.game)))
+            .collect::<Vec<_>>();
+        let playing = self.playing();
+        openfilter_core::ingame::event_window(
+            playing.as_ref().map(|(p, _)| p),
+            &upcoming,
+            account,
+            now_unix().max(0) as u64,
+            note,
+        )
+    }
+
+    /// Name of the live game for the schedule.
+    pub fn live_name(&self) -> Option<String> {
+        self.playing()
+            .as_ref()
+            .filter(|(p, _)| !p.over)
+            .map(|(p, _)| p.name.clone())
+    }
+
+    fn staff(&self, account: &str) -> bool {
+        let key = account_key(account);
+        self.hub
+            .accounts_config()
+            .maintenance_accounts
+            .iter()
+            .any(|m| account_key(m) == key)
+    }
+
+    /// A button carries only the draw number. Identity comes from the game
+    /// server and the matching connection, never from a form field.
+    pub fn enter(&self, run: u64, character: &str, account: Option<&str>) -> &'static str {
+        let Some(account) = account else {
+            return "Unable to confirm your account.";
+        };
+        let Some(place) = self.hub.player_place(account, character) else {
+            return "Unable to confirm your session. Use the chat entry instead.";
+        };
+        let said = Said {
+            character,
+            account,
+            place: &place,
+            text: "",
+            staff: self.staff(account),
+        };
+        let mut playing = self.playing();
+        let Some((play, _)) = playing.as_mut() else {
+            return "There is no open draw.";
+        };
+        match play.register(run, said, now_unix()) {
+            Ok(()) => "Entry accepted.",
+            Err(why) => why,
+        }
+    }
+
     /// A line of the public chat.
     pub async fn heard(&self, line: &ChatEntry) {
         let (Some(character), Some(account)) = (&line.character, &line.account) else {
@@ -198,12 +269,7 @@ impl Host {
         let ip = line.ip.to_string();
         // Staff: a maintenance account. Not the gate's allow list: that
         // also holds places players share, an internet cafe.
-        let staff = self
-            .hub
-            .accounts_config()
-            .maintenance_accounts
-            .iter()
-            .any(|m| account_key(m) == account_key(account));
+        let staff = self.staff(account);
         let said = Said {
             character,
             account,

@@ -425,6 +425,12 @@ What the filter does with it (**BUILT**, `[ingame]`, off unless turned on):
   admin token, so another tool behind the filter can use the hook too.
 - The feed's three kinds become the filter's `ui` event.
 
+- **Event register** (`of.events`) uses the event's character and account
+  and the proxy's authenticated session for lottery entry. Each button
+  names the draw it belongs to. Form fields never determine eligibility.
+- **Kill history** (`of.history`) uses the same round 921 `unique_killed`
+  feed as the rankings. Both windows use the round 949 UI hook. Neither
+  requires a new game setting or a client plugin.
 - **Titles** (`[[ingame.title]]`): a player wears a title it has earned by
   the rankings' counts, as `custom_title` on `PATCH /v1/characters/{name}`
   (round 944); the title it had before is kept in `state/ingame.json` and

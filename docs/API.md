@@ -446,6 +446,13 @@ at most 2,000 monsters, and is not cleared when the rankings start over. A
 unique that leaves the world without dying (the server stopping) stays
 standing until it appears or dies again.
 
+Since v0.1.2, both unique endpoints also return a top-level `history`
+array. The latest 100 deaths appear newest first. Each record contains
+`monster` (display name or code), `zone`, `killer` (character or empty),
+`party_kill` and `killed_unix` (when the filter received the event).
+History starts empty on upgrade, persists with rankings and survives a
+ranking reset. It contains no account names, addresses or device tags.
+
 ### `/handout`: reward everyone online
 
 Gives silk to each account in the world, or an item into each character's
@@ -536,7 +543,7 @@ behind `[admin] allow` as before: the token is not for a browser.
   default 50), each row without `account`.
 - `GET /site/uniques`: `{"uniques": [{"code", "name", "alive" (how many
   stand), "zone", "spawned_unix", "killed_unix", "killer" (a character),
-  "by_gm", "spawns", "kills"}]}`, standing ones first.
+  "by_gm", "spawns", "kills"}], "history": [...]}`, standing ones first.
 - `GET /site/events`: `{"planned": [{"name", "kind", "next_unix",
   "running", "ends_unix", "duration_secs", "every_days"}], "chat_game":
   {"name", "kind", "round", "rounds", "ends_unix", "winners"} | null}`: the

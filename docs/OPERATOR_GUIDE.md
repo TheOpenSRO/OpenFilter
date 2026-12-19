@@ -418,7 +418,18 @@ in a menu inside the game, behind a button the game's client draws:
 - **Uniques and events**: every unique monster the server has told of, with
   whether it stands now, where, when it last died and who killed it; and on
   a second page what the Schedule has planned or running and the chat game
-  being played.
+  being played. **Kill history** opens the latest 100 unique deaths, ten
+  per page. **Older** and **Newer** move between pages. **Latest** returns
+  to the first page. Rankings → Uniques now in the web panel has the same
+  history. A rankings reset keeps it. Recording starts with this update.
+- **Event register** shows the next ten scheduled chat games, the current
+  prompt, time left when refreshed, prize and up to five recent winners.
+  Start a lottery in Chat games and players can select **Enter draw** until
+  the deadline. Players can still enter by chat. Both paths count one
+  entry per account and device (address when no device is known), with the
+  same staff policy. The button needs a matching authenticated connection
+  through this filter. Trivia and number guesses stay in public chat.
+  Set `event_register = false` in `[ingame]` to hide the entry.
 - **Rankings**: the player's own counts and places first, then the first
   ten of the boards for uniques, PvP, the job war, guild wars, plus and
   stall sales.

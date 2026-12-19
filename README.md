@@ -44,6 +44,8 @@ else is claimed. Each document marks its statements **BUILT**, **DECIDED**,
 | Block lists from files (`deny_files`) | BUILT |
 | Stats: counters, per-opcode counts, live session and account lists, event history, an events file, Prometheus metrics | BUILT |
 | REST API with tokens, roles, address allowlist, lockout; event stream (SSE) | BUILT |
+| Event register in the game | BUILT | Browse upcoming chat games, see live prompts and prizes, and join a lottery from the menu |
+| Unique kill history | BUILT | 100 recent deaths in the game, the panel and the website feed |
 | Web panel (embedded, no external resources) | BUILT |
 | Branding: the front-end theme answered by the filter | BUILT |
 | Client assets: packs named to every client and served by the filter (resumable downloads) | BUILT |

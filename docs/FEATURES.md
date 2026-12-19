@@ -254,6 +254,8 @@ through OpenSRO's UI hook (`docs/OPENSRO_INTEGRATION.md`, section 8):
 
 | Feature | State | Notes |
 | --- | --- | --- |
+| Event register | BUILT | With the UI hook, players browse scheduled chat games, see the current round, prize and results, and enter a live lottery. Trivia and number answers still use public chat. Match registration awaits support for those modes in OpenSRO. |
+| Unique kill history | BUILT | The latest 100 deaths with character, party credit, time and zone in the game, panel and website feed. No backfill. |
 | Unique status and event times, in the game | BUILT | `[ingame]`: the menu's **Uniques and events** window. Needs OpenSRO v0.1.717 (round 949) and its client |
 | Rankings and a player's own kill counters, in the game | BUILT | `[ingame]`: the **Rankings** window |
 | Title manager, in the game | BUILT | `[[ingame.title]]`: titles earned by the rankings' counts, put on and taken off by the player (the game's custom title, OpenSRO round 944) |

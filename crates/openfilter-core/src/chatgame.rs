@@ -624,6 +624,49 @@ impl Play {
         vec![notice(text)]
     }
 
+    /// Whether an account already holds a ticket in this draw.
+    pub fn registered(&self, account: &str) -> bool {
+        let key = crate::accounts::account_key(account);
+        self.entered
+            .iter()
+            .any(|e| crate::accounts::account_key(&e.account) == key)
+    }
+
+    /// Enter from chat or a server-confirmed menu action. The draw number
+    /// binds a press to the game the character actually saw.
+    pub fn register(&mut self, run: u64, player: Said<'_>, now: i64) -> Result<(), &'static str> {
+        if run != self.run
+            || !matches!(self.game.game, Kind::Lottery { .. })
+            || self.over
+            || self.pause
+            || now >= self.ends_unix
+        {
+            return Err("That draw has closed. Refresh to see the current event.");
+        }
+        if player.character.is_empty() || player.account.is_empty() {
+            return Err("Unable to confirm your character.");
+        }
+        if player.staff && !self.game.staff {
+            return Err("Staff cannot enter this draw.");
+        }
+        if self.registered(player.account) {
+            return Err("Your account has already entered.");
+        }
+        if !player.place.is_empty() && self.places.iter().any(|p| p == player.place) {
+            return Err("This device or address has already entered.");
+        }
+        self.entered.push(Winner {
+            round: self.round,
+            character: player.character.to_string(),
+            account: player.account.to_string(),
+        });
+        if !player.place.is_empty() {
+            self.places.push(player.place.to_string());
+        }
+        self.entrants = self.entered.len();
+        Ok(())
+    }
+
     /// What `said` means to the game at `now`.
     pub fn heard(&mut self, said: Said<'_>, now: i64) -> Vec<Do> {
         if self.over || self.pause || now >= self.ends_unix {
@@ -633,34 +676,22 @@ impl Play {
         if text.is_empty() || said.character.is_empty() || (said.staff && !self.game.staff) {
             return Vec::new();
         }
-        let winner = Winner {
-            round: self.round,
-            character: said.character.to_string(),
-            account: said.account.to_string(),
-        };
         match &self.game.game {
             Kind::Lottery { word, .. } => {
-                let key = crate::accounts::account_key(said.account);
-                if text != plain(word)
-                    || self
-                        .entered
-                        .iter()
-                        .any(|e| crate::accounts::account_key(&e.account) == key)
-                    || (!said.place.is_empty() && self.places.iter().any(|p| p == said.place))
-                {
-                    return Vec::new();
+                if text == plain(word) {
+                    let _ = self.register(self.run, said, now);
                 }
-                self.entered.push(winner);
-                if !said.place.is_empty() {
-                    self.places.push(said.place.to_string());
-                }
-                self.entrants = self.entered.len();
                 Vec::new()
             }
             _ => {
                 if !self.accepted.contains(&text) {
                     return Vec::new();
                 }
+                let winner = Winner {
+                    round: self.round,
+                    character: said.character.to_string(),
+                    account: said.account.to_string(),
+                };
                 let answer = self.answer.clone().unwrap_or_default();
                 self.winners.push(winner.clone());
                 let mut out = vec![
@@ -1007,6 +1038,27 @@ mod tests {
         let won = a.heard(said("Cid", "cid", "", &format!(" {n} ")), 5);
         assert_eq!(given(&won), ["Cid"]);
         assert!(a.over, "one round");
+    }
+
+    #[test]
+    fn menu_and_chat_share_one_draw_and_the_same_checks() {
+        let g =
+            game(json!({"name":"Night draw","seconds":20,"game":{"kind":"lottery","word":"join"}}));
+        let (mut p, _) = Play::start(1, &g, "host", 100, 4);
+        let a = || said("Aria", "a", "pc1", "");
+        assert!(p.register(p.run + 1, a(), 105).is_err());
+        assert!(p.register(p.run, Said { staff: true, ..a() }, 105).is_err());
+        assert_eq!(p.register(p.run, a(), 105), Ok(()));
+        p.heard(said("Other", "A", "other", "join"), 106);
+        p.heard(said("Bob", "b", "pc2", "join"), 107);
+        assert!(p.register(p.run, said("Cid", "c", "pc2", ""), 108).is_err());
+        assert!(p
+            .register(p.run, said("Dora", "B", "pc3", ""), 109)
+            .is_err());
+        assert!(p.register(p.run, said("Cid", "c", "pc3", ""), 120).is_err());
+        assert_eq!(p.entrants, 2);
+        assert_eq!(given(&p.tick(120)).len(), 1);
+        assert!(p.register(p.run, a(), 121).is_err());
     }
 
     #[test]
