@@ -2,6 +2,10 @@
 
 OpenFilter and OpenSRO have independent version numbers. Each entry links to the changes, compatibility notes and downloads for that version.
 
+## v0.3.0 · Unreleased
+
+Adds dungeon floors, coordinate readouts and player following between maps. [Release notes](docs/release_notes/v0.3.0.md)
+
 ## [v0.2.0](https://github.com/TheOpenSRO/OpenFilter/releases/tag/v0.2.0) · 2026-12-19
 
 Adds an operator world map with local PK2/PK3 tiles, player following and optional mob filters. [Release notes](docs/release_notes/v0.2.0.md)

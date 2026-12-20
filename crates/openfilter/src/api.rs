@@ -287,6 +287,7 @@ impl Admin {
             .route("/whoami", get(whoami))
             .route("/status", get(status))
             .route("/map", get(map_regions))
+            .route("/map/players", get(map_players))
             .route("/map/tiles/{span}/{id}", get(map_tile))
             .route("/sessions", get(sessions))
             .route("/sessions/{id}", delete(kick))
@@ -452,10 +453,39 @@ fn assets(admin: &Admin) -> Arc<Assets> {
 }
 
 async fn map_regions(State(admin): State<Arc<Admin>>) -> Response {
-    Json(json!({"regions": assets(&admin).regions()})).into_response()
+    let map = assets(&admin);
+    Json(json!({"regions":map.regions(),"layers":map.layers()})).into_response()
 }
 
-async fn map_tile(State(admin): State<Arc<Admin>>, Path((span, id)): Path<(u8, u16)>) -> Response {
+// Project the control roster onto the indexed artwork without passing account,
+// device or connection information to the map.
+async fn map_players(State(admin): State<Arc<Admin>>) -> Response {
+    let Some(client) = &admin.control else {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "Control API unavailable");
+    };
+    let Ok(answer) = client.call("GET", "players", None).await else {
+        return error(StatusCode::BAD_GATEWAY, "Player positions unavailable");
+    };
+    let Ok(body) = serde_json::from_slice::<serde_json::Value>(&answer.body) else {
+        return error(StatusCode::BAD_GATEWAY, "Invalid player snapshot");
+    };
+    let Some(players) = body["players"].as_array().filter(|_| answer.status == 200) else {
+        return error(StatusCode::BAD_GATEWAY, "Player list unavailable");
+    };
+    let map = assets(&admin);
+    let rows: Vec<_> = players
+        .iter()
+        .map(|p| {
+            json!({
+                "name":p["name"],"level":p["level"],"bot":p["bot"],"zone":p["zone"],
+                "local":p["local"],"layer":map.layer(&p["local"])
+            })
+        })
+        .collect();
+    Json(json!({"players":rows})).into_response()
+}
+
+async fn map_tile(State(admin): State<Arc<Admin>>, Path((span, id)): Path<(u8, u32)>) -> Response {
     let Ok(_slot) = admin.render_slots.acquire().await else {
         return error(StatusCode::SERVICE_UNAVAILABLE, "Map unavailable");
     };
@@ -2430,7 +2460,7 @@ role = "site"
         let rig = rig_with("local-map", "[assets]\ndir = 'local'");
         let list = "/api/v1/map";
         let tile = "/api/v1/map/tiles/1/258";
-        for path in [list, tile] {
+        for path in [list, tile, "/api/v1/map/players"] {
             assert_eq!(
                 call(&rig, get_as(path, SITE)).await.0,
                 StatusCode::FORBIDDEN
@@ -3456,6 +3486,23 @@ role = "site"
                     && e["characters"] == 1),
             "{events}"
         );
+    }
+
+    #[tokio::test]
+    async fn map_roster_keeps_only_display_fields() {
+        let (addr, _seen) = control_stand_in().await;
+        let rig = rig_with(
+            "map-control",
+            &format!("[control]\nurl = \"http://{addr}\"\ntoken_file = \"control-token.txt\"\n"),
+        );
+        std::fs::write(rig.dir.join("control-token.txt"), "filter-control-secret\n").unwrap();
+        let (status, _, body) = call(&rig, get_as("/api/v1/map/players", READER)).await;
+        assert_eq!(status, StatusCode::OK);
+        let player = &body["players"][0];
+        assert_eq!(player["name"], "Aria");
+        for field in ["ip", "device", "account", "account_id"] {
+            assert!(player.get(field).is_none());
+        }
     }
 
     #[tokio::test]

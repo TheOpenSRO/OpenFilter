@@ -43,7 +43,8 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | GET | `/mutes` | read | mutes in force |
 | POST | `/mutes` | admin | mute an account or a character |
 | DELETE | `/mutes?kind=...&name=...` | admin | lift a mute |
-| GET | `/map` | read | indexed field region IDs |
+| GET | `/map` | read | field region IDs and dungeon layers |
+| GET | `/map/players` | read | map roster with layer assignments |
 | GET | `/map/tiles/{span}/{id}` | read | map tile as PNG |
 | any | `/server/<path>` | read / admin | passed on to the game server's control API (see below) |
 | GET | `/maintenance` | read | whether maintenance is on |
@@ -250,9 +251,15 @@ mute does not apply before that.
 ### World map
 
 **BUILT** — `GET /status` includes `map.generation` (an opaque string changed on reload)
-and `map.regions` (null while scanning, zero if unavailable, otherwise the index size).
+and `map.regions` (null while scanning, zero if unavailable, otherwise the total field and dungeon tile count).
 Discard cached tiles on a generation change. `GET /map` returns `{"regions":[10770]}`
-for a single field tile named `18x42.ddj`. An empty index returns an empty list.
+for a single field tile named `18x42.ddj`. The additional
+`layers` array lists dungeon floors. Each entry includes a numeric `id`, `folder`,
+`floor`, optional display `label`, matching region IDs in `regions`, tile IDs in
+`tiles` and a `needs_geometry` flag. An empty index returns two empty lists.
+For a dungeon request use `id * 65536 + tile` as the tile key, with the column
+in the low byte of `tile` and row in the high byte. IDs are generation-local.
+The field retains layer zero and the original tile keys.
 
 `GET /map/tiles/1/10770` returns the PNG for that region. Span 8 requests a
 256-pixel overview of eight by eight regions by the southwest corner ID. Both
@@ -264,7 +271,10 @@ Only read and admin tokens may use either endpoint.
 source tile and 1024 pixels per side. Four renders can run concurrently and the
 filter keeps up to 128 rendered tiles in memory. These are starting limits.
 
-Markers use `GET /server/players` and optionally `GET /server/monsters` when
+`GET /map/players` projects the control roster onto the current map. Each player has
+`name`, `level`, `zone`, `bot`, `local` and `layer`. Layer zero means the field, a
+positive ID identifies a floor, and null means the position could not be resolved.
+Account, device and network identifiers are omitted. Field mobs optionally use `GET /server/monsters` when
 `GET /server/capabilities` includes `routes["monsters.read"] = true`. See
 `OPENSRO_INTEGRATION.md` for the optional server contract.
 

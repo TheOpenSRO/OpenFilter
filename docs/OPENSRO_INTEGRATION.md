@@ -463,3 +463,17 @@ The JSON object contains `species`, an array of objects with `name`, `code`,
 this snapshot. Only living field monsters are plotted. `unmapped` counts living
 monsters without field positions. Servers can share a snapshot for two seconds.
 The group is optional and independent of the filter.
+
+### Dungeon floors
+
+**BUILT** — [OpenSilkroadMap's tile generator](https://github.com/Silkroad-Developer-Community/OpenSilkroadMap/blob/main/scripts/generate_pmtiles.py)
+provided the reference for grouping dungeon tiles by floor prefix. OpenFilter
+keeps the folder in the key too. It reads the operator's local archives directly.
+
+The coordinate conversion follows OpenSRO `World3D._refresh_dungeon_minimap`.
+For each horizontal axis use 128 plus the dungeon coordinate divided by 1920,
+then invert north for the canvas. Region assignments use the Dungeonmap table
+described in OpenSRO `docs/protocol/WORLDMAP_FORMAT.md` and enabled definitions
+from `docs/protocol/dungeon.md`. Overlapping blocks use the nearest containing
+centre in three dimensions, matching `DofReader.Dof.block_at`. A missing
+height or ambiguous floor is left unresolved.

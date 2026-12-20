@@ -4614,7 +4614,7 @@ let worldMap = null;
 
 function frame(s) {
   const count = s.map?.regions;
-  const message = count ? num(count) + ' map regions indexed.'
+  const message = count ? num(count) + ' map tiles indexed.'
     : count === null ? 'Checking local map assets…'
     : 'World map unavailable. Set [assets] dir to a folder with readable minimap tiles and reload.';
   $('nav-map').disabled = !count;

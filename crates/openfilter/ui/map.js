@@ -5,6 +5,10 @@ function createWorldMap() {
   const canvas = $('map-canvas');
   const ctx = canvas.getContext('2d');
   const follow = $('map-follow');
+  const area = $('map-area');
+  const floor = $('map-floor');
+  const layers = new Map();
+  let layer = 0;
   const mobs = $('map-mobs');
   const players = $('map-players');
   const inspect = $('map-inspect');
@@ -21,6 +25,11 @@ function createWorldMap() {
     epoch++;
     request++;
     regions = [];
+    layers.clear();
+    layer = 0;
+    area.replaceChildren();
+    floor.replaceChildren();
+    $('map-layers').hidden = true;
     people = [];
     overview = [];
     animals = null;
@@ -77,7 +86,7 @@ function createWorldMap() {
       const y = Math.round(height / 2 + (-(id >> 8) - span - cy) * scale);
       const size = Math.ceil(span * scale);
       if (x >= width || y >= height || x + size <= 0 || y + size <= 0) continue;
-      const key = span + '/' + id;
+      const key = span + '/' + (layer * 65536 + id);
       next.add(key);
       const tile = cache.get(key);
       if (tile) ctx.drawImage(tile, x, y, size, size);
@@ -130,9 +139,21 @@ function createWorldMap() {
         }
       }
     }
-    inspect.hidden = !nearest;
     inspect.textContent = nearest ? nearest.name + ' · Lv ' + nearest.level + ' · ' + nearest.detail
-      + ' · Region ' + nearest.region + ' (' + nearest.local + ')' : '';
+      + ' · Region ' + nearest.region + ' (' + nearest.local + ')' : pointerPosition();
+    inspect.hidden = !inspect.textContent;
+  }
+
+  function pointerPosition() {
+    if (!hover || !scale) return '';
+    const east = cx + (hover.x - width / 2) / scale;
+    const north = -(cy + (hover.y - height / 2) / scale);
+    const col = Math.floor(east), row = Math.floor(north);
+    if (col < 0 || col > 255 || row < 0 || row >= (layer ? 256 : 128)) return '';
+    const x = Math.floor((east - (layer ? 128 : col)) * 1920);
+    const z = Math.floor((north - (layer ? 128 : row)) * 1920);
+    const place = layer ? floorTitle(layers.get(layer)) : 'Region ' + (row * 256 + col);
+    return place + ' · X ' + x + ' · Z ' + z;
   }
 
   function size() {
@@ -184,6 +205,70 @@ function createWorldMap() {
     return text => !search.length || search.some(v => text.toLowerCase().includes(v));
   }
 
+  function title(key) {
+    return key.replace(/_/g, ' ').replace(/\b[a-z]/g, c => c.toUpperCase());
+  }
+
+  function floorTitle(item) {
+    const match = item.floor.match(/_floor0*(\d+)$/);
+    return item.label || (match ? 'Floor ' + match[1] : title(item.floor));
+  }
+
+  function selectLayer(id) {
+    const item = layers.get(id);
+    if (!item) return;
+    layer = id;
+    area.value = item.folder;
+    floor.replaceChildren();
+    for (const entry of layers.values()) {
+      if (entry.folder !== item.folder) continue;
+      const label = floorTitle(entry);
+      const duplicate = [...layers.values()].some(other => other !== entry && other.folder === item.folder
+        && floorTitle(other) === label);
+      floor.add(new Option(duplicate ? label + ' · ' + title(entry.floor) : label, entry.id));
+    }
+    floor.value = String(id);
+    floor.hidden = $('map-floor-label').hidden = !id;
+    $('map-world').hidden = !id || !layers.has(0);
+    $('map-fit').textContent = id ? 'Fit floor' : 'Fit world';
+    $('map-layer-info').textContent = id && !item.regions.length ? 'Artwork only · no matching region'
+      : id && item.needs_geometry ? 'Player floors need Data.pk2' : '';
+    regions = item.tiles;
+    overview = [...new Set(regions.map(tile => tile & 0xf8f8))];
+    hover = drag = null;
+    inspect.hidden = true;
+    scale = 0;
+    size();
+    updateControls();
+  }
+
+  function configure(result) {
+    if (result.regions.length) {
+      layers.set(0, { id: 0, folder: '', floor: '', tiles: result.regions });
+      area.add(new Option('World', ''));
+    }
+    const folders = new Set();
+    for (const item of result.layers || []) {
+      layers.set(item.id, item);
+      if (!folders.has(item.folder)) {
+        area.add(new Option(title(item.folder), item.folder));
+        folders.add(item.folder);
+      }
+    }
+    $('map-layers').hidden = !folders.size;
+    selectLayer(layers.keys().next().value);
+  }
+
+  function changeLayer(id) {
+    follow.value = '';
+    selectLayer(id);
+    filter();
+  }
+
+  area.onchange = () => changeLayer([...layers.values()].find(f => f.folder === area.value).id);
+  floor.onchange = () => changeLayer(Number(floor.value));
+  $('map-world').onclick = () => changeLayer(0);
+
   function locate() {
     const target = dots.find(d => !d.mob && d.name === follow.value);
     if (target) { cx = target.x; cy = target.y; }
@@ -195,32 +280,44 @@ function createWorldMap() {
     const mobMatches = matches($('map-species'));
     const kind = $('map-kind').value;
     const rank = $('map-rank').value;
+    const matchesPlayer = p => (!kind || (kind === 'bot') === !!p.bot) && playerMatches(p.name + ' ' + p.zone);
+    const selected = players.checked ? people.filter(matchesPlayer) : [];
     const names = [];
     let missing = 0;
     dots = [];
-    function add(region, x, z, name, level, detail, mob) {
-      if (!Number.isInteger(region) || region < 0 || region >= 32768 ||
-          !Number.isFinite(x) || !Number.isFinite(z)) { missing++; return false; }
-      dots.push({ name, level, detail, mob, region, local: Math.floor(x) + ', ' + Math.floor(z),
-        x: (region & 255) + x / 1920, y: -(region >> 8) - z / 1920 });
-      return true;
+    const tracking = selected.find(p => p.name === follow.value);
+    if (tracking && tracking.layer !== layer && layers.has(tracking.layer)) {
+      selectLayer(tracking.layer);
+      follow.value = tracking.name;
+      scale = Math.max(scale, 160);
     }
-    if (mobs.checked && animals) {
+    function add(region, x, z, name, level, detail, mob) {
+      // Dungeon x and z are signed offsets from the origin at tile 128,128.
+      const east = layer ? 128 : region & 255;
+      const north = layer ? 128 : region >> 8;
+      dots.push({ name, level, detail, mob, region, local: Math.floor(x) + ', ' + Math.floor(z),
+        x: east + x / 1920, y: -north - z / 1920 });
+    }
+    if (!layer && mobs.checked && animals) {
       missing += animals.unmapped || 0;
       const accepted = animals.species.map(s => (!rank || rank.split(',').includes(String(s.rank)))
         && mobMatches(s.name + ' ' + s.code));
       for (const [id, index, region, x, z] of animals.mobs) {
-        if (!accepted[index]) continue;
+        if (!accepted[index] || region >= 32768) continue;
         const s = animals.species[index];
         add(region, x, z, s.name || s.code, s.level, s.code + ' #' + id, true);
       }
     }
     const mobCount = dots.length;
-    if (players.checked) for (const p of people) {
-      if (kind && (kind === 'bot') !== !!p.bot) continue;
-      if (!playerMatches(p.name + ' ' + p.zone)) continue;
-      if (add(p.local?.region, p.local?.x, p.local?.z, p.name, p.level,
-        p.zone + (p.bot ? ' · ' + p.bot : ''), false)) names.push(p.name);
+    for (const p of selected) {
+      const loc = p.local;
+      if (!loc || !layers.has(p.layer) || !Number.isFinite(loc.x) || !Number.isFinite(loc.z)) {
+        missing++;
+        continue;
+      }
+      names.push(p.name);
+      if (p.layer === layer) add(loc.region, loc.x, loc.z, p.name, p.level,
+        p.zone + (p.bot ? ' · ' + p.bot : ''), false);
     }
     names.sort();
     const signature = JSON.stringify(names);
@@ -233,31 +330,37 @@ function createWorldMap() {
     }
     follow.disabled = !names.length;
     const count = (n, label) => num(n) + ' ' + label + (n === 1 ? '' : 's');
-    $('map-count').textContent = count(names.length, 'player') + (mobs.checked ? ' · ' + count(mobCount, 'mob') : '')
-      + (missing ? ' · ' + num(missing) + ' outside field coordinates' : '');
+    const here = dots.length - mobCount;
+    $('map-count').textContent = count(here, 'player') + (names.length > here ? ' · ' + num(names.length - here) + ' on other maps' : '')
+      + (!layer && mobs.checked ? ' · ' + count(mobCount, 'mob') : '')
+      + (missing ? ' · ' + num(missing) + ' unmapped' : '');
     locate();
+  }
+
+  function updateControls() {
+    const live = state.status.control;
+    mobs.disabled = !!layer || !can('monsters.read');
+    if (!can('monsters.read')) mobs.checked = false;
+    players.disabled = !live;
+    $('map-search').disabled = $('map-kind').disabled = !live || !players.checked;
+    $('map-rank').disabled = $('map-species').disabled = mobs.disabled || !mobs.checked;
+    $('map-service').textContent = !live ? 'Configure [control] for live positions.'
+      : layer ? 'Mob positions are available on the field only.'
+      : mobs.disabled ? 'Mob positions require monsters.read on the server.' : '';
   }
 
   async function refresh() {
     const serial = ++request;
     const live = state.status.control;
-    mobs.disabled = !can('monsters.read');
-    if (mobs.disabled) mobs.checked = false;
-    players.disabled = !live;
-    $('map-search').disabled = $('map-kind').disabled = !live || !players.checked;
-    $('map-rank').disabled = $('map-species').disabled = !mobs.checked;
-    $('map-service').textContent = !live ? 'Configure [control] for live positions.'
-      : mobs.disabled ? 'Mob positions require monsters.read on the server.' : '';
+    updateControls();
     if (!regions.length) {
       const result = await api('/map');
       if (serial !== request) return;
-      regions = result.regions;
-      overview = [...new Set(regions.map(id => id & 0xf8f8))];
-      size();
+      configure(result);
     }
     const [list, group] = await Promise.allSettled([
-      live && players.checked ? api('/server/players') : null,
-      mobs.checked ? api('/server/monsters') : null,
+      live && players.checked ? api('/map/players') : null,
+      !layer && mobs.checked ? api('/server/monsters') : null,
     ]);
     if (serial !== request) return;
     people = list.value?.players || [];
@@ -298,7 +401,7 @@ function createWorldMap() {
       '+': () => zoom(1.6), '=': () => zoom(1.6), '-': () => zoom(1 / 1.6) };
     if (Object.hasOwn(keys, e.key)) { e.preventDefault(); keys[e.key](); }
   };
-  follow.onchange = () => { if (follow.value) scale = Math.max(scale, 160); locate(); };
+  follow.onchange = () => { if (follow.value) scale = Math.max(scale, 160); filter(); };
   for (const id of ['kind', 'rank', 'species', 'search']) $('map-' + id).oninput = filter;
   mobs.onchange = players.onchange = () => {
     if (!mobs.checked) animals = null;

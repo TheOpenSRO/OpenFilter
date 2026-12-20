@@ -139,9 +139,9 @@ A relative path starts beside the configuration file. An absolute path also work
 including a Windows literal such as `dir = 'D:\Game'`. Use a trusted folder.
 OpenFilter scans just that directory, reads the archives in place and never serves
 the files through this setting. Keep it separate from the public client packs folder.
-Only the file can set this path. Settings reports how many regions were indexed.
+Only the file can set this path. Settings reports how many tiles were indexed.
 
-The map becomes available as soon as the scan finds a decodable field tile.
+The map becomes available as soon as the scan finds a decodable field or dungeon tile.
 Normally these are in Media.pk2 under `minimap`. Missing or unreadable files leave
 the rest of the filter running. Reload after adding, replacing or removing archives.
 PK2 files load first, then PK3 files in case-insensitive filename order. Later readable
@@ -149,7 +149,7 @@ tiles override earlier ones. A PK3 can use `minimap/`, `media/minimap/` or
 `media.pk2/minimap/` with names like `18x42.ddj` or `18x42.png`.
 
 Drag or use the arrow keys to pan. Scroll over a point to zoom, or use + and −.
-**Fit world** or Home returns to the full field. With `[control]` set, blue circles
+Home fits the current map or floor. With `[control]` set, blue circles
 show players. Filter by character, zone or declared bot status. Pick a player to
 follow the yellow marker. Panning stops following. Turn on **Mobs** for orange
 squares, then choose a rank or search by name or code. A comma separates alternative
@@ -158,8 +158,20 @@ search terms. Point at a marker for its name and position.
 Live reads run about every three seconds while the page is visible. Mob reads start
 only when checked and require a server advertising `monsters.read`. A missing
 capability only disables those controls. Players need the region-local positions
-added in OpenSRO round 927. The count outside field coordinates covers characters
-or monsters whose space cannot be plotted on this field, including dungeons.
+added in OpenSRO round 927. The unmapped count covers positions without enough information to place a marker.
+
+**Dungeons** — Pick a dungeon in **Map** and a level in **Floor**. Use **Back to world**
+to return to the field. Point at open ground to read coordinates. Following a player
+changes maps automatically when the next position identifies a floor. The player
+count distinguishes the selected floor from other maps. Mob snapshots cover the field only.
+
+The selectors appear when there are readable tiles under
+`minimap_d/<folder>/<floor>_<column>x<row>.ddj` in Media.pk2 or a PK3 overlay.
+The media tables connect artwork to region IDs. For stacked floors sharing a
+region, put your own Data.pk2 alongside Media.pk2 and reload. OpenFilter uses
+the enabled dungeon definitions, room bounds and player height to identify the
+floor. An unresolved player stays unmapped. You can browse artwork even when
+the server has no matching region.
 
 ### Players
 

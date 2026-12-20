@@ -14,11 +14,14 @@ async function check(browser) {
   const region = (42 << 8) + 18;
   const fixtures = {
     '/api/v1/whoami': { role: 'read', name: 'Reader' },
-    '/api/v1/map': { regions: [region, region + 1] },
-    '/api/v1/server/players': { players: [
-      { name: 'North', level: 2, zone: 'hill', local: { region, x: 960, z: 1440 } },
-      { name: 'East', level: 3, zone: 'field', bot: 'external', local: { region: region + 1, x: 960, z: 480 } },
-      { name: 'Dungeon', local: { region: 32769, x: 100, z: 50 } },
+    '/api/v1/map': { regions: [region, region + 1], layers: [
+      { id: 1, folder: 'cave', floor: 'cave_floor01', regions: [32769], tiles: [32896] },
+      { id: 2, folder: 'cave', floor: 'cave_floor02', regions: [32769], tiles: [32896] },
+    ] },
+    '/api/v1/map/players': { players: [
+      { name: 'North', layer: 0, level: 2, zone: 'hill', local: { region, x: 960, z: 1440 } },
+      { name: 'East', layer: 0, level: 3, zone: 'field', bot: 'external', local: { region: region + 1, x: 960, z: 480 } },
+      { name: 'Dungeon', layer: 2, local: { region: 32769, x: 960, z: 960 } },
       { name: 'Instance', local: null },
     ] },
     '/api/v1/server/monsters': {
@@ -47,7 +50,7 @@ async function check(browser) {
   await page.addInitScript(() => sessionStorage.setItem('openfilter.token', 'fixture'));
   await page.goto('https://panel.invalid/#/map');
   const counts = text => page.waitForFunction(t => document.getElementById('map-count').textContent.includes(t), text);
-  await counts('2 players · 2 outside');
+  await counts('2 players · 1 on other maps · 1 unmapped');
   assert.equal(mobRequests, 0);
   assert.equal(await page.isChecked('#map-mobs'), false);
   const canvas = page.locator('#map-canvas');
@@ -56,6 +59,21 @@ async function check(browser) {
   await page.mouse.move(x - 128 * 0.94, y - 64 * 0.94);
   await page.locator('#map-inspect').filter({ hasText: 'North' }).waitFor();
   assert.ok(tiles >= 2);
+  await page.selectOption('#map-area', 'cave');
+  await counts('0 players');
+  assert.equal(await page.isDisabled('#map-mobs'), true);
+  await page.selectOption('#map-floor', '2');
+  await counts('1 player');
+  await page.mouse.move(x, y);
+  await page.locator('#map-inspect').filter({ hasText: 'Dungeon' }).waitFor();
+  await page.click('#map-world');
+  await counts('2 players');
+  await page.selectOption('#map-follow', 'Dungeon');
+  assert.equal(await page.inputValue('#map-floor'), '2');
+  fixtures['/api/v1/map/players'].players[2].layer = 1;
+  await page.evaluate(() => refresh());
+  await page.waitForFunction(() => document.getElementById('map-floor').value === '1');
+  await page.click('#map-world');
   await page.selectOption('#map-kind', 'bot');
   await counts('1 player');
   await page.selectOption('#map-follow', 'East');

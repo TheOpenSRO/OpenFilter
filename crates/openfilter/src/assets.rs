@@ -12,23 +12,11 @@ use opensro_native::core::{ddj, pk2::Archive, pk3::Pk3};
 
 use crate::config::AssetsSection;
 
-type Index = BTreeMap<u16, Tile>;
-type Cache = VecDeque<((u8, u16), Bytes)>;
+mod catalog;
+mod dungeon;
+use catalog::{scan, Index, Tile};
 
-enum Tile {
-    Pk2(Arc<Archive>, u64, u64),
-    Pk3(Arc<Pk3>, u64),
-}
-
-impl Tile {
-    fn decode(&self) -> Option<DynamicImage> {
-        let data = match self {
-            Self::Pk2(a, offset, size) => a.read(*offset, *size).ok()?,
-            Self::Pk3(a, id) => a.read(*id).ok()?,
-        };
-        decode(&data)
-    }
-}
+type Cache = VecDeque<((u8, u32), Bytes)>;
 
 fn decode(data: &[u8]) -> Option<DynamicImage> {
     let (bytes, format) = if data.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -77,77 +65,6 @@ fn masked(dds: &[u8]) -> Option<DynamicImage> {
     RgbaImage::from_raw(width, height, rgba).map(DynamicImage::ImageRgba8)
 }
 
-// Region low byte is east, high byte north. Bit 15 denotes a dungeon
-// with separate floors and artwork, outside this continuous field map.
-fn region(name: &str, size: u64) -> Option<u16> {
-    if !(1..=4 << 20).contains(&size) {
-        return None;
-    }
-    let (stem, ext) = name.rsplit_once('.')?;
-    if !matches!(ext, "ddj" | "png") {
-        return None;
-    }
-    let (east, north) = stem.split_once('x')?;
-    let north = north.parse::<u8>().ok()?;
-    (north < 128).then_some(u16::from_le_bytes([east.parse().ok()?, north]))
-}
-
-// An unreadable override must not mask a working lower layer.
-fn insert(index: &mut Index, id: u16, tile: Tile) {
-    if !index.contains_key(&id) || tile.decode().is_some() {
-        index.insert(id, tile);
-    }
-}
-
-fn scan(dir: &Path) -> Index {
-    let mut files = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .filter_map(|e| Some((e.file_name().to_str()?.to_ascii_lowercase(), e.path())))
-        .filter(|(n, _)| n.ends_with(".pk2") || n.ends_with(".pk3"))
-        .collect::<Vec<_>>();
-    files.sort_by_key(|(n, p)| (n.ends_with(".pk3"), n.clone(), p.clone()));
-    let mut index = Index::new();
-    for (name, path) in files {
-        let Some(path) = path.to_str() else { continue };
-        if name.ends_with(".pk2") {
-            let Ok(a) = Archive::open(path) else { continue };
-            let a = Arc::new(a);
-            let Some(root) = a.find("minimap").filter(|e| e.is_dir) else {
-                continue;
-            };
-            let Ok(dir) = a.dir_at(root.offset) else {
-                continue;
-            };
-            for e in dir.entries.iter().filter(|e| !e.is_dir) {
-                if let Some(id) = region(&e.name.to_ascii_lowercase(), e.size) {
-                    insert(&mut index, id, Tile::Pk2(a.clone(), e.offset, e.size));
-                }
-            }
-        } else {
-            let Ok(a) = Pk3::open(path) else { continue };
-            let a = Arc::new(a);
-            for prefix in ["minimap", "media/minimap", "media.pk2/minimap"] {
-                let Some(root) = a.find(prefix).filter(|e| e.is_dir) else {
-                    continue;
-                };
-                for e in a.list_dir(root.id).into_iter().filter(|e| !e.is_dir) {
-                    if let Some(id) = region(&e.name.to_ascii_lowercase(), e.size) {
-                        insert(&mut index, id, Tile::Pk3(a.clone(), e.id));
-                    }
-                }
-            }
-        }
-    }
-    // A directory of corrupt or unsupported textures cannot enable the page.
-    if !index.values().any(|tile| tile.decode().is_some()) {
-        index.clear();
-    }
-    index
-}
-
 fn png(img: DynamicImage) -> Option<Bytes> {
     let mut out = Cursor::new(Vec::new());
     img.write_to(&mut out, ImageFormat::Png).ok()?;
@@ -177,32 +94,46 @@ impl Assets {
             let dest = assets.clone();
             tokio::task::spawn_blocking(move || {
                 let index = scan(&dir);
-                tracing::info!(regions = index.len(), "indexed operator map");
+                tracing::info!(regions = index.count(), "indexed operator map");
                 let _ = dest.index.set(index);
             });
         } else {
-            let _ = assets.index.set(Index::new());
+            let _ = assets.index.set(Index::default());
         }
         assets
     }
 
     pub(crate) fn status(&self) -> serde_json::Value {
-        serde_json::json!({"generation": self.generation, "regions":self.index.get().map(Index::len)})
+        serde_json::json!({"generation": self.generation, "regions":self.index.get().map(Index::count)})
     }
 
     pub(crate) fn regions(&self) -> Vec<u16> {
         self.index
             .get()
-            .map(|i| i.keys().copied().collect())
+            .map(|i| i.field.keys().copied().collect())
             .unwrap_or_default()
+    }
+
+    pub(crate) fn layer(&self, local: &serde_json::Value) -> Option<u16> {
+        self.index.get()?.layer(local)
+    }
+
+    pub(crate) fn layers(&self) -> Vec<serde_json::Value> {
+        self.index.get().map(Index::layers).unwrap_or_default()
     }
 
     // At low zoom a single 256px image covers eight by eight regions.
     // This keeps a full-world view from issuing thousands of requests.
-    pub(crate) fn render(&self, span: u8, id: u16) -> Option<Bytes> {
-        let index = self.index.get()?;
+    pub(crate) fn render(&self, span: u8, key: u32) -> Option<Bytes> {
+        let layer = (key >> 16) as u16;
+        let id = key as u16;
+        let index = self.index.get()?.tiles(layer)?;
         let [east, north] = id.to_le_bytes();
-        if north >= 128 || !matches!(span, 1 | 8) || east % span != 0 || north % span != 0 {
+        if (layer == 0 && north >= 128)
+            || !matches!(span, 1 | 8)
+            || east % span != 0
+            || north % span != 0
+        {
             return None;
         }
         if let Some((_, hit)) = self
@@ -210,7 +141,7 @@ impl Assets {
             .lock()
             .ok()?
             .iter()
-            .find(|(k, _)| *k == (span, id))
+            .find(|(k, _)| *k == (span, key))
         {
             return Some(hit.clone());
         }
@@ -239,7 +170,7 @@ impl Assets {
             png(img.into())?
         };
         let mut cache = self.cache.lock().ok()?;
-        cache.push_front(((span, id), bytes.clone()));
+        cache.push_front(((span, key), bytes.clone()));
         cache.truncate(128);
         Some(bytes)
     }
@@ -283,6 +214,7 @@ mod tests {
 
     #[test]
     fn field_region_uses_east_then_north_and_bounds_sizes() {
+        let region = |name: &str, size| catalog::region(name, size, false);
         assert_eq!(region("18x42.ddj", 128), Some(42 * 256 + 18));
         for name in ["1x128.ddj", "256x0.ddj", "1x2.txt", "nested/1x2.ddj"] {
             assert_eq!(region(name, 128), None);
@@ -321,7 +253,7 @@ mod tests {
         std::fs::write(dir.join("test.PK2"), data).unwrap();
         let id = 3 * 256 + 2;
         assert_eq!(
-            scan(&dir)[&id]
+            scan(&dir).field[&id]
                 .decode()
                 .unwrap()
                 .to_rgba8()
@@ -343,12 +275,73 @@ mod tests {
             cache: Mutex::default(),
         };
         assert_eq!(assets.regions(), [id, id + 256]);
-        assert!(assets.render(8, id).is_none());
+        assert!(assets.render(8, id.into()).is_none());
         assert!(assets.render(0, 0).is_none());
         let overview = decode(&assets.render(8, 0).unwrap()).unwrap().to_rgba8();
         assert_eq!(overview.get_pixel(65, 129).0, [0, 0, 255, 255]);
         assert_eq!(overview.get_pixel(65, 97).0, [255, 0, 0, 255]);
         assert_eq!(overview.get_pixel(0, 0).0, [0, 0, 0, 0]);
+        drop(assets);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn floors_do_not_share_artwork_or_markers_at_identical_coordinates() {
+        let dir = std::env::temp_dir().join(format!("of-floor-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png_at = |pixel| png(RgbaImage::from_pixel(4, 4, image::Rgba(pixel)).into()).unwrap();
+        let top = png_at([12, 24, 36, 255]);
+        let bottom = png_at([48, 60, 72, 255]);
+        let mut table = String::new();
+        for (id, key, region) in [
+            (1, "A_FLOOR01", 32769),
+            (2, "A_FLOOR02", 32769),
+            (3, "B_ROOM", 32770),
+        ] {
+            let mut row = vec![String::new(); 18];
+            row[0] = id.to_string();
+            row[5] = region.to_string();
+            row[17] = key.into();
+            table.push_str(&(row.join("\t") + "\n"));
+        }
+        let pack = build(
+            &[
+                Item::new("media/minimap_d/test/a_floor01_128x128.png", &top, true),
+                Item::new("media/minimap_d/test/a_floor02_128x128.png", &bottom, true),
+                Item::new("media/minimap_d/test/b_room_128x128.png", &bottom, true),
+                Item::new(
+                    "media/server_dep/silkroad/textdata/dungeonmap.txt",
+                    table.as_bytes(),
+                    true,
+                ),
+            ],
+            false,
+        );
+        std::fs::write(dir.join("layers.pk3"), pack).unwrap();
+        let assets = Assets {
+            index: OnceLock::from(scan(&dir)),
+            generation: "test".into(),
+            cache: Mutex::default(),
+        };
+        assert!(assets.regions().is_empty());
+        assert_eq!(assets.layers().len(), 3);
+        assert_eq!(assets.status()["regions"], 3);
+        assert_eq!(assets.layers()[0]["needs_geometry"], true);
+        assert_eq!(
+            assets.layer(&serde_json::json!({"region":32769,"x":0,"y":0,"z":0})),
+            None
+        );
+        assert_eq!(assets.layer(&serde_json::json!({"region":32770})), Some(3));
+        for (id, color) in [(1, 12), (2, 48), (1, 12)] {
+            let bytes = assets.render(1, id * 65536 + 32896).unwrap();
+            assert_eq!(
+                decode(&bytes).unwrap().to_rgba8().get_pixel(0, 0).0[0],
+                color
+            );
+        }
+        assert!(assets.render(1, 32896).is_none());
+        assert!(assets.render(8, 4 * 65536 + 32896).is_none());
+        assert!(assets.render(8, 2 * 65536 + 32896).is_some());
         drop(assets);
         std::fs::remove_dir_all(dir).unwrap();
     }

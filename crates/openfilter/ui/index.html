@@ -126,6 +126,14 @@
     <section id="page-map" class="page" hidden>
       <p id="map-missing" class="dim">Checking local map assets…</p>
       <div id="map-content" hidden>
+        <div class="toolbar map-layers" id="map-layers" hidden>
+          <label for="map-area">Map</label>
+          <select id="map-area"></select>
+          <label for="map-floor" id="map-floor-label">Floor</label>
+          <select id="map-floor"></select>
+          <button type="button" id="map-world">Back to world</button>
+          <span id="map-layer-info" class="dim"></span>
+        </div>
         <div class="toolbar map-filters">
           <label><input type="checkbox" id="map-players" checked> Players</label>
           <select id="map-kind" aria-label="Player type">
