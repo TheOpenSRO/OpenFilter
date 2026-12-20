@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
 use image::{DynamicImage, ImageFormat, RgbaImage};
-use opensro_native::core::{pk2::Archive, pk3::Pk3};
+use opensro_native::core::{ddj, pk2::Archive, pk3::Pk3};
 
 use crate::config::AssetsSection;
 
@@ -34,7 +34,16 @@ fn decode(data: &[u8]) -> Option<DynamicImage> {
     let (bytes, format) = if data.starts_with(b"\x89PNG\r\n\x1a\n") {
         (data, ImageFormat::Png)
     } else {
-        (data.get(20..)?, ImageFormat::Dds)
+        let dds = data.get(20..)?;
+        if dds.get(..4)? != b"DDS " {
+            return None;
+        }
+        // The image crate handles DXT-compressed tiles only. Some field
+        // regions use uncompressed colour masks (OpenSRO DDJ_FORMAT.md).
+        if dds.get(84..88)? == [0; 4] {
+            return masked(dds);
+        }
+        (dds, ImageFormat::Dds)
     };
     let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
     let mut limits = image::Limits::default();
@@ -43,6 +52,29 @@ fn decode(data: &[u8]) -> Option<DynamicImage> {
     limits.max_alloc = Some(16 << 20);
     reader.limits(limits);
     reader.decode().ok()
+}
+
+fn masked(dds: &[u8]) -> Option<DynamicImage> {
+    let pixels = dds.get(128..)?;
+    let word = |offset: usize| u32::from_le_bytes(dds[offset..offset + 4].try_into().unwrap());
+    let (width, height) = (word(16), word(12));
+    if word(4) != 124
+        || word(76) != 32
+        || word(80) & 0x40 == 0
+        || !(1..=1024).contains(&width)
+        || !(1..=1024).contains(&height)
+    {
+        return None;
+    }
+    let masks = ddj::Masks {
+        r: word(92).into(),
+        g: word(96).into(),
+        b: word(100).into(),
+        a: word(104).into(),
+    };
+    let rgba =
+        ddj::decode_masked(pixels, width.into(), height.into(), word(88).into(), &masks).ok()?;
+    RgbaImage::from_raw(width, height, rgba).map(DynamicImage::ImageRgba8)
 }
 
 // Region low byte is east, high byte north. Bit 15 denotes a dungeon
@@ -220,6 +252,34 @@ mod tests {
         pk2,
         pk3::synth::{build, Item},
     };
+
+    #[test]
+    fn uncompressed_field_tiles_with_and_without_alpha() {
+        let mut data = vec![0u8; 20 + 128 + 4];
+        data[20..24].copy_from_slice(b"DDS ");
+        for (offset, value) in [
+            (4, 124u32),
+            (12, 1),
+            (16, 1),
+            (76, 32),
+            (80, 0x41),
+            (88, 32),
+            (92, 0xff0000),
+            (96, 0xff00),
+            (100, 0xff),
+            (104, 0xff000000),
+            (128, 0x80010203),
+        ] {
+            data[20 + offset..24 + offset].copy_from_slice(&value.to_le_bytes());
+        }
+        assert_eq!(decode(&data).unwrap().to_rgba8().as_raw(), &[1, 2, 3, 128]);
+        data[100] = 0x40;
+        data[127] = 0;
+        assert_eq!(decode(&data).unwrap().to_rgba8().as_raw(), &[1, 2, 3, 255]);
+        assert!(decode(&data[..150]).is_none());
+        data[39] = 1;
+        assert!(decode(&data).is_none());
+    }
 
     #[test]
     fn field_region_uses_east_then_north_and_bounds_sizes() {
