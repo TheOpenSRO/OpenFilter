@@ -43,6 +43,8 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | GET | `/mutes` | read | mutes in force |
 | POST | `/mutes` | admin | mute an account or a character |
 | DELETE | `/mutes?kind=...&name=...` | admin | lift a mute |
+| GET | `/map` | read | indexed field region IDs |
+| GET | `/map/tiles/{span}/{id}` | read | map tile as PNG |
 | any | `/server/<path>` | read / admin | passed on to the game server's control API (see below) |
 | GET | `/maintenance` | read | whether maintenance is on |
 | PUT | `/maintenance` | admin | turn maintenance on or off |
@@ -244,6 +246,27 @@ lifts one.
 
 The filter learns a character's name when it enters the world; a character
 mute does not apply before that.
+
+### World map
+
+**BUILT** — `GET /status` includes `map.generation` (an opaque string changed on reload)
+and `map.regions` (null while scanning, zero if unavailable, otherwise the index size).
+Discard cached tiles on a generation change. `GET /map` returns `{"regions":[10770]}`
+for a single field tile named `18x42.ddj`. An empty index returns an empty list.
+
+`GET /map/tiles/1/10770` returns the PNG for that region. Span 8 requests a
+256-pixel overview of eight by eight regions by the southwest corner ID. Both
+bytes must be multiples of eight. North is up. Missing artwork returns 404 for
+a single tile and transparent space inside an overview. No archive path is accepted.
+Only read and admin tokens may use either endpoint.
+
+**DECIDED** — To bound operator requests the decoder accepts at most 4 MiB per
+source tile and 1024 pixels per side. Four renders can run concurrently and the
+filter keeps up to 128 rendered tiles in memory. These are starting limits.
+
+Markers use `GET /server/players` and optionally `GET /server/monsters` when
+`GET /server/capabilities` includes `routes["monsters.read"] = true`. See
+`OPENSRO_INTEGRATION.md` for the optional server contract.
 
 ### `/server/<path>`: the game server's control API
 

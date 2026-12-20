@@ -87,7 +87,9 @@ pub fn wire_query<'a>(method: &str, access: Access, query: &'a str) -> Option<&'
 pub fn route(method: &str, path: &str) -> Option<Access> {
     use Access::{Change, Read};
     let access = match (method, path) {
-        ("GET", "status" | "settings" | "players" | "bans" | "notices/schedule") => Read,
+        ("GET", "status" | "settings" | "players" | "monsters" | "bans" | "notices/schedule") => {
+            Read
+        }
         ("PATCH", "settings") => Change("settings"),
         ("POST", "notice") => Change("notice"),
         ("POST" | "PUT", "notices/schedule") => Change("schedule"),
@@ -781,6 +783,8 @@ mod tests {
         assert_eq!(route("GET", "regions/123456"), None);
         assert_eq!(route("PATCH", "regions/25000"), None);
         assert_eq!(route("GET", "players"), Some(Access::Read));
+        assert_eq!(route("GET", "monsters"), Some(Access::Read));
+        assert_eq!(route("POST", "monsters"), None);
         assert_eq!(route("GET", "notices/schedule"), Some(Access::Read));
         assert_eq!(route("PATCH", "settings"), Some(Access::Change("settings")));
         assert_eq!(route("POST", "notice"), Some(Access::Change("notice")));

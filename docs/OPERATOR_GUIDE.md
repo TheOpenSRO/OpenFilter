@@ -125,6 +125,42 @@ Players see the game's own "server under inspection" message. Accounts you
 name in `maintenance_accounts` still get in, so you can test before reopening.
 "Turn on and disconnect players" also ends the connections that are open.
 
+### World map
+
+**BUILT** — Put your own archives in a directory readable by the OpenFilter process.
+Add this top-level table in `openfilter.toml` and use **Settings → Reload the configuration file**.
+
+```toml
+[assets]
+dir = "assets"
+```
+
+A relative path starts beside the configuration file. An absolute path also works,
+including a Windows literal such as `dir = 'D:\Game'`. Use a trusted folder.
+OpenFilter scans just that directory, reads the archives in place and never serves
+the files through this setting. Keep it separate from the public client packs folder.
+Only the file can set this path. Settings reports how many regions were indexed.
+
+The map becomes available as soon as the scan finds a decodable field tile.
+Normally these are in Media.pk2 under `minimap`. Missing or unreadable files leave
+the rest of the filter running. Reload after adding, replacing or removing archives.
+PK2 files load first, then PK3 files in case-insensitive filename order. Later readable
+tiles override earlier ones. A PK3 can use `minimap/`, `media/minimap/` or
+`media.pk2/minimap/` with names like `18x42.ddj` or `18x42.png`.
+
+Drag or use the arrow keys to pan. Scroll over a point to zoom, or use + and −.
+**Fit world** or Home returns to the full field. With `[control]` set, blue circles
+show players. Filter by character, zone or declared bot status. Pick a player to
+follow the yellow marker. Panning stops following. Turn on **Mobs** for orange
+squares, then choose a rank or search by name or code. A comma separates alternative
+search terms. Point at a marker for its name and position.
+
+Live reads run about every three seconds while the page is visible. Mob reads start
+only when checked and require a server advertising `monsters.read`. A missing
+capability only disables those controls. Players need the region-local positions
+added in OpenSRO round 927. The count outside field coordinates covers characters
+or monsters whose space cannot be plotted on this field, including dungeons.
+
 ### Players
 
 Everyone connected, by connection or by account. Search by account, character

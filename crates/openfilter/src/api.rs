@@ -51,6 +51,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
 
+use crate::assets::Assets;
 use crate::automations::Automator;
 use crate::config::{Config, Role};
 use crate::control::{self, Access, Control, ControlError};
@@ -76,7 +77,11 @@ const MAX_EVENTS: usize = 1_000;
 const MAX_REASON: usize = 200;
 
 const INDEX_HTML: &str = include_str!("../ui/index.html");
-const APP_JS: &str = include_str!("../ui/app.js");
+const APP_JS: &str = concat!(
+    include_str!("../ui/app.js"),
+    "\n",
+    include_str!("../ui/map.js")
+);
 const APP_CSS: &str = include_str!("../ui/app.css");
 
 /// Who a request comes from.
@@ -98,6 +103,8 @@ struct Token {
 pub struct Admin {
     hub: Arc<Hub>,
     config_path: PathBuf,
+    assets: Mutex<Arc<Assets>>,
+    render_slots: tokio::sync::Semaphore,
     /// The configuration in force, for `/config` and to tell what a reload
     /// could not apply.
     running: Mutex<Config>,
@@ -200,6 +207,8 @@ impl Admin {
             // Validated before this is called; a bad one means no client.
             control: config.control().ok().flatten(),
             editing: tokio::sync::Mutex::new(()),
+            assets: Mutex::new(Assets::load(&config_path, config.assets.as_ref())),
+            render_slots: tokio::sync::Semaphore::new(4),
             config_path,
             allow: config.admin.allow.clone(),
             tokens,
@@ -277,6 +286,8 @@ impl Admin {
             .route("/health", get(health))
             .route("/whoami", get(whoami))
             .route("/status", get(status))
+            .route("/map", get(map_regions))
+            .route("/map/tiles/{span}/{id}", get(map_tile))
             .route("/sessions", get(sessions))
             .route("/sessions/{id}", delete(kick))
             .route("/bans", get(bans).post(ban).delete(unban))
@@ -432,6 +443,29 @@ struct ListenerView {
     proxy_header: bool,
 }
 
+fn assets(admin: &Admin) -> Arc<Assets> {
+    admin
+        .assets
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+async fn map_regions(State(admin): State<Arc<Admin>>) -> Response {
+    Json(json!({"regions": assets(&admin).regions()})).into_response()
+}
+
+async fn map_tile(State(admin): State<Arc<Admin>>, Path((span, id)): Path<(u8, u16)>) -> Response {
+    let Ok(_slot) = admin.render_slots.acquire().await else {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "Map unavailable");
+    };
+    let map = assets(&admin);
+    match tokio::task::spawn_blocking(move || map.render(span, id)).await {
+        Ok(Some(bytes)) => ([(CONTENT_TYPE, "image/png")], bytes).into_response(),
+        _ => error(StatusCode::NOT_FOUND, "No such map tile"),
+    }
+}
+
 async fn status(State(admin): State<Arc<Admin>>) -> Response {
     let listeners: Vec<ListenerView> = admin
         .running
@@ -457,6 +491,7 @@ async fn status(State(admin): State<Arc<Admin>>) -> Response {
         "account_bans": admin.hub.account_bans().len(),
         "mutes": admin.hub.mutes().len(),
         "maintenance": admin.hub.maintenance(),
+        "map": assets(&admin).status(),
         "packs": admin.packs.len(),
         "control": admin.control.is_some(),
         "alerts": admin.running.lock().unwrap_or_else(|e| e.into_inner()).alerts.len(),
@@ -1923,6 +1958,7 @@ async fn packs(State(admin): State<Arc<Admin>>) -> Response {
 /// The configuration with what must not leave the machine taken out.
 fn redacted(config: &Config) -> Config {
     let mut shown = config.clone();
+    shown.assets = None;
     for token in &mut shown.admin.tokens {
         token.sha256 = "(hidden)".to_string();
     }
@@ -2031,6 +2067,9 @@ fn install(admin: &Admin, new: &Config, checked: Checked, by: &str) -> serde_jso
         running.gm = new.gm.clone();
         running.opcodes = new.opcodes.clone();
         running.theme = new.theme.clone();
+        running.assets = new.assets.clone();
+        *admin.assets.lock().unwrap_or_else(|e| e.into_inner()) =
+            Assets::load(&admin.config_path, new.assets.as_ref());
         running.server = new.server.clone();
         running.silk_per_hour = new.silk_per_hour.clone();
     }
@@ -2383,6 +2422,79 @@ role = "site"
         let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
         let value = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
         (status, headers, value)
+    }
+
+    #[tokio::test]
+    async fn map_requires_operator_and_reloads_optional_assets() {
+        use opensro_native::core::pk3::synth::{build, Item};
+        let rig = rig_with("local-map", "[assets]\ndir = 'local'");
+        let list = "/api/v1/map";
+        let tile = "/api/v1/map/tiles/1/258";
+        for path in [list, tile] {
+            assert_eq!(
+                call(&rig, get_as(path, SITE)).await.0,
+                StatusCode::FORBIDDEN
+            );
+            assert_eq!(
+                call(
+                    &rig,
+                    Call {
+                        token: None,
+                        ..get_as(path, READER)
+                    }
+                )
+                .await
+                .0,
+                StatusCode::UNAUTHORIZED
+            );
+        }
+        assert_eq!(
+            call(&rig, get_as(tile, READER)).await.0,
+            StatusCode::NOT_FOUND
+        );
+        let dir = rig.dir.join("local");
+        std::fs::create_dir(&dir).unwrap();
+        let reload = || Call {
+            method: Method::POST,
+            ..get_as("/api/v1/reload", ADMIN)
+        };
+        for valid in [false, true] {
+            let mut out = std::io::Cursor::new(Vec::new());
+            if valid {
+                image::DynamicImage::new_rgb8(4, 4)
+                    .write_to(&mut out, image::ImageFormat::Png)
+                    .unwrap();
+            } else {
+                out.get_mut().extend_from_slice(b"broken");
+            }
+            std::fs::write(
+                dir.join("map.pk3"),
+                build(&[Item::new("minimap/2x1.png", out.get_ref(), true)], false),
+            )
+            .unwrap();
+            assert_eq!(call(&rig, reload()).await.0, StatusCode::OK);
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while assets(&rig.admin).status()["regions"].is_null() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let (_, _, body) = call(&rig, get_as(list, READER)).await;
+            assert_eq!(
+                body["regions"],
+                if valid { json!([258]) } else { json!([]) }
+            );
+        }
+        let (status, headers, _) = call(&rig, get_as(tile, READER)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[CONTENT_TYPE], "image/png");
+        std::fs::write(rig.dir.join("openfilter.toml"), config_text("")).unwrap();
+        assert_eq!(call(&rig, reload()).await.0, StatusCode::OK);
+        assert_eq!(
+            call(&rig, get_as(tile, READER)).await.0,
+            StatusCode::NOT_FOUND
+        );
     }
 
     #[tokio::test]

@@ -235,6 +235,12 @@ max_payload = 1024
 # max_downloads_per_ip = 2
 # requests_per_minute = 60
 
+# Local PK2 and PK3 archives for the operator map. A relative directory
+# starts beside this configuration file. Reload after changing the files.
+# Independent of [packs]. These archives are never offered to clients.
+# [assets]
+# dir = "assets"
+
 # -------------------------------------------------------------------- admin
 # The REST API and the web panel. Off unless `listen` is set.
 [admin]

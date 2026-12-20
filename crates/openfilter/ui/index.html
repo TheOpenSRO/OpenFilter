@@ -26,6 +26,7 @@
     <p class="wordmark">Open<b>Filter</b></p>
     <nav id="nav">
       <button type="button" data-page="overview">Overview</button>
+      <button type="button" id="nav-map" data-page="map" disabled>World map</button>
       <button type="button" data-page="players">Players <span id="nav-players" class="count"></span></button>
       <button type="button" data-page="characters" id="nav-characters" hidden>Characters</button>
       <button type="button" data-page="guilds" id="nav-guilds" hidden>Guilds</button>
@@ -119,6 +120,42 @@
       <div class="block">
         <h2>Listeners</h2>
         <div id="listeners"></div>
+      </div>
+    </section>
+
+    <section id="page-map" class="page" hidden>
+      <p id="map-missing" class="dim">Checking local map assets…</p>
+      <div id="map-content" hidden>
+        <div class="toolbar map-filters">
+          <label><input type="checkbox" id="map-players" checked> Players</label>
+          <select id="map-kind" aria-label="Player type">
+            <option value="">All players</option><option value="human">No declared bot</option><option value="bot">Declared bots</option>
+          </select>
+          <input type="search" id="map-search" aria-label="Filter players" placeholder="Character or zone">
+          <select id="map-follow" aria-label="Follow a player"><option value="">Follow player…</option></select>
+        </div>
+        <div class="toolbar map-filters">
+          <label><input type="checkbox" id="map-mobs"> Mobs</label>
+          <select id="map-rank" aria-label="Mob rank" disabled>
+            <option value="">All ranks</option><option value="0">Normal</option><option value="1">Champion</option>
+            <option value="4">Giant</option><option value="5">Titan</option><option value="6">Elite</option><option value="3,8">Unique</option>
+          </select>
+          <input type="search" id="map-species" aria-label="Filter mobs" placeholder="Mob name or code" disabled>
+          <span id="map-service" class="dim"></span>
+        </div>
+        <div class="map-stage">
+          <canvas id="map-canvas" tabindex="0" aria-label="World map. Arrow keys pan, plus and minus zoom, Home fits the world."></canvas>
+          <div class="map-zoom">
+            <button type="button" id="map-plus" aria-label="Zoom in">+</button>
+            <button type="button" id="map-minus" aria-label="Zoom out">−</button>
+            <button type="button" id="map-fit">Fit world</button>
+          </div>
+          <div id="map-inspect" hidden></div>
+        </div>
+        <div class="map-footer">
+          <span id="map-count"></span>
+          <span class="dim">Drag to pan · Scroll to zoom · Point at a marker for details</span>
+        </div>
       </div>
     </section>
 
@@ -330,6 +367,11 @@
         <span id="reload-result"></span>
       </div>
       <p class="dim">What is in force now. Limits and rules can be changed here, or in the file on the server followed by a reload; they apply at once. Ports and the events file need a restart. Token hashes are never shown.</p>
+      <div class="block">
+        <h2>World map</h2>
+        <p id="map-availability"></p>
+        <p class="dim">Set <code>dir</code> under <code>[assets]</code> in the configuration file to the local PK2/PK3 folder, then reload. Use <code>[control]</code> for live positions. Archives stay on this machine.</p>
+      </div>
       <div id="settings"></div>
     </section>
   </main>

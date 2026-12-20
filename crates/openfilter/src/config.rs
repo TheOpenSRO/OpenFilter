@@ -69,6 +69,14 @@ impl fmt::Display for Op {
     }
 }
 
+/// Local archives, separate from the packs sent to game clients.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssetsSection {
+    /// Archive directory, relative to the configuration file or absolute.
+    pub dir: PathBuf,
+}
+
 /// The whole file.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -113,6 +121,8 @@ pub struct Config {
     pub opcodes: Vec<OpcodeSection>,
     /// The front-end theme the filter serves.
     pub theme: Option<ThemeSection>,
+    /// Optional local archives for operator tools.
+    pub assets: Option<AssetsSection>,
     /// The asset packs the filter names and serves.
     pub packs: Option<PacksSection>,
     /// The API and the web panel.

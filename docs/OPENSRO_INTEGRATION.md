@@ -445,3 +445,21 @@ Run against v0.1.717: the menu is taken by the server. **OPEN**: the windows
 have not yet been looked at in a client.
 
 **PROPOSED**, still: HUD lines for what is about to start.
+
+## Operator map
+
+**BUILT** — The panel reads `/v1/players` via the existing control connection.
+For field positions the low region byte runs east and the high byte north.
+Local x and z cover 1920 units per tile. The canvas inverts the vertical axis.
+Sources are OpenSRO `docs/protocol/minimap.md`, `server/internal/worldmap/local.go`
+and `docs/CONTROL_API.md` (round 927). The local archive reader uses OpenSRO's
+portable native core without a Godot runtime.
+
+**PROPOSED** — A server can advertise the optional group `monsters.read`
+and serve `GET /v1/monsters`. The panel already supports this contract.
+The JSON object contains `species`, an array of objects with `name`, `code`,
+`level` and numeric `rank`, and `mobs`, an array of rows
+`[id, speciesIndex, region, localX, localZ]`. The index is zero-based within
+this snapshot. Only living field monsters are plotted. `unmapped` counts living
+monsters without field positions. Servers can share a snapshot for two seconds.
+The group is optional and independent of the filter.

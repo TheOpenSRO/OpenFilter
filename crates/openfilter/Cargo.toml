@@ -3,7 +3,7 @@ name = "openfilter"
 description = "The OpenFilter program: the proxy, its REST API, its web panel and its pack host"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+rust-version = "1.88"
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
@@ -30,6 +30,9 @@ toml = "1"
 toml_edit = "0.22"
 ureq = { version = "2", default-features = false, features = ["tls"] }
 tracing-subscriber = "0.3"
+# Use OpenSRO's portable archive readers without the Godot extension.
+opensro_native = { git = "https://github.com/TheOpenSRO/OpenSRO.git", rev = "f136de4038732e1a72c85317ad186c9b54c33604", default-features = false }
+image = { version = "0.25", default-features = false, features = ["dds", "png"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

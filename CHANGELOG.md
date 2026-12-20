@@ -2,6 +2,10 @@
 
 OpenFilter and OpenSRO have independent version numbers. Each entry links to the changes, compatibility notes and downloads for that version.
 
+## [v0.2.0](https://github.com/TheOpenSRO/OpenFilter/releases/tag/v0.2.0) · 2026-12-19
+
+Adds an operator world map with local PK2/PK3 tiles, player following and optional mob filters. [Release notes](docs/release_notes/v0.2.0.md)
+
 ## [v0.1.2](https://github.com/TheOpenSRO/OpenFilter/releases/tag/v0.1.2) · 2026-12-18
 
 Adds the in-game event register, lottery entry and recent unique kill history. [Release notes](docs/release_notes/v0.1.2.md)

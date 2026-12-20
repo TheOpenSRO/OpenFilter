@@ -7,6 +7,7 @@
 
 mod alerts;
 mod api;
+mod assets;
 mod automations;
 mod chatgames;
 mod config;

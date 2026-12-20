@@ -2335,6 +2335,12 @@ const pages = {
     ], s.listeners));
   },
 
+  async map() {
+    if (!state.status.map?.regions) return;
+    if (!worldMap) worldMap = createWorldMap();
+    await worldMap.refresh();
+  },
+
   async players() {
     const needle = $('players-filter').value.trim();
     if (state.playersView === 'everyone') {
@@ -4604,7 +4610,20 @@ function playerLink(name) {
 
 // ---------------------------------------------------------------- frame
 
+let worldMap = null;
+
 function frame(s) {
+  const count = s.map?.regions;
+  const message = count ? num(count) + ' map regions indexed.'
+    : count === null ? 'Checking local map assets…'
+    : 'World map unavailable. Set [assets] dir to a folder with readable minimap tiles and reload.';
+  $('nav-map').disabled = !count;
+  $('nav-map').title = message;
+  $('map-availability').textContent = message;
+  $('map-missing').textContent = message;
+  $('map-missing').hidden = !!count;
+  $('map-content').hidden = !count;
+  if (worldMap && s.map?.generation !== state.status?.map?.generation) worldMap.reset();
   state.status = s;
   const m = s.maintenance;
   $('state-dot').className = 'dot ' + (m ? 'warn' : 'good');
@@ -4687,6 +4706,8 @@ function segment(id, attr, current, pick) {
 }
 
 function signOut(message) {
+  if (worldMap) worldMap.reset();
+  state.caps = null;
   token = '';
   sessionStorage.removeItem(KEY);
   if (timer) clearInterval(timer);
@@ -4723,7 +4744,15 @@ async function signIn() {
   const wanted = wantedPage();
   go(pages[wanted] ? wanted : page, wantedArg());
   timer = setInterval(() => {
-    if (document.hidden || $('ask').open || page === 'settings') return;
+    if (document.hidden || $('ask').open) return;
+    if (page === 'settings') {
+      // A reload can still be indexing. Update the indicator without
+      // rebuilding the settings form while someone is editing it.
+      if (!busy && state.status?.map?.regions === null) {
+        api('/status').then(s => { if (token && page === 'settings') frame(s); }).catch(() => {});
+      }
+      return;
+    }
     refresh();
   }, EVERY_MS);
 }
