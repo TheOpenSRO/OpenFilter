@@ -339,7 +339,8 @@ pub enum Event {
     /// picked an entry of the menu, pressed a button in a window, or closed
     /// one. From the server's event feed.
     Ui {
-        /// `ui_menu`, `ui_action` or `ui_closed`.
+        /// `ui_menu`, `ui_action` or `ui_closed`; `teleported` when the
+        /// character arrived by a teleport (OpenSRO round 1181).
         kind: String,
         /// The character.
         character: String,

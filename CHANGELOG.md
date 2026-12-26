@@ -2,6 +2,10 @@
 
 OpenFilter and OpenSRO have independent version numbers. Each entry links to the changes, compatibility notes and downloads for that version.
 
+## [v0.2.2](https://github.com/TheOpenSRO/OpenFilter/releases/tag/v0.2.2) · 2026-12-26
+
+Adds an auto-equip button for players. [Release notes](docs/release_notes/v0.2.2.md)
+
 ## [v0.2.1](https://github.com/TheOpenSRO/OpenFilter/releases/tag/v0.2.1) · 2026-12-21
 
 Adds dungeon floors, coordinate readouts and player following between maps. [Release notes](docs/release_notes/v0.2.1.md)

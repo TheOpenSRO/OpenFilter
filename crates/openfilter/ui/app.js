@@ -3831,9 +3831,9 @@ function describe(e) {
     case 'ui': {
       // A player's use of the windows the filter shows in the game.
       kind = 'game'; tag = ['in game', 'dim'];
-      const names = { 'of.status': 'Uniques and events', 'of.history': 'Unique kill history', 'of.events': 'Event register', 'of.rankings': 'Rankings', 'of.titles': 'Titles', 'of.rename': 'Change name' };
+      const names = { 'of.status': 'Uniques and events', 'of.history': 'Unique kill history', 'of.events': 'Event register', 'of.rankings': 'Rankings', 'of.titles': 'Titles', 'of.rename': 'Change name', 'of.autoequip': 'Auto-equip' };
       const name = (id) => names[id] || id;
-      parts = [who(e.character), e.kind === 'ui_menu' ? ' opened ' + name(e.entry) + ' from the game\u2019s menu'
+      parts = [who(e.character), e.kind === 'teleported' ? ' arrived by teleport' : e.kind === 'ui_menu' ? ' opened ' + name(e.entry) + ' from the game\u2019s menu'
         : e.kind === 'ui_action' ? ' pressed ' + e.button + ' in ' + name(e.window)
           : ' closed ' + name(e.window)];
       break;

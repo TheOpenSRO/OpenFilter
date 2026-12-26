@@ -2941,6 +2941,19 @@ role = "site"
                     )
                 } else if line.starts_with("PUT /v1/players/Aria/ui/windows/") {
                     ("200 OK", r#"{"ok":true}"#)
+                } else if line.starts_with("POST /v1/characters/Aria/autoequip ") {
+                    if text.contains(r#""mode":"all""#) {
+                        ("200 OK", r#"{"ok":true,"worn":[{"slot":6}],"bag":[]}"#)
+                    } else {
+                        ("200 OK", r#"{"ok":true,"worn":[],"bag":[]}"#)
+                    }
+                } else if line.starts_with("POST /v1/characters/Bram/autoequip ") {
+                    (
+                        "409 Conflict",
+                        r#"{"error":{"code":"no_room","message":"full"}}"#,
+                    )
+                } else if line.starts_with("POST /v1/message ") {
+                    ("200 OK", r#"{"ok":true}"#)
                 } else if line.starts_with("GET /v1/status ") {
                     ("200 OK", r#"{"api":"v1","players_online":3}"#)
                 } else if line.starts_with("GET /v1/players ") {
@@ -3167,6 +3180,83 @@ role = "site"
         assert!(windows[1].contains("Unable to confirm your session"));
         assert!(!windows[1].contains("forged"));
         assert_eq!(a.games.list()["playing"]["entrants"], 0);
+    }
+
+    #[tokio::test]
+    async fn auto_equip_dresses_on_a_press_and_upgrades_after_a_teleport() {
+        let (addr, seen) = control_stand_in().await;
+        let rig = rig_with(
+            "autoequip",
+            &format!("[control]\nurl = \"http://{addr}\"\ntoken_file = \"control-token.txt\"\n"),
+        );
+        std::fs::write(rig.dir.join("control-token.txt"), "filter-control-secret\n").unwrap();
+        let a = &rig.admin;
+        let host = |enabled: bool, on_teleport: bool| {
+            let mut config = openfilter_core::ingame::InGame {
+                enabled: true,
+                ..Default::default()
+            };
+            config.auto_equip.enabled = enabled;
+            config.auto_equip.on_teleport = on_teleport;
+            crate::ingame::Host::load(
+                None,
+                config,
+                a.control.clone().unwrap(),
+                a.ranker.clone(),
+                a.scheduler.clone(),
+                a.games.clone(),
+            )
+            .unwrap()
+        };
+        let event = |kind: &str, character: &str| Event::Ui {
+            kind: kind.into(),
+            character: character.into(),
+            account: None,
+            entry: (kind == "ui_menu").then(|| "of.autoequip".into()),
+            window: None,
+            button: None,
+            inputs: Default::default(),
+            picks: Default::default(),
+            time: String::new(),
+        };
+        let sent = || std::mem::take(&mut *seen.lock().unwrap());
+
+        // Off: neither does anything. On, without teleports: only a press.
+        host(false, true).handle(&event("ui_menu", "Aria")).await;
+        host(false, true).handle(&event("teleported", "Aria")).await;
+        host(true, false).handle(&event("teleported", "Aria")).await;
+        assert!(sent().is_empty());
+
+        let on = host(true, true);
+        on.handle(&event("ui_menu", "Aria")).await;
+        let requests = sent();
+        assert_eq!(requests.len(), 2, "{requests:?}");
+        assert!(requests[0].starts_with("POST /v1/characters/Aria/autoequip "));
+        assert!(requests[0].contains(r#""mode":"all""#) && requests[0].contains(r#""plus":5"#));
+        assert!(requests[1].starts_with("POST /v1/message "));
+        assert!(requests[1].contains("you have new gear"), "{}", requests[1]);
+
+        // A teleport that changed nothing is not talked about.
+        on.handle(&event("teleported", "Aria")).await;
+        let requests = sent();
+        assert_eq!(requests.len(), 1, "{requests:?}");
+        assert!(requests[0].contains(r#""mode":"upgrade""#));
+
+        // Refused: a press says why, a teleport does not.
+        on.handle(&event("ui_menu", "Bram")).await;
+        on.handle(&event("teleported", "Bram")).await;
+        let requests = sent();
+        assert_eq!(requests.len(), 3, "{requests:?}");
+        assert!(
+            requests[1].contains("Make room in your bag"),
+            "{}",
+            requests[1]
+        );
+
+        // A name that is not one segment of a path asks for nothing.
+        on.handle(&event("ui_menu", "../Aria")).await;
+        on.handle(&event("teleported", "../Aria")).await;
+        assert!(sent().is_empty());
     }
 
     #[tokio::test]

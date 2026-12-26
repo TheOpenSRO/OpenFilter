@@ -748,7 +748,7 @@ payments: `accounts` paid, at most 100 named, `paid` counting them all,
 `amount`, `balance`, and `failed`, each with why), `rankings_reset` (`by`,
 `characters`: how many were counted), `handout` (see `/handout`),
 `chat_game` and `chat_game_changed` (see `/chatgames`), and `ui`: a player's use
-of the windows in the game (`kind` `ui_menu`, `ui_action` or `ui_closed`,
+of the windows in the game (`kind` `ui_menu`, `ui_action` or `ui_closed`; `teleported` for an arrival by teleport,
 the `character` and `account`, the `entry` picked or the `window` and
 `button`, and for a press the window's `inputs` as typed and `picks`, from
 OpenSRO's UI hook, its round 949). `seq` rises by one

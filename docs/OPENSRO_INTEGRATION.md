@@ -423,7 +423,7 @@ What the filter does with it (**BUILT**, `[ingame]`, off unless turned on):
   the window.
 - The filter's `/api/v1/server/` passes the routes on, the writes for an
   admin token, so another tool behind the filter can use the hook too.
-- The feed's three kinds become the filter's `ui` event.
+- The feed's three kinds, and `teleported`, become the filter's `ui` event.
 
 - **Event register** (`of.events`) uses the event's character and account
   and the proxy's authenticated session for lottery entry. Each button
@@ -440,6 +440,16 @@ What the filter does with it (**BUILT**, `[ingame]`, off unless turned on):
   `{"name"}` on `PATCH /v1/characters/{name}` (round 950, which disconnects
   the player and retires the old name). A name the server refuses gives the
   price back. Each request carries a `request_id`.
+
+- **Auto-equip** (`[ingame.auto_equip]`, off unless turned on; round 1181,
+  v0.1.852): the menu entry `of.autoequip`, which the client draws as a
+  button of its own. A pick sends `POST /v1/characters/{name}/autoequip` with
+  `"mode":"all"`; the feed's `teleported` sends it with `"upgrade"`, which
+  changes only gear an earlier one gave. The game server chooses the pieces
+  and keeps the rules (what may be worn, room in the bag, the 1-gold price);
+  the filter sends the operator's settings. The player is told with `POST
+  /v1/message`; an upgrade that changed nothing, or was refused, says
+  nothing. The route is in OpenSRO's group `characters.dress`, on by default.
 
 Run against v0.1.717: the menu is taken by the server. **OPEN**: the windows
 have not yet been looked at in a client.

@@ -488,6 +488,16 @@ in a menu inside the game, behind a button the game's client draws:
   player's name, as the game's custom title; **Take it off** gives back the
   title the character had before. A title is checked again when it is put
   on, and the counts start over when you start the rankings over.
+- **Auto-equip**, when `[ingame.auto_equip]` has `enabled = true`: a button
+  beside the minimap that gives the player a full Seal set for its level,
+  of the armour and weapon type it wears. Its own gear moves to its bag;
+  with no room there, nothing changes and the player is told. Each slot
+  has the best piece the level allows, so the set grows piece by piece:
+  players press again, or teleport (`on_teleport`), to get what a new level
+  brings. `below_top = 1` stops one degree under the level cap's highest.
+  European characters also get a cleric rod in the bag. The gear sells for
+  1 gold and cannot be dismantled. It needs OpenSRO v0.1.852 or newer, server
+  and client; an older client has it in the menu instead.
 - **Change name**, when `[ingame.rename]` has a price: the player types a
   new name and pays in silk, gift silk or points. The price is taken first
   and given back if the game server refuses the name (taken, not allowed).

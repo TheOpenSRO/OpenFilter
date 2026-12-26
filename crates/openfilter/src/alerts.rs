@@ -656,6 +656,7 @@ pub fn sentence(e: &Value) -> String {
             "{} {}",
             s(&e["character"]),
             match s(&e["kind"]).as_str() {
+                "teleported" => "arrived by teleport".to_string(),
                 "ui_menu" => format!("opened {} from the game's menu", s(&e["entry"])),
                 "ui_action" => format!(
                     "pressed {} in the window {}",

@@ -152,6 +152,8 @@ fn named_route(method: &str, path: &str) -> Option<Access> {
             Change("ui")
         }
         ("PATCH", ["characters", _]) => Change("character"),
+        // Round 1181's auto-equip.
+        ("POST", ["characters", _, "autoequip"]) => Change("character"),
         ("POST", ["accounts" | "guilds", _, "storage", "items"]) => Change("storage"),
         ("PATCH", ["guilds", _]) => Change("guild"),
         ("DELETE", ["characters", _, "items", bag, slot])
@@ -414,8 +416,9 @@ fn clean(value: &serde_json::Value, depth: u8) -> serde_json::Value {
 }
 
 /// The feed's kinds that are a player's use of the UI hook (OpenSRO round
-/// 949, docs/CONTROL_API.md "The kinds").
-pub const UI_KINDS: [&str; 3] = ["ui_menu", "ui_action", "ui_closed"];
+/// 949, docs/CONTROL_API.md "The kinds"), and the teleport of a player whose
+/// client has it (round 1181).
+pub const UI_KINDS: [&str; 4] = ["ui_menu", "ui_action", "ui_closed", "teleported"];
 
 /// The most inputs and picks of a window read from one event: a window
 /// holds at most 32 blocks (OpenSRO's `document_parts`).

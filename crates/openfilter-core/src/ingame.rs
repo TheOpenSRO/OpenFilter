@@ -26,6 +26,9 @@ pub const TITLES: &str = "of.titles";
 pub const RENAME: &str = "of.rename";
 /// Menu entry for scheduled and active chat games.
 pub const EVENTS: &str = "of.events";
+/// The menu entry that dresses the player. It opens no window: the game's
+/// client draws it as a button of its own (OpenSRO round 1181).
+pub const AUTO_EQUIP: &str = "of.autoequip";
 /// Window reached from the unique tracker.
 pub const HISTORY: &str = "of.history";
 /// The button that puts the picked title on.
@@ -71,6 +74,31 @@ pub struct InGame {
     pub titles: Vec<Title>,
     /// `[ingame.rename]`: a new name for a price. Off at price 0.
     pub rename: Rename,
+    /// `[ingame.auto_equip]`: a button that dresses the player. Off unless
+    /// turned on.
+    pub auto_equip: AutoEquip,
+}
+
+/// What the auto-equip button gives. The game server picks the pieces: the
+/// best Seal gear the character may wear, of the kinds it already wears.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AutoEquip {
+    /// Whether players have the button.
+    pub enabled: bool,
+    /// Whether gear it gave is also replaced by better gear after a
+    /// teleport.
+    pub on_teleport: bool,
+    /// The pieces' plus.
+    pub plus: u32,
+    /// Their white stats, in percent of the range.
+    pub stats: u32,
+    /// The Seal: `star`, `moon` or `sun`.
+    pub grade: String,
+    /// How many degrees under the level cap's highest the best piece is.
+    pub below_top: u32,
+    /// Whether European characters also get a cleric rod in the bag.
+    pub cleric_rod: bool,
 }
 
 /// A title a player may put on: the game's custom title, with this text.
@@ -107,6 +135,58 @@ impl Default for Rename {
     }
 }
 
+impl Default for AutoEquip {
+    fn default() -> Self {
+        AutoEquip {
+            enabled: false,
+            on_teleport: true,
+            plus: 5,
+            stats: 80,
+            grade: "star".to_string(),
+            below_top: 1,
+            cleric_rod: true,
+        }
+    }
+}
+
+impl AutoEquip {
+    /// The request that dresses a character: every slot, or with `upgrade`
+    /// only the pieces an earlier one gave, when there are better ones.
+    pub fn request(&self, upgrade: bool) -> Value {
+        json!({
+            "mode": if upgrade { "upgrade" } else { "all" },
+            "plus": self.plus,
+            "stats": self.stats,
+            "grade": self.grade,
+            "below_top": self.below_top,
+            "cleric_rod": self.cleric_rod,
+        })
+    }
+
+    /// What to tell the player when the game server did it, given its
+    /// answer; `None` when there is nothing to say.
+    pub fn done(&self, upgrade: bool, answer: &Value) -> Option<&'static str> {
+        let some = |list: &str| answer[list].as_array().is_some_and(|l| !l.is_empty());
+        match (some("worn") || some("bag"), upgrade) {
+            (true, false) => Some("Auto-equip: you have new gear."),
+            (true, true) => Some("Auto-equip: your gear was upgraded."),
+            (false, false) => Some("You already have the best auto-equip gear for your level."),
+            (false, true) => None,
+        }
+    }
+
+    /// What to tell the player when the game server refused with `code`.
+    pub fn refused(&self, code: &str) -> &'static str {
+        match code {
+            "no_room" => "Make room in your bag first: what you wear now goes there.",
+            "trading" => "Auto-equip does not work during a trade.",
+            "stall_open" => "Close your stall first.",
+            "suit_change" => "Wait until your job suit is changed.",
+            _ => "Auto-equip does not work right now.",
+        }
+    }
+}
+
 impl Default for InGame {
     fn default() -> Self {
         InGame {
@@ -116,6 +196,7 @@ impl Default for InGame {
             event_register: true,
             titles: Vec::new(),
             rename: Rename::default(),
+            auto_equip: AutoEquip::default(),
         }
     }
 }
@@ -163,6 +244,8 @@ pub enum Ask {
     TakeOff,
     /// This new name.
     Rename(String),
+    /// To be dressed.
+    AutoEquip,
 }
 
 impl Show {
@@ -183,6 +266,9 @@ impl InGame {
     /// The filter's own entries of the menu, in order; none when it is off.
     pub fn entries(&self) -> Vec<Value> {
         let mut entries = Vec::new();
+        if self.enabled && self.auto_equip.enabled {
+            entries.push(json!({ "id": AUTO_EQUIP, "label": "Auto-equip" }));
+        }
         if self.enabled && self.status {
             entries.push(json!({ "id": STATUS, "label": "Uniques and events" }));
         }
@@ -212,6 +298,14 @@ impl InGame {
             .collect();
         want.extend(self.entries());
         (want != has).then_some(want)
+    }
+
+    /// What a picked menu entry asks for.
+    pub fn asked(&self, entry: &str) -> Option<Ask> {
+        if entry == AUTO_EQUIP {
+            return (self.enabled && self.auto_equip.enabled).then_some(Ask::AutoEquip);
+        }
+        self.picked(entry).map(Ask::Show)
     }
 
     /// What a picked menu entry opens.
@@ -300,6 +394,16 @@ impl InGame {
         }
         if !matches!(self.rename.balance.as_str(), "silk" | "gift" | "point") {
             return Err("rename: balance is \"silk\", \"gift\" or \"point\"".to_string());
+        }
+        let gear = &self.auto_equip;
+        if gear.plus > 250 || gear.stats > 100 || gear.below_top > 20 {
+            return Err(
+                "auto_equip: plus 0 to 250, stats 0 to 100 (percent), below_top 0 to 20"
+                    .to_string(),
+            );
+        }
+        if !matches!(gear.grade.as_str(), "star" | "moon" | "sun") {
+            return Err("auto_equip: grade is \"star\", \"moon\" or \"sun\"".to_string());
         }
         if self.rename.price > 1_000_000 {
             return Err("rename: a price of at most 1,000,000".to_string());
@@ -794,6 +898,65 @@ mod tests {
         // Turned off, its own entries go and the other tool's stay.
         assert_eq!(InGame::default().menu(&want), Some(vec![theirs.clone()]));
         assert_eq!(InGame::default().menu(&[theirs]), None);
+    }
+
+    #[test]
+    fn auto_equip_is_an_entry_of_its_own_only_when_turned_on() {
+        assert_eq!(on().asked(AUTO_EQUIP), None);
+        assert!(!on().entries().iter().any(|e| e["id"] == AUTO_EQUIP));
+        let mut config = on();
+        config.auto_equip.enabled = true;
+        assert_eq!(config.entries()[0]["id"], AUTO_EQUIP);
+        assert_eq!(config.asked(AUTO_EQUIP), Some(Ask::AutoEquip));
+        assert_eq!(config.picked(AUTO_EQUIP), None, "it opens no window");
+        assert_eq!(config.asked(STATUS), Some(Ask::Show(Show::Status)));
+        config.enabled = false;
+        assert_eq!(config.asked(AUTO_EQUIP), None);
+
+        let gear = AutoEquip::default();
+        assert_eq!(
+            gear.request(false),
+            json!({ "mode": "all", "plus": 5, "stats": 80, "grade": "star",
+                "below_top": 1, "cleric_rod": true })
+        );
+        assert_eq!(gear.request(true)["mode"], "upgrade");
+        let (new, same) = (
+            json!({ "worn": [{}], "bag": [] }),
+            json!({ "worn": [], "bag": [] }),
+        );
+        assert!(gear.done(false, &new).is_some() && gear.done(true, &new).is_some());
+        assert!(gear.done(false, &same).is_some());
+        assert_eq!(
+            gear.done(true, &same),
+            None,
+            "a teleport that changed nothing"
+        );
+
+        for bad in [
+            AutoEquip {
+                plus: 251,
+                ..gear.clone()
+            },
+            AutoEquip {
+                stats: 101,
+                ..gear.clone()
+            },
+            AutoEquip {
+                below_top: 21,
+                ..gear.clone()
+            },
+            AutoEquip {
+                grade: "gold".to_string(),
+                ..gear.clone()
+            },
+        ] {
+            let config = InGame {
+                auto_equip: bad,
+                ..on()
+            };
+            assert!(config.validate().is_err(), "{config:?}");
+        }
+        assert!(on().validate().is_ok());
     }
 
     #[test]

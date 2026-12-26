@@ -334,6 +334,18 @@ allow = ["127.0.0.1", "::1"]
 # [ingame.rename]
 # price = 500
 # balance = "silk"         # "silk", "gift" or "point"
+#
+# # An auto-equip button (OpenSRO v0.1.852 or newer, server and client): the
+# # best Seal gear for the character's level, of the armour and weapon type
+# # it wears. Its own gear goes to its bag. The gear sells for 1 gold.
+# [ingame.auto_equip]
+# enabled = true
+# on_teleport = true       # better pieces after a teleport, for gear it gave
+# plus = 5                 # no more than the server's max_plus
+# stats = 80               # white stats, in percent
+# grade = "star"           # "star", "moon" or "sun"
+# below_top = 1            # degrees under the level cap's highest (cap 110: up to 10)
+# cleric_rod = true        # Europeans also get a cleric rod in the bag
 
 # -------------------------------------------------------------------- state
 [state]

@@ -317,6 +317,47 @@ impl Host {
         }
     }
 
+    /// Dresses `character` through the game server and tells the player.
+    /// With `upgrade`, after a teleport, only gear the button gave is
+    /// changed, and nothing is said when there is nothing better.
+    async fn auto_equip(&self, character: &str, upgrade: bool) {
+        let gear = &self.config.auto_equip;
+        let path = wire_path(&format!("characters/{character}/autoequip"));
+        let body = gear.request(upgrade).to_string();
+        let answer = match self
+            .control
+            .call("POST", &path, Some(body.as_bytes()))
+            .await
+        {
+            Ok(answer) => answer,
+            Err(e) => {
+                tracing::warn!(error = %trouble(&e), "auto-equip could not be asked for");
+                return;
+            }
+        };
+        let said: Value = serde_json::from_slice(&answer.body).unwrap_or(Value::Null);
+        let text = if (200..300).contains(&answer.status) {
+            gear.done(upgrade, &said)
+        } else {
+            let code = said["error"]["code"].as_str().unwrap_or_default();
+            if answer.status != 409 {
+                tracing::warn!(
+                    status = answer.status,
+                    code,
+                    why = crate::api::control_message(&answer.body).unwrap_or_default(),
+                    "the game server did not auto-equip"
+                );
+            }
+            // A teleport is not a wish: only a press is answered with why.
+            (!upgrade).then(|| gear.refused(code))
+        };
+        let Some(text) = text else { return };
+        let line = json!({ "character": character, "text": text, "as": "system" });
+        if let Err(why) = self.ask("POST", "message", Some(&line)).await {
+            tracing::debug!(why = %why, "a player could not be told about auto-equip");
+        }
+    }
+
     /// Answers a player's pick or press, when it asks something of one of
     /// the filter's windows.
     pub async fn handle(&self, event: &Event) {
@@ -335,10 +376,20 @@ impl Host {
             return;
         };
         let asked = match kind.as_str() {
-            "ui_menu" => entry
-                .as_deref()
-                .and_then(|e| self.config.picked(e))
-                .map(Ask::Show),
+            "ui_menu" => entry.as_deref().and_then(|e| self.config.asked(e)),
+            // Only gear the button gave is looked at, so a player who never
+            // pressed it keeps what it wears.
+            "teleported" => {
+                let gear = &self.config.auto_equip;
+                if self.config.enabled
+                    && gear.enabled
+                    && gear.on_teleport
+                    && !character.contains('/')
+                {
+                    self.auto_equip(character, true).await;
+                }
+                return;
+            }
             "ui_action" => match (window, button) {
                 (Some(window), Some(button)) => self.config.pressed(window, button, inputs, picks),
                 _ => None,
@@ -351,6 +402,7 @@ impl Host {
             return;
         }
         let (show, note) = match asked {
+            Ask::AutoEquip => return self.auto_equip(character, false).await,
             Ask::Show(show) => (show, String::new()),
             Ask::Enter(run) => (
                 Show::Events,
