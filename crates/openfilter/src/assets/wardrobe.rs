@@ -33,6 +33,7 @@ pub(super) struct Item {
     pub(super) org: String,
     pub(super) kind: [u8; 4],
     pub(super) bsr: String,
+    pub(super) no_model: bool,
     pub(super) fullset: String,
     pub(super) set_id: u32,
     pub(super) item_class: u32,
@@ -384,6 +385,7 @@ impl Item {
                 rarity: number(c, 15),
                 level,
                 bsr: models.next().unwrap_or_default(),
+                no_model: c[52].trim().eq_ignore_ascii_case("xxx"),
                 fullset: models.next().unwrap_or_default(),
                 icon: path(
                     c.iter()
@@ -641,6 +643,25 @@ mod tests {
         assert_eq!(info["stats"][0]["inc"], 1.5);
         assert!(cat.info("skill", 29).is_none());
         assert!(cat.info("file", 29).is_none());
+    }
+
+    #[test]
+    fn icon_only_headgear_is_distinct_from_an_invalid_model_path() {
+        let mut c = ["0"; 160];
+        c[1] = "73";
+        c[9] = "3";
+        c[10] = "1";
+        c[11] = "1";
+        c[12] = "1";
+        c[52] = "xxx";
+        c[54] = "sample/hat.ddj";
+        let (_, hat) = Item::parse(&c).unwrap();
+        assert!(hat.no_model);
+        assert_eq!(hat.icon, "icon/sample/hat.ddj");
+        c[52] = "../missing.bsr";
+        let (_, broken) = Item::parse(&c).unwrap();
+        assert!(!broken.no_model);
+        assert!(broken.bsr.is_empty());
     }
 
     #[test]

@@ -279,7 +279,8 @@ globalThis.OpenSROInspector = (() => {
         const content = node('div', 'oi-content');
         const buttons = bags.map(b => control(b.label, 'oi-tab', () => select(b)));
         tabs.append(...buttons);
-        panel.append(tabs, content);
+        if (bags.length > 1) panel.append(tabs);
+        panel.append(content);
         root.append(panel);
 
         function select(bag, page = 0) {

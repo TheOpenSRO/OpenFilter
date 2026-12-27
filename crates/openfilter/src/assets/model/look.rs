@@ -246,8 +246,11 @@ impl Look {
             } else if let Some(m) = table.items.get(&(word, 0)) {
                 covered |= m.slots;
             }
-            if path.is_empty() {
-                return None;
+            // Some helmets have an icon but explicitly specify no worn
+            // model. As in CharacterAppearance.item_models, keep the slot
+            // and visual priority while leaving the body mesh untouched.
+            if item.no_model {
+                continue;
             }
             let base = path.strip_suffix(".bsr")?;
             let start = out.paths.len();
