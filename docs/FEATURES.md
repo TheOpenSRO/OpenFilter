@@ -261,7 +261,7 @@ through OpenSRO's UI hook (`docs/OPENSRO_INTEGRATION.md`, section 8):
 | Unique status and event times, in the game | BUILT | `[ingame]`: the menu's **Uniques and events** window. Needs OpenSRO v0.1.717 (round 949) and its client |
 | Rankings and a player's own kill counters, in the game | BUILT | `[ingame]`: the **Rankings** window |
 | Title manager, in the game | BUILT | `[[ingame.title]]`: titles earned by the rankings' counts, put on and taken off by the player (the game's custom title, OpenSRO round 944) |
-| Auto-equip, in the game | BUILT | `[ingame.auto_equip]`: a button that dresses the player in Seal gear for its level, and upgrades that gear after a teleport. Needs OpenSRO v0.1.852 (round 1181) and its client |
+| Auto-equip, in the game | BUILT | `[ingame.auto_equip]`: a button that dresses the player in Seal gear for its level, and upgrades that gear after a teleport. Needs OpenSRO v0.1.852 (round 1181) and its client. With OpenSRO v0.1.859, higher-degree gear stays on and the button disappears after the final set. |
 | Name changer, in the game | BUILT | `[ingame.rename]`: a new name for a price in silk, through OpenSRO's rename (round 950); the price is given back when the name is refused |
 
 ### The game server
