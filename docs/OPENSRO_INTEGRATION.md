@@ -4,6 +4,19 @@ What is said here about OpenSRO comes from its source and documents
 (`server/README.md`, `docs/protocol/`, `server/internal/rates`). Statements are
 marked **BUILT**, **DECIDED**, **PROPOSED** or **OPEN**.
 
+## Character appearance
+
+**PROPOSED** — Keep appearance as an additive extension of the existing
+character and item reads. The server stays independent of all asset files.
+
+**BUILT** — OpenFilter understands the fields documented in OpenSRO
+v0.1.857 `docs/CONTROL_API.md` under Reads. It uses `ref_obj_id`, `scale`,
+`bag_size`, `model_item_id`, decimal `variance` and `sockets`. With older
+character responses the panel keeps its tables. OpenFilter reads the
+operator's own archives using the client's mixed archive order
+(`asset_archives.gd`), equipment camera (`paper_doll.gd`) and tooltip
+rules (`ItemTooltipLines`). No game assets are part of the distribution.
+
 ## Optional, but shipped together
 
 The server runs without the filter (BUILT: nothing in OpenSRO refers to it).

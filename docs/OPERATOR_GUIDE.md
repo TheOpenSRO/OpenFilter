@@ -125,6 +125,29 @@ Players see the game's own "server under inspection" message. Accounts you
 name in `maintenance_accounts` still get in, so you can test before reopening.
 "Turn on and disconnect players" also ends the connections that are open.
 
+### Character and storage inspection
+
+**BUILT** — Open a character, or an account with one active character.
+Drag the preview or press the left and right arrow keys to turn it. Use plus
+and minus to zoom, and Home or double-click to reset. Hover, tap or focus any
+item for its tooltip. Switch tabs for the bag, each pet and shared account
+storage. A guild has its own storage view. The tables below retain the usual
+operator actions.
+
+Use the same `[assets]` directory as the world map. Supply your own matching
+Media and Data archives (PK2 or PK3), including any overlay packs used by
+your client. Reload after changing them. Keep this directory private and
+separate from `[packs]`. Nothing needs to be extracted. OpenFilter ships no
+artwork. The inspector reads local files only and sends the rendered icons,
+visible mesh and textures to the authenticated operator's browser.
+
+Character previews need OpenSRO server v0.1.857 or later and `[control]`
+with `characters.read` and `items.read`. Storage follows the existing control
+permissions. The model uses the inventory pose with neutral lighting. It
+does not follow weather, transformations or combat animations. Browsers
+without WebGL 2 can use the grids. Missing model data leaves the normal
+tables in place. A missing individual icon shows the record number instead.
+
 ### World map
 
 **BUILT** — Put your own archives in a directory readable by the OpenFilter process.

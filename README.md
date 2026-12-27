@@ -46,6 +46,7 @@ else is claimed. Each document marks its statements **BUILT**, **DECIDED**,
 | REST API with tokens, roles, address allowlist, lockout; event stream (SSE) | BUILT |
 | Event register in the game | BUILT | Browse upcoming chat games, see live prompts and prizes, and join a lottery from the menu |
 | Unique kill history | BUILT | 100 recent deaths in the game, the panel and the website feed |
+| [Character inspection](docs/OPERATOR_GUIDE.md#character-and-storage-inspection) with a rotating 3D preview, item tooltips, bags, pets and storage | BUILT |
 | Web panel (embedded, no external resources) | BUILT |
 | Branding: the front-end theme answered by the filter | BUILT |
 | Client assets: packs named to every client and served by the filter (resumable downloads) | BUILT |

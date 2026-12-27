@@ -78,11 +78,23 @@ const MAX_REASON: usize = 200;
 
 const INDEX_HTML: &str = include_str!("../ui/index.html");
 const APP_JS: &str = concat!(
+    include_str!("../ui/model.js"),
+    "\n",
+    include_str!("../ui/inspector-stats.js"),
+    "\n",
+    include_str!("../ui/inspector.js"),
+    "\n",
     include_str!("../ui/app.js"),
     "\n",
     include_str!("../ui/map.js")
 );
-const APP_CSS: &str = include_str!("../ui/app.css");
+const APP_CSS: &str = concat!(
+    include_str!("../ui/app.css"),
+    "\n",
+    include_str!("../ui/inspector.css")
+);
+
+mod inspection;
 
 /// Who a request comes from.
 #[derive(Clone, Debug)]
@@ -104,7 +116,7 @@ pub struct Admin {
     hub: Arc<Hub>,
     config_path: PathBuf,
     assets: Mutex<Arc<Assets>>,
-    render_slots: tokio::sync::Semaphore,
+    render_slots: Arc<tokio::sync::Semaphore>,
     /// The configuration in force, for `/config` and to tell what a reload
     /// could not apply.
     running: Mutex<Config>,
@@ -208,7 +220,7 @@ impl Admin {
             control: config.control().ok().flatten(),
             editing: tokio::sync::Mutex::new(()),
             assets: Mutex::new(Assets::load(&config_path, config.assets.as_ref())),
-            render_slots: tokio::sync::Semaphore::new(4),
+            render_slots: Arc::new(tokio::sync::Semaphore::new(4)),
             config_path,
             allow: config.admin.allow.clone(),
             tokens,
@@ -286,6 +298,9 @@ impl Admin {
             .route("/health", get(health))
             .route("/whoami", get(whoami))
             .route("/status", get(status))
+            .route("/inspect/assets", post(inspection::lookup))
+            .route("/inspect/icon/{kind}/{id}", get(inspection::icon))
+            .route("/inspect/model/{name}", get(inspection::model))
             .route("/map", get(map_regions))
             .route("/map/players", get(map_players))
             .route("/map/tiles/{span}/{id}", get(map_tile))
@@ -405,7 +420,7 @@ async fn guard(
     for (name, value) in [
         (
             "content-security-policy",
-            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         ),
         ("x-frame-options", "DENY"),
         ("x-content-type-options", "nosniff"),
@@ -2452,6 +2467,50 @@ role = "site"
         let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
         let value = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
         (status, headers, value)
+    }
+
+    #[tokio::test]
+    async fn inspection_private_bounded_and_optional() {
+        let rig = rig("inspect");
+        for path in [
+            "/api/v1/inspect/icon/item/42",
+            "/api/v1/inspect/model/Hero",
+            "/api/v1/inspect/assets",
+        ] {
+            for (token, want) in [
+                (None, StatusCode::UNAUTHORIZED),
+                (Some(SITE), StatusCode::FORBIDDEN),
+                (Some(READER), StatusCode::NOT_FOUND),
+            ] {
+                let mut req = Call {
+                    token,
+                    ..get_as(path, READER)
+                };
+                if path.ends_with("/assets") {
+                    req.method = Method::POST;
+                    req.body = Some(r#"{"items":[42],"skills":[]}"#);
+                }
+                assert_eq!(call(&rig, req).await.0, want);
+            }
+        }
+        let too_many = json!({"items":vec![42;257],"skills":[]}).to_string();
+        for body in [
+            too_many.as_str(),
+            r#"{"items":[],"skills":[],"path":"private"}"#,
+        ] {
+            let req = Call {
+                method: Method::POST,
+                body: Some(body),
+                ..get_as("/api/v1/inspect/assets", READER)
+            };
+            assert!(call(&rig, req).await.0.is_client_error());
+        }
+        assert_eq!(
+            call(&rig, get_as("/api/v1/inspect/model/a%2Fb", READER))
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
     }
 
     #[tokio::test]

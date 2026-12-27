@@ -169,6 +169,7 @@ async function api(path, options) {
     headers: headers,
     body: opts.body ? JSON.stringify(opts.body) : undefined,
     cache: 'no-store',
+    signal: opts.signal,
   });
   let data = null;
   try { data = await response.json(); } catch (e) { data = null; }
@@ -179,7 +180,7 @@ async function api(path, options) {
   if (!response.ok) {
     throw new Error((data && data.error) || ('HTTP ' + response.status));
   }
-  if (opts.method && opts.method !== 'GET') state.cache = {};
+  if (opts.method && opts.method !== 'GET' && path !== '/inspect/assets') state.cache = {};
   return data;
 }
 
@@ -1861,12 +1862,15 @@ const pages = {
   },
 
   async character() {
+    const target = state.character;
     const enc = encodeURIComponent(state.character);
     let c;
     try {
       c = await api('/server/characters/' + enc);
     } catch (e) {
       if (e.message === 'signed out') throw e;
+      if (page !== 'character' || state.character !== target) return;
+      closeInspection();
       fill('character', el('p', 'The game server has no character called "' + state.character + '", or did not answer: ' + e.message, 'none'));
       return;
     }
@@ -1971,8 +1975,8 @@ const pages = {
           p.items && p.items.length ? itemGrid('char-pet-' + i, p.items) : el('p', p.bag_size ? 'Its bag is empty.' : 'It has no bag.', 'none')));
       });
     }
-    box.appendChild(storageGroup('char-storage', 'Storage (every character of ' + c.account + ' shares it)', storage, 'accounts/' + encodeURIComponent(c.account) + '/storage', c.account));
-    fill('character', box);
+    if (storage) box.appendChild(storageGroup('char-storage', 'Storage (every character of ' + c.account + ' shares it)', storage, 'accounts/' + encodeURIComponent(c.account) + '/storage', c.account));
+    showInspection('character', target, box, { character: c, items, storage });
   },
 
   // OpenSRO round 936's regions: what the server knows of each, and which
@@ -2151,11 +2155,14 @@ const pages = {
   },
 
   async guild() {
+    const target = state.guild;
     let g;
     try {
       g = await api('/server/guilds/' + encodeURIComponent(state.guild));
     } catch (e) {
       if (e.message === 'signed out') throw e;
+      if (page !== 'guild' || state.guild !== target) return;
+      closeInspection();
       fill('guild', el('p', 'The game server has no guild called "' + state.guild + '", or did not answer: ' + e.message, 'none'));
       return;
     }
@@ -2246,8 +2253,8 @@ const pages = {
         }, 'small danger'));
       } : null,
     })));
-    box.appendChild(storageGroup('guild-storage', 'Guild storage', storage, 'guilds/' + g.id + '/storage', g.name));
-    fill('guild', box);
+    if (storage) box.appendChild(storageGroup('guild-storage', 'Guild storage', storage, 'guilds/' + g.id + '/storage', g.name));
+    showInspection('guild', target, box, { guild: true, storage });
   },
   async overview() {
     const s = state.status;
@@ -2545,6 +2552,7 @@ const pages = {
   },
 
   async player() {
+    const target = state.player;
     const [p, game] = await Promise.all([api('/accounts/' + encodeURIComponent(state.player)), inGame()]);
     const admin = role === 'admin';
     const box = el('div');
@@ -2589,7 +2597,7 @@ const pages = {
     const known = p.online || p.record || p.events.length || p.chat.length || p.ban || p.mutes.length;
     if (!known) {
       box.appendChild(el('p', 'The filter holds nothing about an account of this name: it is not logged in, not banned or muted, it does not remember it logging in, and nothing in the activity or chat it still keeps names it.', 'none'));
-      fill('player', box);
+      showInspection('player', target, box, {});
       return;
     }
 
@@ -2704,11 +2712,18 @@ const pages = {
       box.appendChild(others);
     }
 
-    if (can('storage.read')) {
-      const storage = await cachedApi('/server/accounts/' + encodeURIComponent(p.account) + '/storage')
-        .catch((e) => { if (e.message === 'signed out') throw e; return null; });
-      if (storage) box.appendChild(storageGroup('player-storage', 'Storage', storage, 'accounts/' + encodeURIComponent(p.account) + '/storage', p.account));
-    }
+    // An account can have several sessions. Only auto-select an unambiguous
+    // character. The existing session links still open each one individually.
+    const names = new Set(p.sessions.map(r => r.character).filter(Boolean));
+    const current = state.status?.map?.inspection && p.online && names.size === 1 && can('characters.read') && can('items.read')
+      ? '/server/characters/' + encodeURIComponent([...names][0]) : null;
+    const quiet = (p) => p.catch(e => { if (e.message === 'signed out') throw e; return null; });
+    const [character, items, storage] = await Promise.all([
+      current ? quiet(cachedApi(current)) : null,
+      current ? quiet(cachedApi(current + '/items')) : null,
+      can('storage.read') ? quiet(cachedApi('/server/accounts/' + encodeURIComponent(p.account) + '/storage')) : null,
+    ]);
+    if (storage) box.appendChild(storageGroup('player-storage', 'Storage', storage, 'accounts/' + encodeURIComponent(p.account) + '/storage', p.account));
 
     const activity = el('div', null, 'settings-group');
     activity.appendChild(el('h2', 'Activity'));
@@ -2734,7 +2749,7 @@ const pages = {
 
     box.appendChild(el('p', 'Activity and chat are what the filter holds in memory: the last 2,000 events and 5,000 chat lines of everyone together; older activity is in the events file, when one is kept. Where an account played from is remembered across restarts'
       + (p.record ? '' : ', from when the filter began remembering players') + '.', 'dim'));
-    fill('player', box);
+    showInspection('player', target, box, { character, items, storage, accountView: true });
   },
 
   async server() {
@@ -4144,6 +4159,64 @@ function titled(title, ...nodes) {
   return g;
 }
 
+// The same inspector can run against a site's own restricted data source.
+// This adapter is private to the operator panel. Keep its token out of URLs.
+let inspection = null;
+
+function closeInspection() {
+  if (inspection) inspection.view.dispose();
+  inspection = null;
+}
+
+function showInspection(kind, target, box, data) {
+  if (!token || page !== kind || state[kind] !== target) return;
+  const c = data.character;
+  if (!c || !can('characters.read') || !can('items.read')) data.items = null;
+  if (data.items && (data.items.id !== c.id || data.items.name && data.items.name !== c.name)) data.items = null;
+  if (!can('storage.read')) data.storage = null;
+  if (!state.status?.map?.inspection || !globalThis.OpenSROInspector || (!data.items && !data.storage)) {
+    closeInspection();
+    fill(kind, box);
+    return;
+  }
+  // Polling updates unrelated facts (coordinates, life, buff timers). Leave
+  // the canvas, keyboard focus, open bag page and tooltip in place.
+  data.character = data.items ? {
+    name: c.name, ref_obj_id: c.ref_obj_id, scale: c.scale, level: c.level, race: c.race, gender: c.gender,
+    str: c.str, int: c.int, gold: c.gold, buffs: c.buffs,
+  } : null;
+  const parts = rows => (rows || []).map(r => [r.slot, r.ref_id, r.model_item_id, r.plus, r.adv_plus]);
+  const appearance = data.items && [c.name, c.ref_obj_id, c.scale, parts(data.items.equipment),
+    parts(data.items.job_slot), parts(data.items.avatar)];
+  const identity = JSON.stringify([kind, target, state.status.map.generation, appearance, !!data.storage]);
+  if (inspection && inspection.identity === identity) {
+    inspection.view.update(data);
+    const host = inspection.host;
+    const parent = host.parentNode;
+    for (const child of Array.from(parent.children)) if (child !== host) child.remove();
+    parent.prepend(box.firstChild);
+    parent.append(...box.children);
+    return;
+  }
+  closeInspection();
+  const host = el('div');
+  box.firstChild.after(host);
+  fill(kind, box);
+  const view = OpenSROInspector.mount(host, data, {
+    assets: (body, signal) => api('/inspect/assets', { method: 'POST', body, signal }),
+    model: (name, signal) => api('/inspect/model/' + encodeURIComponent(name), { signal }),
+    backdrops: true,
+    async icon(type, id, signal) {
+      const response = await fetch(API + '/inspect/icon/' + type + '/' + id, {
+        headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', signal,
+      });
+      if (response.status === 401) signOut('The token was not accepted.');
+      return response.ok ? response.blob() : null;
+    },
+  });
+  inspection = { host, identity, view };
+}
+
 // `base` is the storage's path below /server/ (accounts/{name}/storage or
 // guilds/{id}/storage), for giving and taking.
 function storageGroup(id, title, s, base, whose) {
@@ -4667,6 +4740,7 @@ async function refresh() {
 const ONE_OF = { player: 'players', character: 'characters', guild: 'guilds' };
 
 function go(name, arg) {
+  closeInspection();
   if (ONE_OF[name] && !arg) name = ONE_OF[name];
   page = name;
   if (ONE_OF[name]) {
@@ -4706,6 +4780,8 @@ function segment(id, attr, current, pick) {
 }
 
 function signOut(message) {
+  closeInspection();
+  state.cache = {};
   if (worldMap) worldMap.reset();
   state.caps = null;
   token = '';

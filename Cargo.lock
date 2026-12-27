@@ -633,9 +633,10 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "openfilter"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "axum",
+ "base64",
  "futures-util",
  "getrandom 0.4.4",
  "image",
@@ -658,7 +659,7 @@ dependencies = [
 
 [[package]]
 name = "openfilter-core"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "openfilter-wire",
  "serde",
@@ -667,7 +668,7 @@ dependencies = [
 
 [[package]]
 name = "openfilter-proxy"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "openfilter-core",
  "openfilter-wire",
@@ -679,7 +680,7 @@ dependencies = [
 
 [[package]]
 name = "openfilter-wire"
-version = "0.2.2"
+version = "0.3.0"
 
 [[package]]
 name = "opensro_native"

@@ -43,6 +43,9 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | GET | `/mutes` | read | mutes in force |
 | POST | `/mutes` | admin | mute an account or a character |
 | DELETE | `/mutes?kind=...&name=...` | admin | lift a mute |
+| POST | `/inspect/assets` | read | look up item and skill metadata by ID |
+| GET | `/inspect/icon/{kind}/{id}` | read | item, skill or slot icon as PNG |
+| GET | `/inspect/model/{name}` | read | visible character mesh and textures |
 | GET | `/map` | read | field region IDs and dungeon layers |
 | GET | `/map/players` | read | map roster with layer assignments |
 | GET | `/map/tiles/{span}/{id}` | read | map tile as PNG |
@@ -247,6 +250,37 @@ lifts one.
 
 The filter learns a character's name when it enters the world; a character
 mute does not apply before that.
+
+### Character inspection
+
+**BUILT** — These endpoints require a read or admin token. Site tokens cannot
+access them. `GET /status` reports `map.inspection` once the catalog is ready.
+Invalidate the view on a change to `map.generation`.
+
+- `POST /inspect/assets` accepts `{"items":[42],"skills":[]}` with up to
+  256 unsigned IDs in total. Results have two dictionaries keyed by decimal ID.
+  Unknown rows are absent. The `icon` flag reports an indexed file.
+- `GET /inspect/icon/{kind}/{id}` accepts `item`, `skill` or `slot`.
+  Equipment uses slots 0–12 and avatar backgrounds use 13–17.
+- `GET /inspect/model/{name}` reads the character and items from the control
+  API and returns `parts` and `textures`. Parts contain positions, normals,
+  UV coordinates, triangle indices, a texture index and material settings.
+  Textures are base64 PNGs. Unavailable previews and icons return 404.
+
+**DECIDED** — The browser component takes data and callbacks so another
+front end can reuse it. Load `ui/inspector.css`, `ui/model.js`,
+`ui/inspector-stats.js` and `ui/inspector.js` from `crates/openfilter`.
+Call `OpenSROInspector.mount(host, {character, items, storage, guild}, source)`.
+Supply `source.assets(batch, signal)` and `source.model(name, signal)` returning
+JSON promises, and `source.icon(kind, id, signal)` returning a Blob promise.
+Set `source.backdrops` to request slot art. Call `view.update(snapshot)` on the
+returned view for counts or buffs and `view.dispose()` before changing the
+appearance, target or archive generation.
+
+**PROPOSED** — A player-facing site needs its own server-side access checks
+and a projection limited to public appearance and worn items. Never give a
+player an operator token or forward the operator snapshot. Omit private
+bags, currency, pets, account details and storage at the server boundary.
 
 ### World map
 

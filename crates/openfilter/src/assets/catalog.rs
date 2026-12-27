@@ -5,7 +5,7 @@ use super::{Arc, Archive, BTreeMap, Path, Pk3};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
-enum Pack {
+pub(super) enum Pack {
     Pk2(Box<Archive>),
     Pk3(Pk3),
 }
@@ -18,7 +18,7 @@ struct Entry {
 }
 
 impl Pack {
-    fn open(path: &Path, zip: bool) -> Option<Self> {
+    pub(super) fn open(path: &Path, zip: bool) -> Option<Self> {
         let path = path.to_str()?;
         if zip {
             Pk3::open(path).ok().map(Self::Pk3)
@@ -64,7 +64,7 @@ impl Pack {
         }
     }
 
-    fn read(&self, offset: u64, size: u64) -> Option<Vec<u8>> {
+    pub(super) fn read(&self, offset: u64, size: u64) -> Option<Vec<u8>> {
         match self {
             Self::Pk2(a) => a.read(offset, size).ok(),
             Self::Pk3(a) => a.read(offset).ok(),
@@ -72,7 +72,15 @@ impl Pack {
     }
 
     fn file(&self, path: &str) -> Option<Vec<u8>> {
-        let (offset, size) = match self {
+        let (offset, size) = self.locate(path)?;
+        if size > 4 << 20 {
+            return None;
+        }
+        self.read(offset, size)
+    }
+
+    pub(super) fn locate(&self, path: &str) -> Option<(u64, u64)> {
+        Some(match self {
             Self::Pk2(a) => {
                 let e = a.find(path).filter(|e| !e.is_dir)?;
                 (e.offset, e.size)
@@ -81,11 +89,7 @@ impl Pack {
                 let e = a.find(path).filter(|e| !e.is_dir)?;
                 (e.id, e.size)
             }
-        };
-        if size > 4 << 20 {
-            return None;
-        }
-        self.read(offset, size)
+        })
     }
 
     fn text(&self, path: &str) -> Option<String> {

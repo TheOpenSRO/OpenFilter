@@ -1,4 +1,4 @@
-//! Read-only operator map. Only numeric region keys leave the index.
+//! Read-only operator map and character inspection. No archive paths in requests.
 //! See OpenSRO docs/protocol/minimap.md and server/internal/worldmap/local.go.
 use std::collections::{BTreeMap, VecDeque};
 use std::io::Cursor;
@@ -14,6 +14,9 @@ use crate::config::AssetsSection;
 
 mod catalog;
 mod dungeon;
+mod inspect;
+mod model;
+mod wardrobe;
 use catalog::{scan, Index, Tile};
 
 type Cache = VecDeque<((u8, u32), Bytes)>;
@@ -75,6 +78,7 @@ fn png(img: DynamicImage) -> Option<Bytes> {
 pub(crate) struct Assets {
     generation: String,
     index: OnceLock<Index>,
+    library: OnceLock<inspect::Library>,
     cache: Mutex<Cache>,
 }
 
@@ -87,6 +91,7 @@ impl Assets {
                 .as_nanos()
                 .to_string(),
             index: OnceLock::new(),
+            library: OnceLock::new(),
             cache: Mutex::default(),
         });
         if let Some(s) = section.filter(|s| !s.dir.as_os_str().is_empty()) {
@@ -96,6 +101,10 @@ impl Assets {
                 let index = scan(&dir);
                 tracing::info!(regions = index.count(), "indexed operator map");
                 let _ = dest.index.set(index);
+                if let Some(lib) = inspect::Library::open(&dir) {
+                    let _ = dest.library.set(lib);
+                    tracing::info!("indexed character inspection assets");
+                }
             });
         } else {
             let _ = assets.index.set(Index::default());
@@ -104,7 +113,7 @@ impl Assets {
     }
 
     pub(crate) fn status(&self) -> serde_json::Value {
-        serde_json::json!({"generation": self.generation, "regions":self.index.get().map(Index::count)})
+        serde_json::json!({"generation": self.generation, "inspection":self.can_inspect(), "regions":self.index.get().map(Index::count)})
     }
 
     pub(crate) fn regions(&self) -> Vec<u16> {
@@ -272,6 +281,7 @@ mod tests {
         let assets = Assets {
             index: OnceLock::from(scan(&dir)),
             generation: "test".into(),
+            library: OnceLock::new(),
             cache: Mutex::default(),
         };
         assert_eq!(assets.regions(), [id, id + 256]);
@@ -321,6 +331,7 @@ mod tests {
         let assets = Assets {
             index: OnceLock::from(scan(&dir)),
             generation: "test".into(),
+            library: OnceLock::new(),
             cache: Mutex::default(),
         };
         assert!(assets.regions().is_empty());
