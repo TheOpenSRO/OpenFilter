@@ -146,6 +146,11 @@
   box-shadow: 0 1px #786140;
 }
 @container (width < 317px) { .oi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.oi-grid.oi-slots {
+  grid-template-columns: repeat(var(--oi-columns), minmax(0, 1fr));
+  max-width: calc(var(--oi-columns) * 47px + 7px);
+  margin-inline: auto;
+}
 .oi-view .oi-cell {
   position: relative;
   display: grid;
@@ -160,6 +165,18 @@
   box-shadow: inset 0 0 0 1px #070604, inset 0 0 6px #000, 0 1px #050403;
 }
 .oi-grid .oi-cell { width: 100%; height: auto; aspect-ratio: 1; }
+.oi-grid .oi-locked {
+  background: #141310;
+  border-color: #413729;
+  color: #867557;
+}
+.oi-locked::before, .oi-locked::after {
+  content: "";
+  position: absolute;
+  border-radius: 2px;
+}
+.oi-locked::before { width: 12px; height: 9px; background: currentColor; top: 46%; }
+.oi-locked::after { width: 6px; height: 7px; border: 2px solid; bottom: 48%; border-radius: 6px 6px 0 0; }
 .oi-cell img, .oi-count, .oi-label, .oi-missing { position: absolute; pointer-events: none; }
 .oi-cell img { width: 32px; height: 32px; max-width: 100%; max-height: 100%; }
 .oi-cell img.oi-slot { width: 100%; height: 100%; }

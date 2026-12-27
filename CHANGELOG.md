@@ -2,6 +2,10 @@
 
 OpenFilter and OpenSRO have independent version numbers. Each entry links to the changes, compatibility notes and downloads for that version.
 
+## [v0.3.2](https://github.com/TheOpenSRO/OpenFilter/releases/tag/v0.3.2) · 2026-12-27
+
+Matches storage, inventory and pet bag pages to the game. [Release notes](docs/release_notes/v0.3.2.md)
+
 ## [v0.3.1](https://github.com/TheOpenSRO/OpenFilter/releases/tag/v0.3.1) · 2026-12-27
 
 Hides Auto-equip when a character has the final set. [Release notes](docs/release_notes/v0.3.1.md)

@@ -79,7 +79,7 @@ do, not how; nothing here was taken from their code.
 | Feature | State | Notes |
 | --- | --- | --- |
 | Live session list with account names | BUILT | |
-| Character and guild inspection | BUILT | Optional equipment preview, item and buff icons, tooltips, pet bags, account and guild storage. Uses local archives and OpenSRO's protected reads. |
+| Character and guild inspection | BUILT | Optional equipment preview, item and buff icons, tooltips, inventory (32 slots per page), pet bags (28), account and guild storage (30). Uses local archives and OpenSRO's protected reads. |
 | Each character's level and zone in the session list and on its account's page | BUILT | from the game server's `GET /v1/players` (OpenSRO's `docs/CONTROL_API.md`) with `[control]`, joined by character name; without it the columns are not shown |
 | Alerts to Discord or any webhook: bans, mutes, kicks, GM commands, what the game server reports, or any kinds of event you name | BUILT | `[[alert]]`; events are gathered into at most one post every few seconds; the webhook's address is read from a file and never logged or shown; mentions are switched off, since names and chat are what players typed. A failed post is dropped, not queued |
 | Audit trail: who banned, muted, kicked, reloaded or changed a server rule, and when | BUILT | the newest 1,000 operator actions, apart from the event list and kept across a restart (`audit.json` in the state directory); `GET /api/v1/audit` and its own page |

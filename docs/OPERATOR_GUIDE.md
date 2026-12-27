@@ -134,6 +134,11 @@ item for its tooltip. Switch tabs for the bag, each pet and shared account
 storage. A guild has its own storage view. The tables below retain the usual
 operator actions.
 
+The grids follow the game's slot order from left to right, then top to
+bottom. Account and guild storage have 30 slots per page (6 × 5), character
+inventory has 32 (4 × 8) and pet bags have 28 (7 × 4). A lock marks a cell
+beyond the available capacity on the last page.
+
 Use the same `[assets]` directory as the world map. Supply your own matching
 Media and Data archives (PK2 or PK3), including any overlay packs used by
 your client. Reload after changing them. Keep this directory private and

@@ -7,6 +7,11 @@ globalThis.OpenSROInspector = (() => {
   const equipment = ['Head', 'Chest', 'Shoulder', 'Hands', 'Legs', 'Feet', 'Weapon',
     'Shield', 'Job suit', 'Earring', 'Necklace', 'Left ring', 'Right ring'];
   const avatars = ['Hat', 'Dress', 'Attachment', 'Flag', 'Spirit'];
+  // OpenSRO client/scripts/ui/hud/{hud_panels,hud_cos_window}.gd and
+  // client/scripts/net/guild_storage_net.gd. Skills use a separate list.
+  const inventory = { columns: 4, rows: 8 };
+  const warehouse = { columns: 6, rows: 5 };
+  const petBag = { columns: 7, rows: 4 };
   let nextID = 0;
 
   function node(tag, cls, text) {
@@ -170,12 +175,12 @@ globalThis.OpenSROInspector = (() => {
       const gear = [...(items?.equipment || []), ...(items?.job_slot || [])];
       const avatar = items?.avatar || [];
       const bags = [];
-      if (items?.inventory) bags.push({ label: 'Inventory', rows: items.inventory, size: items.bag_size || 50, balance: 'character' });
+      if (items?.inventory) bags.push({ label: 'Inventory', layout: inventory, rows: items.inventory, size: items.bag_size || 50, balance: 'character' });
       for (const pet of items?.pets || []) {
-        bags.push({ label: pet.name || 'Pet ' + bags.length, rows: pet.items || [], size: pet.bag_size,
+        bags.push({ label: pet.name || 'Pet ' + bags.length, layout: petBag, rows: pet.items || [], size: pet.bag_size,
           detail: 'Pet · Lv. ' + pet.level + (pet.alive === false ? ' · Dead' : pet.summoned ? ' · Summoned' : '') });
       }
-      if (storage) bags.push({ label: guild ? 'Guild storage' : 'Storage', rows: storage.items, size: storage.size, balance: 'storage' });
+      if (storage) bags.push({ label: guild ? 'Guild storage' : 'Storage', layout: warehouse, rows: storage.items, size: storage.size, balance: 'storage' });
       if (character?.skills?.length) bags.push({ label: 'Skills', rows: character.skills, skill: true });
       const buffs = character?.buffs || [];
 
@@ -288,15 +293,31 @@ globalThis.OpenSROInspector = (() => {
           buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(bags[i] === bag)));
           const rows = new Map(bag.rows.map((row, i) => [bag.skill ? i : row.slot, row]));
           const size = Math.max(bag.size || 0, ...Array.from(rows.keys(), i => i + 1));
-          const pages = Math.ceil(size / 32);
+          const layout = bag.layout;
+          const perPage = layout ? layout.columns * layout.rows : 32;
+          const pages = Math.ceil(size / perPage);
           page = Math.max(0, Math.min(page, pages - 1));
           activePage = page;
           const status = node('div', 'oi-status');
           status.append(node('span', '', bag.detail || bag.label),
             node('span', '', bag.skill ? size : rows.size + ' / ' + size));
           const grid = node('div', 'oi-grid');
-          for (let i = page * 32; i < Math.min(size, (page + 1) * 32); i++) {
+          if (layout) {
+            grid.classList.add('oi-slots');
+            grid.style.setProperty('--oi-columns', layout.columns);
+          }
+          const first = page * perPage;
+          const end = first + perPage;
+          for (let i = first; i < Math.min(size, end); i++) {
             grid.append(slot(rows.get(i), bag.label + ' ' + (i + 1), null, bag.skill));
+          }
+          // Keep the last page's shape without advertising extra capacity.
+          if (layout && size) {
+            for (let i = size; i < end; i++) {
+              const lock = node('div', 'oi-cell oi-locked');
+              lock.title = 'Locked';
+              grid.append(lock);
+            }
           }
           content.replaceChildren(status, grid);
           if (!size) grid.append(node('span', 'oi-empty', bag.detail ? 'No bag' : 'Empty'));

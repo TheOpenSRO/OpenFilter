@@ -16,7 +16,7 @@ const items = {
   equipment: [{ ...row(6, 1), plus: 7, adv_plus: 1, durability: 52, variance: '31',
     magic_options: [{ code: 'MATTR_STR', value: 4 }], sockets: [{ slot: 0, stone: 4, level: 1 }] }],
   job_slot: [row(8, 2)], avatar: [row(4, 3)], inventory: [row(31, 5, 20), row(49, 6)],
-  bag_size: 50, pets: [{ name: 'Companion', level: 5, items: [row(3, 5, 44)], bag_size: 8 }],
+  bag_size: 50, pets: [{ name: 'Companion', level: 5, items: [row(27, 5, 44), row(28, 5, 45)], bag_size: 30 }],
 };
 const catalog = {
   items: {
@@ -44,9 +44,9 @@ async function check(browser) {
     '/server/capabilities': { routes: { 'characters.read': true, 'items.read': true, 'storage.read': true,
       'guilds.read': true, 'items.take': true, 'storage.write': true } },
     '/server/characters/Test': player, '/server/characters/Test/items': items,
-    '/server/accounts/account/storage': { items: [row(1, 5, 90)], size: 30, gold: 500 },
+    '/server/accounts/account/storage': { items: [row(29, 5, 90), row(30, 5, 91), row(149, 5, 95)], size: 150, gold: 500 },
     '/server/guilds/Test': { name: 'Test', id: 1, members: [], level: 1 },
-    '/server/guilds/1/storage': { items: [row(0, 5, 38)], size: 60, gold: 200 },
+    '/server/guilds/1/storage': { items: [row(29, 5, 38), row(30, 5, 39)], size: 60, gold: 200 },
     '/accounts/account': { account: 'account', online: true, events: [], mutes: [], characters: ['Test'],
       sessions: [{ character: 'Test', id: 1, opened_unix: 1000 }], addresses: [], devices: [], chat: [] },
     '/rankings': { places: {} },
@@ -90,7 +90,18 @@ async function check(browser) {
   await page.evaluate(() => clearInterval(timer));
   assert.equal(await view.locator('.oi-sheet .oi-cell').count(), 18);
   assert.equal(await view.locator('.oi-costume .oi-cell').first().getAttribute('aria-label'), 'Hat · Hat');
-  assert.equal(await view.locator('.oi-grid .oi-cell').count(), 32);
+  const cells = view.locator('.oi-grid .oi-cell');
+  async function checkGrid(columns, rows, pages, locked = 0) {
+    assert.equal(await cells.count(), columns * rows);
+    assert.equal(await view.locator('.oi-page').count(), pages);
+    assert.equal(await view.locator('.oi-grid .oi-locked').count(), locked);
+    assert.deepEqual(await cells.evaluateAll(list => [
+      new Set(list.map(c => c.offsetLeft)).size,
+      new Set(list.map(c => c.offsetTop)).size,
+    ]), [columns, rows]);
+  }
+  await checkGrid(4, 8, 2);
+  assert.match(await cells.last().getAttribute('aria-label'), /^Inventory 32 ·/);
   assert.equal(await view.locator('.oi-count').textContent(), '20');
   const sword = view.getByRole('button', { name: /Weapon/ });
   await sword.hover();
@@ -102,6 +113,9 @@ async function check(browser) {
   await page.keyboard.press('Escape');
   assert.equal(await tip.isVisible(), false);
   await view.getByRole('button', { name: 'Page 2' }).click();
+  await checkGrid(4, 8, 2, 14);
+  assert.equal(await cells.first().getAttribute('title'), 'Inventory 33');
+  assert.match(await cells.nth(17).getAttribute('aria-label'), /^Inventory 50 ·/);
   await view.locator('.oi-grid button').focus();
   assert.ok((await tip.textContent()).includes('<b>Missing art</b>'));
   assert.equal(await tip.locator('b').count(), 0);
@@ -111,10 +125,22 @@ async function check(browser) {
   assert.equal(await view.locator('.oi-money').innerText(), '750 Gold');
   assert.equal(await page.evaluate(() => document.activeElement.classList.contains('oi-cell')), true);
   assert.equal(calls.filter(x => x.startsWith('/inspect/model')).length, 1);
-  for (const [label, count] of [['Companion', '44'], ['Storage', '90']]) {
-    await view.getByRole('button', { name: label, exact: true }).click();
-    assert.equal(await view.locator('.oi-count').textContent(), count);
-  }
+  const select = name => view.getByRole('button', { name, exact: true }).click();
+  await select('Companion');
+  await checkGrid(7, 4, 2);
+  assert.equal(await cells.last().locator('.oi-count').textContent(), '44');
+  await select('Page 2');
+  await checkGrid(7, 4, 2, 26);
+  assert.equal(await cells.first().locator('.oi-count').textContent(), '45');
+  await select('Storage');
+  await checkGrid(6, 5, 5);
+  assert.equal(await cells.last().locator('.oi-count').textContent(), '90');
+  await select('Page 2');
+  assert.equal(await cells.first().locator('.oi-count').textContent(), '91');
+  await cells.first().hover();
+  assert.ok((await tip.innerText()).includes('Potion'));
+  await select('Page 5');
+  assert.equal(await cells.last().locator('.oi-count').textContent(), '95');
   await view.getByRole('button', { name: /Buff · Guard/ }).hover();
   assert.ok((await tip.innerText()).includes('Level 3'));
   await view.locator('.oi-has-skill').waitFor();
@@ -125,7 +151,12 @@ async function check(browser) {
   await page.evaluate(() => go('guild', 'Test'));
   await page.locator('#guild .oi-count').waitFor();
   assert.equal(await page.evaluate(() => disposed), 1);
-  assert.equal(await page.locator('#guild .oi-count').textContent(), '38');
+  await checkGrid(6, 5, 2);
+  assert.equal(await cells.last().locator('.oi-count').textContent(), '38');
+  await select('Page 2');
+  await checkGrid(6, 5, 2);
+  assert.equal(await cells.first().locator('.oi-count').textContent(), '39');
+  assert.equal(await cells.last().getAttribute('title'), 'Guild storage 60');
   assert.equal(await view.locator('.oi-model').count(), 0);
   fixtures['/status'].map.inspection = false;
   await page.evaluate(() => refresh());
