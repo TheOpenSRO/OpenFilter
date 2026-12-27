@@ -291,12 +291,31 @@ impl InGame {
     /// tool's entries are kept, in their order, before the filter's own.
     /// `None` when the server already has exactly that.
     pub fn menu(&self, has: &[Value]) -> Option<Vec<Value>> {
+        self.menu_for_server(has, false)
+    }
+
+    /// Include the per-character limit only when the server advertises it.
+    /// Older servers reject unknown fields on menu entries.
+    pub fn menu_for_server(
+        &self,
+        has: &[Value],
+        auto_equip_visibility: bool,
+    ) -> Option<Vec<Value>> {
         let mut want: Vec<Value> = has
             .iter()
             .filter(|e| !e["id"].as_str().is_some_and(|id| id.starts_with(OWN)))
             .cloned()
             .collect();
-        want.extend(self.entries());
+        for mut entry in self.entries() {
+            if auto_equip_visibility && entry["id"] == AUTO_EQUIP {
+                let gear = &self.auto_equip;
+                entry["auto_equip"] = json!({
+                    "grade":gear.grade, "below_top":gear.below_top,
+                    "plus":gear.plus, "cleric_rod":gear.cleric_rod
+                });
+            }
+            want.push(entry);
+        }
         (want != has).then_some(want)
     }
 
@@ -898,6 +917,35 @@ mod tests {
         // Turned off, its own entries go and the other tool's stay.
         assert_eq!(InGame::default().menu(&want), Some(vec![theirs.clone()]));
         assert_eq!(InGame::default().menu(&[theirs]), None);
+    }
+
+    #[test]
+    fn menu_limits_follow_the_grant_and_respect_older_servers() {
+        let mut config = on();
+        config.auto_equip = AutoEquip {
+            enabled: true,
+            grade: "moon".into(),
+            below_top: 2,
+            plus: 7,
+            cleric_rod: false,
+            ..Default::default()
+        };
+        let other = json!({"id":"other","label":"Other"});
+        let legacy = config.menu(std::slice::from_ref(&other)).unwrap();
+        assert_eq!(legacy[1], json!({"id":AUTO_EQUIP,"label":"Auto-equip"}));
+        let menu = config.menu_for_server(&legacy, true).unwrap();
+        assert_eq!(menu[0], other);
+        for field in ["grade", "below_top", "plus", "cleric_rod"] {
+            assert_eq!(
+                menu[1]["auto_equip"][field],
+                config.auto_equip.request(false)[field]
+            );
+        }
+        assert_eq!(config.menu_for_server(&menu, true), None);
+        config.auto_equip.below_top = 0;
+        let changed = config.menu_for_server(&menu, true).unwrap();
+        assert_eq!(changed[1]["auto_equip"]["below_top"], 0);
+        assert_eq!(config.menu_for_server(&changed, false), Some(legacy));
     }
 
     #[test]

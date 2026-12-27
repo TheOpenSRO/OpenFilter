@@ -454,6 +454,13 @@ What the filter does with it (**BUILT**, `[ingame]`, off unless turned on):
   the player and retires the old name). A name the server refuses gives the
   price back. Each request carries a `request_id`.
 
+- OpenSRO v0.1.859 adds `auto_equip_visibility: true` to
+  `GET /v1/ui/menu`. When advertised, OpenFilter includes an `auto_equip`
+  object on the button in `PUT /v1/ui/menu` with the same `grade`,
+  `below_top`, `plus` and `cleric_rod` used for grants. OpenSRO filters
+  the menu for each character. See OpenSRO's `docs/CONTROL_API.md`.
+  Older servers receive the original menu.
+
 - **Auto-equip** (`[ingame.auto_equip]`, off unless turned on; round 1181,
   v0.1.852): the menu entry `of.autoequip`, which the client draws as a
   button of its own. A pick sends `POST /v1/characters/{name}/autoequip` with

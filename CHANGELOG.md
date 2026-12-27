@@ -2,6 +2,10 @@
 
 OpenFilter and OpenSRO have independent version numbers. Each entry links to the changes, compatibility notes and downloads for that version.
 
+## [v0.3.1](https://github.com/TheOpenSRO/OpenFilter/releases/tag/v0.3.1) · 2026-12-27
+
+Hides Auto-equip when a character has the final set. [Release notes](docs/release_notes/v0.3.1.md)
+
 ## [v0.3.0](https://github.com/TheOpenSRO/OpenFilter/releases/tag/v0.3.0) · 2026-12-27
 
 Adds rotatable character previews, item tooltips and inventory and storage grids. [Release notes](docs/release_notes/v0.3.0.md)

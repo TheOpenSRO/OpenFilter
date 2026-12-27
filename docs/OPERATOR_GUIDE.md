@@ -513,7 +513,10 @@ in a menu inside the game, behind a button the game's client draws:
   on, and the counts start over when you start the rankings over.
 - **Auto-equip**, when `[ingame.auto_equip]` has `enabled = true`: a button
   beside the minimap that gives the player a full Seal set for its level,
-  of the armour and weapon type it wears. Its own gear moves to its bag;
+  of the armour and weapon type it wears. On OpenSRO v0.1.859 and later,
+  the button disappears when the character has the last pieces allowed
+  by the server and your settings. Higher-degree gear stays equipped.
+  Other gear that the set replaces moves to the bag;
   with no room there, nothing changes and the player is told. Each slot
   has the best piece the level allows, so the set grows piece by piece:
   players press again, or teleport (`on_teleport`), to get what a new level

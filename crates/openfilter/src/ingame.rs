@@ -462,8 +462,9 @@ impl Host {
         }
         let has: Value = serde_json::from_slice(&answer.body)
             .map_err(|_| "the menu's answer is not JSON".to_string())?;
+        let visibility = has["auto_equip_visibility"] == true;
         let has = has["entries"].as_array().cloned().unwrap_or_default();
-        let Some(want) = self.config.menu(&has) else {
+        let Some(want) = self.config.menu_for_server(&has, visibility) else {
             return Ok(());
         };
         let body = json!({ "entries": want }).to_string();
