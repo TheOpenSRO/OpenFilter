@@ -20,6 +20,10 @@
 name = "game"
 bind = "0.0.0.0:15779"
 upstream = "127.0.0.1:15778"
+# upstream = "unix:/path/to/game.sock"   # a Unix socket, when the server runs
+#                       # on the same machine as the same user: much faster on
+#                       # a full server. Needs proxy_header = true and the
+#                       # server's -proxy-socket=<that path> (v0.1.869).
 # mode = "opensro"      # frames are read and the rules below apply (default)
 # mode = "opaque"       # bytes are relayed unread; only [gate] applies. For a
 #                       # listener whose stream the filter cannot read.

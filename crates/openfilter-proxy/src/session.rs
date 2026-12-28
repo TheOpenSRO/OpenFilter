@@ -20,7 +20,7 @@ use openfilter_core::opensro::{
     chat_sent, gm_command, login_refusal_answer, OP_GATEWAY_LOGIN, OP_LOGIN,
 };
 use openfilter_wire::{Frame, FrameReader};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
@@ -28,6 +28,7 @@ use tokio::time::{sleep, timeout};
 use crate::hub::{lock, Hub, SessionShared, BY_MAINTENANCE};
 use crate::listener::{ListenerConfig, Mode};
 use crate::proxyproto;
+use crate::upstream::Upstream;
 
 /// How much is read from a socket at once.
 const READ_CHUNK: usize = 16 * 1024;
@@ -80,7 +81,7 @@ impl Close {
     }
 }
 
-async fn read_some(stream: &mut Option<TcpStream>, buf: &mut [u8]) -> io::Result<usize> {
+async fn read_some(stream: &mut Option<Upstream>, buf: &mut [u8]) -> io::Result<usize> {
     match stream {
         Some(s) => s.read(buf).await,
         // No server side yet: this arm of the wait never fires.
@@ -89,7 +90,11 @@ async fn read_some(stream: &mut Option<TcpStream>, buf: &mut [u8]) -> io::Result
 }
 
 /// Writes everything or says the peer is not taking it.
-async fn write_all(stream: &mut TcpStream, bytes: &[u8], limit: Duration) -> Result<(), bool> {
+async fn write_all<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    bytes: &[u8],
+    limit: Duration,
+) -> Result<(), bool> {
     match timeout(limit, stream.write_all(bytes)).await {
         Ok(Ok(())) => Ok(()),
         // An error: the peer is gone.
@@ -103,8 +108,8 @@ async fn connect(
     cfg: &ListenerConfig,
     client_peer: SocketAddr,
     client_local: SocketAddr,
-) -> io::Result<TcpStream> {
-    let mut upstream = timeout(cfg.connect_timeout, TcpStream::connect(&cfg.upstream))
+) -> io::Result<Upstream> {
+    let mut upstream = timeout(cfg.connect_timeout, Upstream::connect(&cfg.upstream))
         .await
         .map_err(|_| {
             io::Error::new(
@@ -112,7 +117,6 @@ async fn connect(
                 "connecting to the server timed out",
             )
         })??;
-    upstream.set_nodelay(true)?;
     if cfg.proxy_header {
         let header = proxyproto::v2_header(client_peer, client_local);
         timeout(cfg.write_timeout, upstream.write_all(&header))
@@ -182,7 +186,7 @@ struct Framed<'a> {
     guard: SessionGuard,
     policy_generation: u64,
     client_local: SocketAddr,
-    upstream: Option<TcpStream>,
+    upstream: Option<Upstream>,
 }
 
 impl Framed<'_> {

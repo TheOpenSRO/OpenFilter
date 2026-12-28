@@ -20,6 +20,7 @@ mod session;
 mod stats;
 mod store;
 mod top;
+mod upstream;
 
 pub use history::Sample;
 pub use hub::{AccountInfo, AuditEntry, ChatEntry, Hub, SessionInfo, Stamped};
@@ -27,5 +28,6 @@ pub use listener::{serve, ListenerConfig, Mode};
 pub use stats::{OpcodeCount, StatsSnapshot};
 pub use store::{load_value, save_value};
 pub use top::Troubled;
+pub use upstream::UNIX_PREFIX;
 
 pub use openfilter_core as core;

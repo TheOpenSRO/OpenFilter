@@ -27,7 +27,7 @@ pub enum Mode {
 pub struct ListenerConfig {
     /// The listener's name in events, the session list and the log.
     pub name: String,
-    /// The server's address, `host:port`.
+    /// The server's address, `host:port`, or `unix:/path`.
     pub upstream: String,
     /// How the bytes are treated.
     pub mode: Mode,

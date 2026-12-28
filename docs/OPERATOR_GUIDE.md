@@ -63,6 +63,12 @@ Two things follow from where it sits:
    If the server's port stays open to the world, players can walk around the
    filter. Close it in the firewall.
 
+   **A full server on the same machine:** use a Unix socket. Start OpenSRO
+   v0.1.869 or later with `-proxy-socket /path/to/game.sock`, as the same user
+   as the filter, and set `upstream = "unix:/path/to/game.sock"` with
+   `proxy_header = true`. On macOS, local TCP gave out at about 200,000 small
+   messages a second (measured); the socket carried 300,000 without a delay.
+
 4. **Check, then run.**
 
    ```sh

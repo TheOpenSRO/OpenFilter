@@ -21,7 +21,7 @@ use openfilter_core::gm::{command_name, GmConfig, GmLimit};
 use openfilter_core::net::{parse_cidr_list, Cidr, CidrSet};
 use openfilter_core::opensro::Theme;
 use openfilter_core::policy::{Action, OpcodeRule, Penalty, Policy, StrikePolicy};
-use openfilter_proxy::{ListenerConfig, Mode};
+use openfilter_proxy::{ListenerConfig, Mode, UNIX_PREFIX};
 use serde::{Deserialize, Serialize};
 
 /// An opcode as the file writes it: a number, or text such as `"0x7021"`.
@@ -146,7 +146,8 @@ pub struct ListenerSection {
     pub name: String,
     /// The address players connect to.
     pub bind: SocketAddr,
-    /// The game server's address, `host:port`.
+    /// The game server's address, `host:port`, or `unix:/path` for a Unix
+    /// socket on the same machine.
     pub upstream: String,
     /// `opensro` (frames are read) or `opaque` (bytes are relayed unread).
     #[serde(default = "default_mode")]
@@ -1103,11 +1104,26 @@ impl Config {
                 ));
             }
             names.push(&l.name);
+            let socket = l.upstream.strip_prefix(UNIX_PREFIX);
+            if let Some(path) = socket {
+                let why = if !cfg!(unix) {
+                    Some("this system has no Unix sockets")
+                } else if !path.starts_with('/') || path.len() > 103 {
+                    Some("a Unix socket needs an absolute path of at most 103 bytes")
+                } else if !l.proxy_header {
+                    Some("a Unix socket needs proxy_header = true, or the server knows no player's address")
+                } else {
+                    None
+                };
+                if let Some(why) = why {
+                    return err(format!("[[listener]] {}: upstream {path:?}: {why}", l.name));
+                }
+            }
             let port_ok = l
                 .upstream
                 .rsplit_once(':')
                 .is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok());
-            if !port_ok {
+            if socket.is_none() && !port_ok {
                 return err(format!(
                     "[[listener]] {}: upstream {:?} is not host:port",
                     l.name, l.upstream
@@ -1326,7 +1342,12 @@ impl Config {
         }
 
         for l in &self.listeners {
-            if l.proxy_header {
+            if let Some(path) = l.upstream.strip_prefix(UNIX_PREFIX) {
+                warnings.push(format!(
+                    "[[listener]] {}: start the server with -proxy-socket={path}, as the same user as this filter",
+                    l.name
+                ));
+            } else if l.proxy_header {
                 warnings.push(format!(
                     "[[listener]] {}: proxy_header is on; start the server with -proxy-trusted=<this filter's address> at the same time. A server that does not read the PROXY protocol v2 header stalls on every connection",
                     l.name
@@ -1800,6 +1821,31 @@ strikes = 0
             invalid("[session]\npre_login_opcodes = [1]\n[theme]\nintro = \"roc\"")
                 .contains("0x0005")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_unix_socket_as_upstream() {
+        let listener = |upstream: &str, header: bool| {
+            format!("[[listener]]\nname = \"a\"\nbind = \"0.0.0.0:1\"\nupstream = {upstream:?}\nproxy_header = {header}")
+        };
+        let config: Config = toml::from_str(&listener("unix:/run/g.sock", true)).unwrap();
+        assert_eq!(
+            config.listeners().unwrap()[0].1.upstream,
+            "unix:/run/g.sock"
+        );
+        for (text, why) in [
+            (listener("unix:/run/g.sock", false), "proxy_header = true"),
+            (listener("unix:g.sock", true), "absolute path"),
+            (
+                listener(&format!("unix:/{}", "x".repeat(103)), true),
+                "at most 103",
+            ),
+        ] {
+            let config: Config = toml::from_str(&text).unwrap();
+            let e = config.listeners().unwrap_err().to_string();
+            assert!(e.contains(why), "{e}");
+        }
     }
 
     #[test]

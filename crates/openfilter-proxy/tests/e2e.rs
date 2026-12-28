@@ -1754,3 +1754,154 @@ async fn events_are_numbered_and_listed_in_order() {
     let live = timeout(WAIT, stream.recv()).await.unwrap().unwrap();
     assert_eq!(live.seq, all[1].seq + 1);
 }
+
+/// A session whose server listens on a Unix socket: the header names the
+/// player, and what is said passes whole both ways, far past the system's
+/// own buffer.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_server_behind_a_unix_socket() {
+    let path = std::env::temp_dir().join(format!("of-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let server = tokio::net::UnixListener::bind(&path).unwrap();
+    let hub = Hub::new(Policy::default(), GateConfig::default(), None).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (_shutdown, rx) = watch::channel(false);
+    let mut cfg = listener_config(format!("unix:{}", path.display()), Mode::Opaque);
+    cfg.proxy_header = true;
+    let task = tokio::spawn(serve(hub, cfg, listener, rx));
+
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    let me = client.local_addr().unwrap();
+    let (mut stream, _) = server.accept().await.unwrap();
+    let header = openfilter_proxy::proxyproto::v2_header(me, addr);
+    let mut got = vec![0u8; header.len()];
+    stream.read_exact(&mut got).await.unwrap();
+    assert_eq!(got, header);
+
+    let said: Vec<u8> = (0..2_000_000u32).map(|i| (i % 251) as u8).collect();
+    let (heard, _) = tokio::join!(
+        async {
+            let mut all = vec![0u8; said.len()];
+            client.read_exact(&mut all).await.unwrap();
+            all
+        },
+        async { stream.write_all(&said).await.unwrap() }
+    );
+    assert_eq!(heard, said);
+    client.write_all(b"hello").await.unwrap();
+    let mut five = [0u8; 5];
+    stream.read_exact(&mut five).await.unwrap();
+    assert_eq!(&five, b"hello");
+    task.abort();
+    let _ = std::fs::remove_file(&path);
+}
+
+/// A server whose queue is full refuses a Unix socket at once: the filter
+/// asks again until it has room, and nobody is turned away.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_full_unix_socket_is_tried_again() {
+    const PLAYERS: usize = 24;
+    let path = std::env::temp_dir().join(format!("of-full-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let socket = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None).unwrap();
+    socket
+        .bind(&socket2::SockAddr::unix(&path).unwrap())
+        .unwrap();
+    socket.listen(1).unwrap();
+    socket.set_nonblocking(true).unwrap();
+    let server = tokio::net::UnixListener::from_std(socket.into()).unwrap();
+    let hub = Hub::new(Policy::default(), GateConfig::default(), None).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (_shutdown, rx) = watch::channel(false);
+    let mut cfg = listener_config(format!("unix:{}", path.display()), Mode::Opaque);
+    cfg.proxy_header = true;
+    let task = tokio::spawn(serve(hub, cfg, listener, rx));
+
+    let mut clients = Vec::new();
+    for _ in 0..PLAYERS {
+        clients.push(TcpStream::connect(addr).await.unwrap());
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut streams = Vec::new();
+    for _ in 0..PLAYERS {
+        let (mut stream, _) = timeout(WAIT, server.accept()).await.unwrap().unwrap();
+        stream.write_all(b"in").await.unwrap();
+        streams.push(stream);
+    }
+    for client in &mut clients {
+        let mut said = [0u8; 2];
+        timeout(WAIT, client.read_exact(&mut said))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&said, b"in");
+    }
+    task.abort();
+    let _ = std::fs::remove_file(&path);
+}
+
+/// A client that stops reading for a while holds the server up and loses
+/// nothing: every frame arrives, in order, on the same connection.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_client_that_pauses_behind_a_unix_socket_loses_nothing() {
+    const FRAMES: u32 = 1500;
+    const SIZE: usize = 32_000;
+    let path = std::env::temp_dir().join(format!("of-slow-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let server = tokio::net::UnixListener::bind(&path).unwrap();
+    let hub = Hub::new(Policy::default(), GateConfig::default(), None).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (_shutdown, rx) = watch::channel(false);
+    let mut cfg = listener_config(format!("unix:{}", path.display()), Mode::Opensro);
+    cfg.proxy_header = true;
+    cfg.write_timeout = Duration::from_secs(10);
+    let task = tokio::spawn(serve(hub, cfg, listener, rx));
+
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    client
+        .write_all(Frame::new(ECHO, b"hi").unwrap().as_bytes())
+        .await
+        .unwrap();
+    let (mut stream, _) = timeout(WAIT, server.accept()).await.unwrap().unwrap();
+    let sent = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&sent);
+    let writer = tokio::spawn(async move {
+        for i in 0..FRAMES {
+            let mut payload = vec![(i % 251) as u8; SIZE];
+            payload[..4].copy_from_slice(&i.to_le_bytes());
+            stream
+                .write_all(Frame::new(ECHO_REPLY, &payload).unwrap().as_bytes())
+                .await
+                .unwrap();
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+        stream
+    });
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(
+        sent.load(Ordering::SeqCst) < FRAMES as usize,
+        "nothing held the server up"
+    );
+    let mut reader = FrameReader::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut next = 0u32;
+    while next < FRAMES {
+        let n = timeout(WAIT, client.read(&mut buf)).await.unwrap().unwrap();
+        assert!(n > 0, "closed after {next} frames");
+        reader.push(&buf[..n]);
+        while let Some(frame) = reader.next_frame().unwrap() {
+            assert_eq!(frame.payload().len(), SIZE);
+            assert_eq!(frame.payload()[..4], next.to_le_bytes());
+            next += 1;
+        }
+    }
+    drop(writer.await.unwrap());
+    task.abort();
+    let _ = std::fs::remove_file(&path);
+}
