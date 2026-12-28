@@ -45,7 +45,7 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | DELETE | `/mutes?kind=...&name=...` | admin | lift a mute |
 | POST | `/inspect/assets` | read | look up item and skill metadata by ID |
 | GET | `/inspect/icon/{kind}/{id}` | read | item, skill or slot icon as PNG |
-| GET | `/inspect/model/{name}` | read | visible character mesh and textures |
+| GET | `/inspect/model/{name}` | read | visible character mesh, textures and optional effects |
 | GET | `/map` | read | field region IDs and dungeon layers |
 | GET | `/map/players` | read | map roster with layer assignments |
 | GET | `/map/tiles/{span}/{id}` | read | map tile as PNG |
@@ -265,7 +265,11 @@ Invalidate the view on a change to `map.generation`.
 - `GET /inspect/model/{name}` reads the character and items from the control
   API and returns `parts` and `textures`. Parts contain positions, normals,
   UV coordinates, triangle indices, a texture index and material settings.
-  Textures are base64 PNGs. Unavailable previews and icons return 404.
+  Textures are base64 PNGs. When the equipped gear and local archives supply
+  effects, the response also includes `particles` and `particle_meshes`.
+  Each clip has attachment transforms, frame timing, a `seal` flag and
+  animation tracks. The bundled renderer plays these clips without access
+  to the archives. Unavailable previews and icons return 404.
 
 **DECIDED** — The browser component takes data and callbacks so another
 front end can reuse it. Load `ui/inspector.css`, `ui/model.js`,

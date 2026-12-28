@@ -33,7 +33,7 @@ impl Library {
                     name.as_str(),
                     "media" | "data" | "map" | "music" | "particles"
                 );
-                if base && name != "media" && name != "data" {
+                if base && name != "media" && name != "data" && name != "particles" {
                     return None;
                 }
                 Some((!base, name, rank, p))

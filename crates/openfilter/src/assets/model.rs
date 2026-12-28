@@ -10,8 +10,10 @@ use opensro_native::core::bms;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
+mod efp;
 mod glow;
 mod look;
+mod particles;
 mod pose;
 mod resource;
 
@@ -22,6 +24,7 @@ use resource::Resource;
 #[derive(Default)]
 struct Scene {
     parts: Vec<Value>,
+    holders: std::collections::BTreeMap<(String, bool), Vec<[f32; 16]>>,
     textures: Vec<String>,
     paths: HashMap<String, usize>,
     vertices: usize,
@@ -31,7 +34,11 @@ struct Scene {
 
 impl Scene {
     fn texture(&mut self, lib: &Library, path: &str) -> Option<usize> {
-        let key = path.to_ascii_lowercase();
+        self.volume_texture(lib, "Data", path)
+    }
+
+    fn volume_texture(&mut self, lib: &Library, volume: &str, path: &str) -> Option<usize> {
+        let key = format!("{volume}/{}", path.to_ascii_lowercase());
         if let Some(&idx) = self.paths.get(&key) {
             return Some(idx);
         }
@@ -39,12 +46,12 @@ impl Scene {
         if idx >= 48 {
             return None;
         }
-        let data = lib.read("Data", path)?;
+        let data = lib.read(volume, path)?;
         let image = png(decode(&data)?)?;
-        self.encoded += image.len();
-        if self.encoded > 12 << 20 {
+        if self.encoded + image.len() > 12 << 20 {
             return None;
         }
+        self.encoded += image.len();
         self.textures.push(base64(&image));
         self.paths.insert(key, idx);
         Some(idx)
@@ -57,6 +64,7 @@ impl Scene {
         rig: &Rig,
         height: f32,
         hide: &HashSet<u32>,
+        effects: Option<&glow::Effects>,
     ) -> Option<()> {
         let layers = resource::layers(lib, resource)?;
         let own;
@@ -114,6 +122,16 @@ impl Scene {
                 "blend":layer.blend,
             }));
         }
+        if let Some(effects) = effects {
+            for row in &effects.particles {
+                if let Some(at) = bones.holder(socket, &row.bone, height, row.scale) {
+                    self.holders
+                        .entry((row.path.clone(), row.seal))
+                        .or_default()
+                        .push(at);
+                }
+            }
+        }
         Some(())
     }
 }
@@ -147,12 +165,12 @@ pub(super) fn build(lib: &Library, character: &Value, items: &Value) -> Option<V
     }
     let mut scene = Scene::default();
     let height = pose::height(scale);
-    scene.add(lib, &body, &rig, height, &hide)?;
+    scene.add(lib, &body, &rig, height, &hide, None)?;
     hide.clear();
     for (piece, effect) in worn {
         let first = scene.parts.len();
-        scene.add(lib, &piece, &rig, height, &hide)?;
-        if let Some(effect) = effect {
+        scene.add(lib, &piece, &rig, height, &hide, effect)?;
+        if let Some(effect) = effect.and_then(|e| e.glow.as_ref()) {
             effect.apply(lib, &mut scene, first);
         }
     }
@@ -160,6 +178,7 @@ pub(super) fn build(lib: &Library, character: &Value, items: &Value) -> Option<V
         return None;
     }
     let mut result = json!({});
+    particles::bake(lib, &mut scene, &mut result);
     result["parts"] = Value::Array(scene.parts);
     result["textures"] = Value::Array(scene.textures.into_iter().map(Value::String).collect());
     Some(result)

@@ -228,6 +228,28 @@ impl Rig {
         }))
     }
 
+    // Column-major WebGL transform. The effect follows the same hand socket,
+    // item bone, character height and Z reflection as the baked weapon.
+    pub fn holder(
+        &self,
+        socket: Transform,
+        bone: &str,
+        height: f32,
+        scale: f32,
+    ) -> Option<[f32; 16]> {
+        let t = socket.compose(self.bones.get(bone)?.pose);
+        let mut m = [0.; 16];
+        for i in 0..3 {
+            let h = if i == 2 { -height } else { height };
+            for j in 0..3 {
+                m[4 * j + i] = t.rows[i][j] * h * scale;
+            }
+            m[12 + i] = t.origin[i] * h;
+        }
+        m[15] = 1.;
+        m.iter().all(|v| v.abs() < 10000.).then_some(m)
+    }
+
     fn influence(&self, name: &str) -> Transform {
         let Some(b) = self.bones.get(name) else {
             return Transform::ID;
@@ -327,6 +349,10 @@ mod tests {
         assert_eq!(rig.socket("hand").unwrap().point(vertex), [5., 4., 2.]);
         assert_eq!(rig.influence("hand").point(vertex), [2., 3., 4.]);
         assert_eq!(rig.influence("absent").point(vertex), vertex);
+        let at = rig.holder(Transform::ID, "hand", 2., 1.5).unwrap();
+        assert_eq!(&at[12..], [8., 4., 2., 1.]);
+        assert_eq!([at[0], at[5], at[10]], [-3., -3., -3.]);
+        assert!(rig.holder(Transform::ID, "absent", 1., 1.).is_none());
     }
 
     #[test]

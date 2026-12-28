@@ -21,25 +21,25 @@ impl Alpha {
     }
 }
 
-struct Reader<'a>(&'a [u8]);
+pub(super) struct Reader<'a>(pub(super) &'a [u8]);
 
 impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+    pub(super) fn take(&mut self, n: usize) -> Option<&'a [u8]> {
         let (bytes, rest) = self.0.split_at_checked(n)?;
         self.0 = rest;
         Some(bytes)
     }
 
-    fn word(&mut self) -> Option<u32> {
+    pub(super) fn word(&mut self) -> Option<u32> {
         Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
     }
 
-    fn count(&mut self, max: usize) -> Option<usize> {
+    pub(super) fn count(&mut self, max: usize) -> Option<usize> {
         let n = self.word()? as usize;
         (n <= max).then_some(n)
     }
 
-    fn string(&mut self) -> Option<&'a str> {
+    pub(super) fn string(&mut self) -> Option<&'a str> {
         let n = self.count(1024)?;
         Some(
             std::str::from_utf8(self.take(n)?)
@@ -48,13 +48,13 @@ impl<'a> Reader<'a> {
         )
     }
 
-    fn skip_string(&mut self) -> Option<()> {
+    pub(super) fn skip_string(&mut self) -> Option<()> {
         let n = self.count(4096)?;
         self.take(n)?;
         Some(())
     }
 
-    fn array(&mut self, stride: usize) -> Option<()> {
+    pub(super) fn array(&mut self, stride: usize) -> Option<()> {
         let n = self.count(10000)?;
         self.take(n * stride)?;
         Some(())

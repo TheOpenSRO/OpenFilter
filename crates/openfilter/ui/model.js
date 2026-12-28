@@ -4,12 +4,25 @@
 globalThis.OpenSROModel = (() => {
   'use strict';
 
+  // Leave detail in the blade where several additive Seal layers overlap.
+  const sealBrightness = 0.5;
+
   const vertex = `#version 300 es
     layout(location=0) in vec3 position;
     layout(location=1) in vec3 normal;
     layout(location=2) in vec2 uv;
+    // Five vec4s per native particle or ribbon vertex.
+    layout(location=3) in vec4 rowX;
+    layout(location=4) in vec4 rowY;
+    layout(location=5) in vec4 rowZ;
+    layout(location=6) in vec4 colourKey;
+    layout(location=7) in vec4 uvKey;
+    uniform highp int particle;
+    uniform mat4 holder;
+    out vec4 diffuseKey;
     uniform vec2 turn;
     uniform vec2 focal;
+    uniform float framing;
     out vec2 coords;
     out float light;
     vec3 rotateY(vec3 p) {
@@ -17,15 +30,37 @@ globalThis.OpenSROModel = (() => {
     }
     void main() {
       vec3 p = rotateY(position);
+      coords = uv;
+      diffuseKey = colourKey;
+      if (particle == 3) {
+        // Expand the ribbon perpendicular to its projected tangent.
+        vec3 tangent = rotateY(mat3(holder) * (rowZ.xyz - rowY.xyz));
+        vec2 side = vec2(-tangent.y, tangent.x) / max(0.00001, length(tangent.xy));
+        p = rotateY((holder * rowX).xyz);
+        p.xy += side * rowY.w * length(holder[0].xyz);
+        coords = uvKey.xy;
+      } else if (particle != 0) {
+        vec3 center = vec3(rowX.w, rowY.w, rowZ.w);
+        vec3 shape = position * mat3(rowX.xyz, rowY.xyz, rowZ.xyz);
+        p = rotateY((holder * vec4(center, 1.0)).xyz);
+        // The weapon rotates with the model. A billboard turns only its
+        // centre with the weapon, keeping the sprite facing the viewer.
+        if (particle == 1) p += shape * length(holder[0].xyz);
+        else p += rotateY(mat3(holder) * shape);
+        coords = uvKey.xy + uv * uvKey.zw;
+      }
       float distanceToEye = 40.0 - p.z;
       gl_Position = vec4(focal * vec2(p.x, p.y - 9.0),
         (101.0*distanceToEye - 200.0)/99.0, distanceToEye);
-      coords = uv;
+      gl_Position.x += framing * distanceToEye;
       vec3 n = normalize(rotateY(normal));
       light = 0.72 + 0.8 * max(0.0, dot(n, vec3(0.707107, 0.707107, 0.0)));
     }`;
   const fragment = `#version 300 es
     precision highp float;
+    uniform highp int particle;
+    uniform vec3 modulation;
+    in vec4 diffuseKey;
     uniform sampler2D diffuse;
     uniform float cutout;
     uniform bool translucent;
@@ -38,6 +73,11 @@ globalThis.OpenSROModel = (() => {
     out vec4 colour;
     void main() {
       vec4 texel = texture(diffuse, coords);
+      if (particle != 0) {
+        colour = clamp(texel * diffuseKey * modulation.xxxy, 0.0, 1.0);
+        colour.rgb *= modulation.z;
+        return;
+      }
       if (texel.a < cutout) discard;
       vec3 base = min(vec3(1.0), texel.rgb * light);
       if (blendMode != 0) {
@@ -47,6 +87,56 @@ globalThis.OpenSROModel = (() => {
       }
       colour = vec4(base, translucent ? texel.a : 1.0);
     }`;
+
+  // Each track has one GPU buffer for its whole loop. The cumulative
+  // ends of the frames select a range without uploading data on each turn.
+  function particleTracks(gl, scene, textures) {
+    const plate = {
+      positions: [-.5, .5, 0, -.5, -.5, 0, .5, -.5, 0, .5, .5, 0],
+      uvs: [0, 0, 0, 1, 1, 1, 1, 0], indices: [0, 1, 2, 0, 2, 3],
+    };
+    const geometry = new Map();
+    function upload(target, values) {
+      const buffer = gl.createBuffer();
+      gl.bindBuffer(target, buffer);
+      gl.bufferData(target, values, gl.STATIC_DRAW);
+      return buffer;
+    }
+    const tracks = [];
+    for (const clip of scene.particles || []) {
+      for (const track of clip.tracks) {
+        const mesh = track.mesh == null ? plate : scene.particle_meshes[track.mesh];
+        const texture = textures[track.texture];
+        if (!mesh || !texture || track.ends.length < 2) continue;
+        const vao = gl.createVertexArray();
+        gl.bindVertexArray(vao);
+        if (!track.link) {
+          if (!geometry.has(mesh)) {
+            geometry.set(mesh, {
+              positions: upload(gl.ARRAY_BUFFER, new Float32Array(mesh.positions)),
+              uvs: upload(gl.ARRAY_BUFFER, new Float32Array(mesh.uvs)),
+              indices: upload(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(mesh.indices)),
+            });
+          }
+          const buffers = geometry.get(mesh);
+          for (const [slot, size, buffer] of [[0, 3, buffers.positions], [2, 2, buffers.uvs]]) {
+            gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+            gl.vertexAttribPointer(slot, size, gl.FLOAT, false, 0, 0);
+            gl.enableVertexAttribArray(slot);
+          }
+          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers.indices);
+        }
+        const data = Uint8Array.from(atob(track.data), c => c.charCodeAt(0));
+        const buffer = upload(gl.ARRAY_BUFFER, data);
+        for (let i = 3; i < 8; ++i) {
+          gl.enableVertexAttribArray(i);
+          gl.vertexAttribDivisor(i, track.link ? 0 : 1);
+        }
+        tracks.push({ vao, buffer, texture, clip, track, count: mesh.indices.length });
+      }
+    }
+    return tracks;
+  }
 
   function mount(host, scene) {
     if (!scene?.parts?.length || !scene.textures?.length) return null;
@@ -93,7 +183,8 @@ globalThis.OpenSROModel = (() => {
         ['add', [gl.SRC_ALPHA, gl.ONE]], ['add_one', [gl.ONE, gl.ONE]],
         ['mix', [gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA]], ['mul', [gl.DST_COLOR, gl.ZERO]],
       ]);
-      let extentX = 0, extentY = 0;
+      const framing = location('framing');
+      let left = 0, right = 0, extentY = 0;
       const textures = scene.textures.map(() => gl.createTexture());
       const parts = scene.parts.map(part => {
         const vao = gl.createVertexArray();
@@ -106,7 +197,8 @@ globalThis.OpenSROModel = (() => {
         const xyz = part.positions;
         for (let i = 0; i < xyz.length; i += 3) {
           const depth = Math.max(1, 40 - xyz[i + 2]);
-          extentX = Math.max(extentX, Math.abs(xyz[i]) / depth);
+          left = Math.max(left, -xyz[i] / depth);
+          right = Math.max(right, xyz[i] / depth);
           extentY = Math.max(extentY, Math.abs(xyz[i + 1] - 9) / depth);
         }
         [part.positions, part.normals, part.uvs].forEach((values, i) => {
@@ -127,8 +219,37 @@ globalThis.OpenSROModel = (() => {
       });
 
       parts.sort((a, b) => Number(!!a.blend) - Number(!!b.blend));
+      const tracks = particleTracks(gl, scene, textures);
+      const particle = location('particle'), holder = location('holder'), modulation = location('modulation');
+      function drawParticles(elapsed) {
+        gl.enable(gl.BLEND);
+        gl.depthMask(false);
+        for (const { vao, buffer, texture, clip, track, count } of tracks) {
+          const n = track.ends.length - 1;
+          const key = Math.floor(Math.max(0, elapsed) / clip.frame_ms) % n;
+          const first = track.ends[key], size = track.ends[key + 1] - first;
+          if (!size) continue;
+          gl.bindVertexArray(vao);
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+          for (let i = 0; i < 5; ++i) {
+            gl.vertexAttribPointer(i + 3, 4, gl.FLOAT, false, 80, first * 80 + i * 16);
+          }
+          gl.bindTexture(gl.TEXTURE_2D, texture);
+          gl.blendFuncSeparate(gl.SRC_ALPHA, track.add ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA,
+            track.add ? gl.ZERO : gl.ONE, track.add ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
+          gl.uniform1i(particle, track.link ? 3 : track.billboard ? 1 : 2);
+          gl.uniform3f(modulation, track.rgb, track.alpha, clip.seal && track.add ? sealBrightness : 1);
+          for (const matrix of clip.holders) {
+            gl.uniformMatrix4fv(holder, false, matrix);
+            if (track.link) gl.drawArrays(gl.TRIANGLE_STRIP, 0, size);
+            else gl.drawElementsInstanced(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0, size);
+          }
+        }
+        gl.uniform1i(particle, 0);
+      }
+
       let pending = textures.length;
-      const animate = parts.some(p => p.glow) && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const animate = (tracks.length || parts.some(p => p.glow)) && !matchMedia('(prefers-reduced-motion: reduce)').matches;
       const start = performance.now();
       function draw(now) {
         frame = 0;
@@ -141,8 +262,12 @@ globalThis.OpenSROModel = (() => {
           gl.viewport(0, 0, w, h);
         }
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-        const f = zoom * Math.min(1 / Math.tan(Math.PI / 12), 0.96 * w / h / extentX, 0.96 / extentY);
+        const f = zoom * Math.min(1 / Math.tan(Math.PI / 12), 0.96 * w / h / Math.max(left, right), 0.96 / extentY);
         gl.uniform2f(focal, f * h / w, f);
+        // Leave space for sparks beyond an off-centre blade. Keep the
+        // rotation axis stable and the same framing on ordinary outfits.
+        const shift = tracks.length ? Math.max(-.18, Math.min(.18, (left - right) * f * h / w / 2)) : 0;
+        gl.uniform1f(framing, shift * Math.cos(yaw));
         gl.uniform2f(turn, Math.cos(yaw), Math.sin(yaw));
         for (const part of parts) {
           gl.bindVertexArray(part.vao);
@@ -168,6 +293,7 @@ globalThis.OpenSROModel = (() => {
           }
           gl.drawElements(gl.TRIANGLES, part.size, gl.UNSIGNED_INT, 0);
         }
+        if (tracks.length) drawParticles(animate ? now - start : 0);
         gl.depthMask(true);
         gl.disable(gl.BLEND);
         if (animate && canvas.isConnected) refresh();

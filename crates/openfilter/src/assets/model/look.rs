@@ -128,7 +128,7 @@ pub(super) struct Look {
     pub group: &'static str,
     pub paths: Vec<String>,
     pub hide_hair: bool,
-    pub effects: HashMap<String, glow::Row>,
+    pub effects: HashMap<String, glow::Effects>,
 }
 
 impl Look {
@@ -165,18 +165,11 @@ impl Look {
                             .unwrap_or(0)
                             .saturating_add(row["adv_plus"].as_u64().unwrap_or(0))
                             as u8;
-                        if plus != 0 {
-                            let own = row["ref_id"]
-                                .as_u64()
-                                .and_then(|id| lib.catalog.item(id.try_into().ok()?));
-                            if let Some(effect) = table_glow
-                                .get_or_insert_with(|| glow::Table::load(lib))
-                                .as_ref()
-                                .and_then(|g| g.find(item, own, plus))
-                            {
-                                effects.insert(i, effect);
-                            }
-                        }
+                        let own = row["ref_id"]
+                            .as_u64()
+                            .and_then(|id| lib.catalog.item(id.try_into().ok()?));
+                        let table = table_glow.get_or_insert_with(|| glow::Table::load(lib));
+                        effects.insert(i, table.effects(item, own, plus));
                     }
                     if i == 9 {
                         avatars.push(item);

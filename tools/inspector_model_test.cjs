@@ -16,7 +16,7 @@ async function test() {
     assert.ok(await page.evaluate(() => {
       const host = document.createElement('div');
       document.body.append(host);
-      host.style.cssText = "width:176px;height:318px";
+      host.style.cssText = "width:176px;height:318px;background:#101722";
       const tile = document.createElement('canvas');
       tile.width = tile.height = 2;
       const ctx = tile.getContext('2d');
@@ -29,6 +29,24 @@ async function test() {
         glow_period: 2, glow_mul: 1, glow_signed: false,
       };
       if (OpenSROModel.mount(host, {parts: []}) !== null) return false;
+      window.mountSeal = (withEffect, seal = true) => {
+        const record = new Float32Array([
+          3, 0, 0, 0, 0, 3, 0, 0, 0, 0, 3, 0,
+          1, 1, 1, 1, 0, 0, 1, 1,
+        ]);
+        const track = {
+          data: btoa(String.fromCharCode(...new Uint8Array(record.buffer))),
+          ends: [0, 1], texture: 0, rgb: 1, alpha: withEffect ? 1 : 0, add: true, billboard: true,
+        };
+        const clip = {
+          holders: [[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 3, 9, 1, 1]],
+          tracks: [track], frame_ms: 50, seal,
+        };
+        window.cleanup = OpenSROModel.mount(host, {
+          parts: [{ ...part, glow_period: 0 }], textures: [tile.toDataURL().split(',')[1]],
+          particles: [clip],
+        });
+      };
       window.cleanup = OpenSROModel.mount(host, {
         parts: [part], textures: [tile.toDataURL().split(',')[1]],
       });
@@ -48,6 +66,23 @@ async function test() {
     await page.mouse.up();
     assert.notDeepEqual(await canvas.screenshot(), front);
     await page.evaluate(() => { cleanup(); cleanup(); });
+    assert.equal(await canvas.count(), 0);
+    await page.evaluate(() => mountSeal(false));
+    await canvas.press("Home");
+    const base = await canvas.screenshot();
+    await page.evaluate(() => { cleanup(); mountSeal(true); });
+    await canvas.press("Home");
+    const sealed = await canvas.screenshot();
+    assert.notDeepEqual(sealed, base);
+    await canvas.press('ArrowLeft');
+    assert.notDeepEqual(await canvas.screenshot(), sealed);
+    await canvas.press('Home');
+    assert.deepEqual(await canvas.screenshot(), sealed);
+    assert.equal(await canvas.evaluate(c => c.getContext('webgl2').getError()), 0);
+    await page.evaluate(() => { cleanup(); mountSeal(true, false); });
+    await canvas.press('Home');
+    assert.notDeepEqual(await canvas.screenshot(), sealed, 'Enhancement particles retain full brightness');
+    await page.evaluate(() => cleanup());
     assert.equal(await canvas.count(), 0);
     assert.deepEqual(errors, []);
     console.log('Inspector WebGL rotation, keyboard reset, effect and cleanup passed.');

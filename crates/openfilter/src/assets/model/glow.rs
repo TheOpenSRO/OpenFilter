@@ -8,6 +8,23 @@ use std::collections::HashMap;
 pub(super) struct Table {
     types: HashMap<String, u32>,
     rows: HashMap<u32, Vec<Row>>,
+    particles: HashMap<String, Vec<Particle>>,
+}
+
+#[derive(Clone)]
+pub(super) struct Effects {
+    pub glow: Option<Row>,
+    pub particles: Vec<Particle>,
+}
+
+#[derive(Clone)]
+pub(super) struct Particle {
+    pub path: String,
+    pub seal: bool,
+    pub bone: String,
+    pub scale: f32,
+    min: u8,
+    max: u8,
 }
 
 #[derive(Clone)]
@@ -36,19 +53,58 @@ fn floats<const N: usize>(s: &str) -> Option<[f32; N]> {
 }
 
 impl Table {
-    pub fn load(lib: &Library) -> Option<Self> {
-        let types = lib.text("Media", "resinfo/itemoption.txt")?;
-        let rows = lib.text("Media", "resinfo/itemtypenumber.txt")?;
-        if types.len() > 2 << 20 || rows.len() > 1 << 20 {
-            return None;
+    pub fn load(lib: &Library) -> Self {
+        let text = |name: &str| {
+            lib.text("Media", &format!("resinfo/{name}.txt"))
+                .filter(|s| s.len() <= 2 << 20)
+                .unwrap_or_default()
+        };
+        let mut table = Self::read(&text("itemoption"), &text("itemtypenumber"));
+        table.add_particles(&text("itemrare"), true);
+        table.add_particles(&text("itemoptionefp"), false);
+        table
+    }
+
+    fn add_particles(&mut self, text: &str, seal: bool) {
+        for line in text.lines().filter(|s| s.len() <= 1024) {
+            let mut c = line.split('\t').map(str::trim);
+            let (Some(code), Some(path), Some(percent), Some(bone)) =
+                (c.next(), c.next(), c.next(), c.next())
+            else {
+                continue;
+            };
+            let Ok(percent) = percent.parse::<f32>() else {
+                continue;
+            };
+            if !(percent > 0. && percent <= 1000.)
+                || code.is_empty()
+                || bone.is_empty()
+                || !path.to_ascii_lowercase().ends_with(".efp")
+            {
+                continue;
+            }
+            c.next(); // EquipFx attaches at the named bone, without the optional offset.
+            let min = c.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+            let max = c.next().and_then(|s| s.parse().ok()).unwrap_or(255);
+            self.particles
+                .entry(code.to_ascii_uppercase())
+                .or_default()
+                .push(Particle {
+                    path: path.to_lowercase(),
+                    seal,
+                    bone: bone.to_owned(),
+                    scale: percent / 100.,
+                    min,
+                    max,
+                });
         }
-        Some(Self::read(&types, &rows))
     }
 
     fn read(types: &str, rows: &str) -> Self {
         let mut out = Table {
             types: HashMap::new(),
             rows: HashMap::new(),
+            particles: HashMap::new(),
         };
         for (code, kind) in types.lines().filter_map(|line| line.split_once('\t')) {
             if let Ok(id) = kind.trim().parse() {
@@ -70,7 +126,39 @@ impl Table {
             .copied()
     }
 
-    pub fn find(&self, item: &Item, own: Option<&Item>, plus: u8) -> Option<Row> {
+    fn particle_rows(&self, code: &str, org: &str) -> Option<&Vec<Particle>> {
+        self.particles.get(code).or_else(|| self.particles.get(org))
+    }
+
+    pub fn effects(&self, item: &Item, own: Option<&Item>, plus: u8) -> Effects {
+        let rows = self.particle_rows(&item.code, &item.org).or_else(|| {
+            let own = own?;
+            let base = self.particle_rows(&own.code, &own.org)?;
+            Some(
+                self.particles
+                    .get(&item.code.replace("_RARE_SWITCH", "_SWITCH"))
+                    .unwrap_or(base),
+            )
+        });
+        Effects {
+            glow: if plus == 0 {
+                None
+            } else {
+                self.find(item, own, plus)
+            },
+            particles: Self::eligible(rows, plus),
+        }
+    }
+    fn eligible(rows: Option<&Vec<Particle>>, plus: u8) -> Vec<Particle> {
+        rows.into_iter()
+            .flatten()
+            .filter(|p| p.min <= plus && plus <= p.max)
+            .take(12)
+            .cloned()
+            .collect()
+    }
+
+    fn find(&self, item: &Item, own: Option<&Item>, plus: u8) -> Option<Row> {
         let kind = self.kind(item).or_else(|| {
             let base = self.kind(own?)?;
             // Rare switch models may use a plain switch twin's effect.
@@ -135,6 +223,31 @@ impl Row {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seal_layers_survive_at_zero_and_stack_with_enhancements() {
+        let mut table = Table::read("", "");
+        table.add_particles(
+            "blade\ta.efp\t125\ttip\tnone\nBLADE\tb.efp\t90\tbase\tnone",
+            true,
+        );
+        table.add_particles(
+            "BLADE\tc.efp\t100\ttip\tnone\t8\t10\nBLADE\tbad.efp\tNaN\tbase",
+            false,
+        );
+        let rows = table.particle_rows("VARIANT", "BLADE");
+        let base = Table::eligible(rows, 0);
+        assert_eq!(base.len(), 2);
+        assert!(base.iter().all(|p| p.seal));
+        assert!(!Table::eligible(rows, 8)[2].seal);
+        assert_eq!(base[0].scale, 1.25);
+        assert_eq!(base[1].bone, "base");
+        assert_eq!(Table::eligible(rows, 7).len(), 2);
+        assert_eq!(Table::eligible(rows, 8)[2].path, "c.efp");
+        assert_eq!(Table::eligible(rows, 10).len(), 3);
+        assert_eq!(Table::eligible(rows, 11).len(), 2);
+        assert!(table.particle_rows("PLAIN", "").is_none());
+    }
 
     #[test]
     fn option_speed_is_per_second_and_period_in_seconds() {
