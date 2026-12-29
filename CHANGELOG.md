@@ -2,6 +2,10 @@
 
 OpenFilter and OpenSRO have independent version numbers. Each entry links to the changes, compatibility notes and downloads for that version.
 
+## [v0.3.5](https://github.com/TheOpenSRO/OpenFilter/releases/tag/v0.3.5) · 2026-12-29
+
+Adds gifts for new players to the Game server page. [Release notes](docs/release_notes/v0.3.5.md)
+
 ## [v0.3.4](https://github.com/TheOpenSRO/OpenFilter/releases/tag/v0.3.4) · 2026-12-28
 
 Connects to a game server on the same machine through a Unix socket. [Release notes](docs/release_notes/v0.3.4.md)

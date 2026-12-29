@@ -12,7 +12,8 @@ async function check(browser) {
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
   const defaults = { macro: 1, chest: 2, server_menu: 3, quests: 4, letters: 5 };
-  const settings = { stack_sizes: {}, durability_enabled: true, weather_enabled: true, minimap_buttons: defaults, seasonal_decorations: [], exp_rate: 2, hwan_gain_factor: 1 };
+  const settings = { stack_sizes: {}, durability_enabled: true, weather_enabled: true, minimap_buttons: defaults, seasonal_decorations: [], exp_rate: 2, hwan_gain_factor: 1,
+    new_player_gifts: true, new_account_silk: 500, new_character_gold: 0, new_character_items: ['ITEM_A:20', 'ITEM_B:1'] };
   const patches = [];
   let role = 'admin';
   await page.route('**/*', async (route) => {
@@ -77,6 +78,38 @@ async function check(browser) {
   await open('Enable wear');
   await submit();
   assert.deepEqual(patches.pop(), { durability_enabled: true });
+  const gifts = server.locator('.settings-group').filter({ hasText: 'Gifts for new players' });
+  assert.match(await gifts.innerText(), /On ·[\s\S]*Silk[\s\S]*500[\s\S]*ITEM_A[\s\S]*20/);
+  assert.doesNotMatch(await gifts.innerText(), /Gold\s/);
+  await open('Change gifts');
+  const giftItems = dialog.locator('textarea');
+  assert.equal(await giftItems.inputValue(), 'ITEM_A:20\nITEM_B:1');
+  await dialog.locator('input[type=number]').last().fill('1000000');
+  for (const wrong of ['ITEM_A:x', 'ITEM_A:0', 'ITEM A 5']) {
+    await giftItems.fill(wrong);
+    await page.locator('#ask-ok').click();
+    await page.locator('#ask-error').filter({ hasText: wrong }).waitFor();
+  }
+  assert.equal(patches.length, 0);
+  await giftItems.fill('item_a: 25000\nITEM_B 5\n\nITEM_C');
+  await submit();
+  assert.deepEqual(patches.pop(), { new_account_silk: 500, new_character_gold: 1000000, new_character_items: ['ITEM_A:25000', 'ITEM_B:5', 'ITEM_C:1'] });
+  await gifts.getByText('25,000', { exact: true }).waitFor();
+  await open('Stop gifts');
+  settings.new_account_silk = 7;
+  await page.locator('#ask-ok').click();
+  await page.locator('#ask-error').filter({ hasText: /changed/ }).waitFor();
+  assert.equal(patches.length, 0);
+  settings.new_account_silk = 500;
+  await submit();
+  assert.deepEqual(patches.pop(), { new_player_gifts: false });
+  await gifts.getByText(/^Off ·/).waitFor();
+  await open('Give gifts');
+  await submit();
+  assert.deepEqual(patches.pop(), { new_player_gifts: true });
+  await gifts.getByText('Reset', { exact: true }).click();
+  await submit();
+  assert.deepEqual(patches.pop(), { new_player_gifts: null, new_account_silk: null, new_character_gold: null, new_character_items: null });
   await open('Turn off');
   await submit();
   assert.deepEqual(patches.pop(), { weather_enabled: false });
@@ -144,15 +177,16 @@ async function check(browser) {
   await page.reload();
   await server.locator('.minimap-grid').waitFor();
   assert.equal(await server.locator('.minimap-grid button').count(), 0);
-  assert.equal(await server.getByRole('button', { name: /^(Set limit|Enable wear|Disable wear|Change|Turn on|Turn off|Arrange|Reset)$/ }).count(), 0);
+  assert.equal(await server.getByRole('button', { name: /^(Set limit|Change gifts|Stop gifts|Give gifts|Enable wear|Disable wear|Change|Turn on|Turn off|Arrange|Reset)$/ }).count(), 0);
   delete settings.minimap_buttons;
   delete settings.durability_enabled;
   delete settings.weather_enabled;
   delete settings.stack_sizes;
+  for (const name of ['new_player_gifts', 'new_account_silk', 'new_character_gold', 'new_character_items']) delete settings[name];
   delete settings.seasonal_decorations;
   await page.reload();
   await server.getByRole('heading', { name: 'Rules', exact: true }).waitFor();
-  assert.doesNotMatch(await server.innerText(), /Stack sizes|Seasonal decorations|Minimap buttons|Durability|Weather/);
+  assert.doesNotMatch(await server.innerText(), /Stack sizes|Gifts for new players|Seasonal decorations|Minimap buttons|Durability|Weather/);
   await page.goto('https://panel.invalid/#/rankings');
   const tracker = page.locator('#rankings');
   await tracker.getByText('Recent unique deaths').waitFor();

@@ -377,6 +377,12 @@ can be changed independently. Send `null` for a field to reset it.
   `{"stack_sizes":null}` to reset all categories. See OpenSRO
   `docs/CONTROL_API.md` and `server/internal/settings/stacks.go` for the
   supported keys and the item classification.
+- `new_player_gifts` (`true` or `false`), `new_account_silk`, `new_character_gold` and
+  `new_character_items` are what new players start with, on OpenSRO servers that
+  offer them (v0.1.890). The items are a list of `CODE_NAME:count`, for example
+  `{"new_player_gifts":true,"new_account_silk":500,"new_character_items":["ITEM_NAME:20"]}`.
+  The server refuses an item it does not have. The amounts stay while the switch is off. See
+  OpenSRO `docs/CONTROL_API.md` and `server/internal/settings/gifts.go`.
 - `minimap_buttons` replaces all five positions. Use distinct integers
   from 1 through 12. The default layout is
   `{"macro":1,"chest":2,"server_menu":3,"quests":4,"letters":5}`.

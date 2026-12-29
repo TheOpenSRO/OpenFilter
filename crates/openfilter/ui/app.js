@@ -877,6 +877,87 @@ function stackGroup(se) {
   return group;
 }
 
+// What new players start with (OpenSRO internal/settings/gifts.go): the
+// switch, and the amounts, which stay while it is off. An item is
+// "CODE_NAME:count".
+const GIFTS = ['new_player_gifts', 'new_account_silk', 'new_character_gold', 'new_character_items'];
+
+function giftItems(text) {
+  return text.split(/[\n,]+/).map((line) => line.trim()).filter((line) => line).map((line) => {
+    const parts = line.split(/[\s:]+/).filter((part) => part);
+    const count = parts.length > 1 ? Number(parts[1]) : 1;
+    if (parts.length > 2 || !Number.isInteger(count) || count < 1) {
+      throw new Error('"' + line + '" is not an item and a count, like ITEM_NAME:5.');
+    }
+    return parts[0].toUpperCase() + ':' + count;
+  });
+}
+
+function giftAmount(text, what) {
+  const value = text === '' ? 0 : Number(text);
+  if (!Number.isInteger(value) || value < 0) throw new Error(what + ' is not a whole number.');
+  return value;
+}
+
+function giftsGroup(se) {
+  const now = se.settings;
+  const on = now.new_player_gifts;
+  const items = now.new_character_items || [];
+  const same = (a, b) => GIFTS.every((name) => JSON.stringify(a[name]) === JSON.stringify(b[name]));
+  const save = async (body, done) => {
+    const latest = (await api('/server/settings')).settings;
+    if (!same(latest, now)) throw new Error('The gifts changed. Cancel and reopen this to see them as they are.');
+    await api('/server/settings', { method: 'PATCH', body: body });
+    toast(done);
+  };
+  const group = worldGroup({ settings: now, overrides: [] }, 'new_player_gifts', 'Gifts for new players', (buttons) => {
+    if ((se.overrides || []).some((name) => GIFTS.includes(name))) {
+      buttons.appendChild(button('Reset', () => confirmThen('Reset the gifts for new players?',
+        'This restores the switch and the amounts the server started with.', 'Reset',
+        () => save(Object.fromEntries(GIFTS.map((name) => [name, null])), 'Reset to the server setting.')), 'small'));
+    }
+    buttons.appendChild(button('Change gifts', () => ask({
+      title: 'Gifts for new players', ok: 'Save',
+      text: 'They count for the next account and the next character. Nobody who already has one gets anything.',
+      fields: [
+        { name: 'silk', label: 'Silk for a new account', type: 'number', value: String(now.new_account_silk), hint: '0 for none.' },
+        { name: 'gold', label: 'Gold for a new character', type: 'number', value: String(now.new_character_gold), hint: '0 for the server’s own start.' },
+        { name: 'items', label: 'Items in a new character’s bag', value: items.join('\n'), lines: 8,
+          hint: 'One a line: an item’s code name or id, a colon and how many. More than one stack takes several slots.' },
+      ],
+      run: (v) => save({
+        new_account_silk: giftAmount(v.silk, 'The silk'),
+        new_character_gold: giftAmount(v.gold, 'The gold'),
+        new_character_items: giftItems(v.items),
+      }, 'Saved.'),
+    }), 'small'));
+    const action = on ? 'Stop gifts' : 'Give gifts';
+    buttons.appendChild(button(action, () => ask({
+      title: action + '?', ok: action,
+      text: on ? 'New accounts and characters start with nothing extra. The amounts are kept for later.'
+        : 'Every new account and character gets the amounts shown here from now on.',
+      run: () => save({ new_player_gifts: !on }, 'Saved.'),
+    }), 'small'));
+  });
+  group.appendChild(el('p', on ? 'On · Every new account gets the silk, every new character the gold and the items.'
+    : 'Off · New players start with nothing extra.'));
+  const rows = [
+    { what: 'Silk', who: 'account', count: now.new_account_silk },
+    { what: 'Gold', who: 'character', count: now.new_character_gold },
+  ].filter((r) => r.count).concat(items.map((entry) => {
+    const [item, count] = entry.split(':');
+    return { what: item, who: 'character', count: Number(count) };
+  }));
+  if (rows.length) {
+    group.appendChild(grid('new-player-gifts', [
+      { label: 'Gift', get: (r) => r.what },
+      { label: 'For each new', get: (r) => r.who },
+      { label: 'Amount', get: (r) => r.count, show: (r) => num(r.count) },
+    ], rows, {}));
+  } else group.appendChild(el('p', 'No amounts are set.', 'dim'));
+  return group;
+}
+
 function durabilityGroup(se) {
   const enabled = se.settings.durability_enabled;
   const action = enabled ? 'Disable wear' : 'Enable wear';
@@ -2785,6 +2866,7 @@ const pages = {
 
     if (se.settings.stack_sizes) box.appendChild(stackGroup(se));
     if ('durability_enabled' in se.settings) box.appendChild(durabilityGroup(se));
+    if ('new_player_gifts' in se.settings) box.appendChild(giftsGroup(se));
     if ('weather_enabled' in se.settings) box.appendChild(weatherGroup(se));
     const world = el('div', null, 'world-settings');
     if (Array.isArray(se.settings.seasonal_decorations)) world.appendChild(seasonGroup(se));
@@ -2799,7 +2881,7 @@ const pages = {
     const changed = se.overrides || [];
     const fields = Object.keys(se.settings).filter((name) => [
       'control_enabled_routes', 'control_disabled_routes', 'rules',
-      'weather_enabled', 'seasonal_decorations', 'minimap_buttons', 'stack_sizes', 'durability_enabled',
+      'weather_enabled', 'seasonal_decorations', 'minimap_buttons', 'stack_sizes', 'durability_enabled', ...GIFTS,
     ].indexOf(name) < 0).map((name) => ({ name: name, value: se.settings[name], changed: changed.indexOf(name) >= 0 }));
     rules.appendChild(grid('server-rules', [
       { label: 'Rule', get: (r) => ruleLabel(r.name), title: (r) => r.name },

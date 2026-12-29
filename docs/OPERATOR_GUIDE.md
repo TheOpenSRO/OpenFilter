@@ -383,6 +383,12 @@ When OpenSRO offers these settings, admins can also change the following.
   Equipment and unique items stay separate. Lowering a limit preserves
   larger stacks already held and prevents adding to them. This requires
   an OpenSRO server that offers `stack_sizes`.
+- **Gifts for new players** gives every new account silk, and every new
+  character gold and items in its bag. **Give gifts** and **Stop gifts** switch
+  it; **Change gifts** sets the amounts, which are kept while it is off. Items
+  are one a line, a code name, a colon and how many. Accounts and
+  characters that already exist get nothing. This requires an OpenSRO server
+  that offers `new_player_gifts` (v0.1.890).
 - **Weather** lets rain and snow come and go by region. Turn it off for
   clear skies.
 - **Seasonal decorations** lets you change Christmas, Halloween, Summer

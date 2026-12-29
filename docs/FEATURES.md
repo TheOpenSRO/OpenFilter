@@ -64,6 +64,7 @@ do, not how; nothing here was taken from their code.
 | Inventory size, starting silk, GM accounts, inspection mode, PK, free teleport | SERVER | |
 | Any other `OPENSRO_*` setting | SERVER | `[server.env]` |
 | Changing these without a restart | BUILT | the panel's Game server page and `/api/v1/server/settings`, passed on to OpenSRO's control API (`[control]`); the server applies a change at once |
+| Gifts for new players | BUILT | Game server → Gifts for new players: silk for a new account, gold and items for a new character, with a switch. The server checks the items. |
 | Stack limits by category | BUILT | Game server → Stack sizes sets or clears one category at a time. Unchanged categories retain the server's per-item limits. |
 | Equipment durability | BUILT | Game server → Durability controls combat wear and new reinforcement flaws when OpenSRO offers `durability_enabled` (OpenSRO `docs/CONTROL_API.md`). |
 | Operator world and dungeon maps with floor selection, pan, zoom, follow and filters | BUILT | Optional local `[assets]` PK2/PK3 folder. Players use OpenSRO round 927 local positions. Mob display is off by default and needs the separate `monsters.read` capability. |
