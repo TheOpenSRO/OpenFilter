@@ -28,7 +28,7 @@ use tokio::time::{sleep, timeout};
 use crate::hub::{lock, Hub, SessionShared, BY_MAINTENANCE};
 use crate::listener::{ListenerConfig, Mode};
 use crate::proxyproto;
-use crate::upstream::Upstream;
+use crate::upstream::{ServerSide, Upstream};
 
 /// How much is read from a socket at once.
 const READ_CHUNK: usize = 16 * 1024;
@@ -106,10 +106,11 @@ async fn write_all<S: AsyncWrite + Unpin>(
 
 async fn connect(
     cfg: &ListenerConfig,
+    server: &ServerSide,
     client_peer: SocketAddr,
     client_local: SocketAddr,
 ) -> io::Result<Upstream> {
-    let mut upstream = timeout(cfg.connect_timeout, Upstream::connect(&cfg.upstream))
+    let mut upstream = timeout(cfg.connect_timeout, server.connect(&cfg.upstream))
         .await
         .map_err(|_| {
             io::Error::new(
@@ -146,14 +147,15 @@ async fn linger(mut client: TcpStream) {
 pub(crate) async fn run(
     hub: &Arc<Hub>,
     cfg: &ListenerConfig,
+    server: &ServerSide,
     client: TcpStream,
     shared: &Arc<SessionShared>,
     shutdown: watch::Receiver<bool>,
 ) -> Close {
     let _ = client.set_nodelay(true);
     let close = match cfg.mode {
-        Mode::Opensro => framed(hub, cfg, client, shared, shutdown).await,
-        Mode::Opaque => opaque(hub, cfg, client, shared, shutdown).await,
+        Mode::Opensro => framed(hub, cfg, server, client, shared, shutdown).await,
+        Mode::Opaque => opaque(hub, cfg, server, client, shared, shutdown).await,
     };
     // A kick that came from a ban or from maintenance is reported as that.
     if close == Close::Kicked {
@@ -182,6 +184,7 @@ async fn stopped(shutdown: &mut watch::Receiver<bool>) {
 struct Framed<'a> {
     hub: &'a Arc<Hub>,
     cfg: &'a ListenerConfig,
+    server: &'a ServerSide,
     shared: &'a Arc<SessionShared>,
     guard: SessionGuard,
     policy_generation: u64,
@@ -351,7 +354,7 @@ impl Framed<'_> {
         // What was let through before a refusal still goes to the server.
         if !to_server.is_empty() {
             if self.upstream.is_none() {
-                match connect(self.cfg, self.shared.peer, self.client_local).await {
+                match connect(self.cfg, self.server, self.shared.peer, self.client_local).await {
                     Ok(stream) => self.upstream = Some(stream),
                     Err(e) => {
                         self.hub
@@ -471,6 +474,7 @@ impl Framed<'_> {
 async fn framed(
     hub: &Arc<Hub>,
     cfg: &ListenerConfig,
+    server: &ServerSide,
     mut client: TcpStream,
     shared: &Arc<SessionShared>,
     mut shutdown: watch::Receiver<bool>,
@@ -482,6 +486,7 @@ async fn framed(
     let mut state = Framed {
         hub,
         cfg,
+        server,
         shared,
         guard: SessionGuard::new(
             shared.id,
@@ -550,6 +555,7 @@ async fn framed(
 async fn opaque(
     hub: &Arc<Hub>,
     cfg: &ListenerConfig,
+    server: &ServerSide,
     mut client: TcpStream,
     shared: &Arc<SessionShared>,
     mut shutdown: watch::Receiver<bool>,
@@ -558,7 +564,7 @@ async fn opaque(
         Ok(addr) => addr,
         Err(_) => return Close::ClientError,
     };
-    let mut upstream = match connect(cfg, shared.peer, client_local).await {
+    let mut upstream = match connect(cfg, server, shared.peer, client_local).await {
         Ok(stream) => stream,
         Err(e) => {
             hub.stats.upstream_failures.fetch_add(1, Ordering::Relaxed);

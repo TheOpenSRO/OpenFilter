@@ -926,14 +926,14 @@ mod tests {
         let ban = json!({"type": "banned", "ban": {"target": "203.0.113.7", "reason": "flood",
             "by": "owner", "created_unix": 100, "expires_unix": 700}});
         assert_eq!(sentence(&ban), "203.0.113.7 banned by owner for 10m: flood");
-        let ban = json!({"type": "account_banned", "ban": {"account": "Pain", "reason": "",
+        let ban = json!({"type": "account_banned", "ban": {"account": "alice", "reason": "",
             "by": "owner", "created_unix": 100, "expires_unix": null}});
-        assert_eq!(sentence(&ban), "Account Pain banned by owner until lifted");
-        let violation = json!({"type": "violation", "username": "Pain", "ip": "198.51.100.4",
+        assert_eq!(sentence(&ban), "Account alice banned by owner until lifted");
+        let violation = json!({"type": "violation", "username": "alice", "ip": "198.51.100.4",
             "opcode": 0x7060, "reason": "opcode_rate", "inspector": null, "action": "drop"});
         assert_eq!(
             sentence(&violation),
-            "Pain sent 0x7060 (party create): opcode rate, dropped"
+            "alice sent 0x7060 (party create): opcode rate, dropped"
         );
         let gm = json!({"type": "gm_command", "username": "GM_One", "character": "Admin",
             "line": "/gold 999\n@everyone", "refused": "gm_command"});
@@ -1105,7 +1105,7 @@ mod tests {
             Event::Login {
                 session: 8,
                 ip: "198.51.100.4".parse().unwrap(),
-                username: Some("Pain".into()),
+                username: Some("alice".into()),
                 device: None,
             },
         ))

@@ -276,6 +276,7 @@ through OpenSRO's UI hook (`docs/OPENSRO_INTEGRATION.md`, section 8):
 | Instant changes to a character: title level and custom title, murder record, clearing a murderer or an assaulter, berserk orbs, ending one buff or all | BUILT | OpenSRO round 944 (v0.1.709, `PATCH /v1/characters/{name}`); the character page's **Change…** and its Buffs table. Buffs and the PvP state only for a character in the world |
 | Instant changes to a character: reload, damage | NEEDS OPENSRO | hook: more fields on `PATCH /v1/characters/{name}` |
 | Monsters spawned near players or at a position | NEEDS OPENSRO | hook: a spawn route |
+| Many players over a few connections to the server | BUILT | `shared_links` on a listener whose server is behind a Unix socket; the protocol is in OpenSRO's `docs/protocol/proxy_link.md` (v0.1.894). Off by default |
 
 ## What is deliberately different
 - **Open.** No licence server, no connection cap by subscription, no packed

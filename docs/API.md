@@ -93,7 +93,7 @@ No route sets CORS headers, so a page from another origin cannot read answers.
     "answered": 12, "logins": 9, "login_failures": 3, "login_refusals": 1,
     "upstream_failures": 0
   },
-  "listeners": [{"name": "game", "bind": "0.0.0.0:15779", "upstream": "127.0.0.1:15778", "mode": "opensro", "proxy_header": false}],
+  "listeners": [{"name": "game", "bind": "0.0.0.0:15779", "upstream": "127.0.0.1:15778", "mode": "opensro", "proxy_header": false, "shared_links": 0}],
   "bans": 1,
   "account_bans": 0,
   "maintenance": null,
@@ -107,7 +107,7 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 ```json
 {"sessions": [{
   "id": 17, "listener": "game", "ip": "198.51.100.4", "port": 51234,
-  "opened_unix": 1797297000, "authenticated": true, "username": "Pain", "character": "Nagato", "device": "a0b1c2d3e4f5", "bot": null,
+  "opened_unix": 1797297000, "authenticated": true, "username": "alice", "character": "Aster", "device": "a0b1c2d3e4f5", "bot": null,
   "client_frames": 420, "client_bytes": 9000,
   "server_frames": 800, "server_bytes": 64000, "violations": 0
 }]}
@@ -137,14 +137,14 @@ covers are ended. Answers `201` with `{"ban": {...}}`.
 ### `POST /account-bans`
 
 ```json
-{"account": "Pain", "reason": "botting", "duration_secs": 86400}
+{"account": "alice", "reason": "botting", "duration_secs": 86400}
 ```
 
 `account` is the account's name, 1 to 64 characters, matched without regard to
 case. `duration_secs` is optional; without it the ban holds until lifted.
 Connections logged in as the account are ended, and its next login is refused
 before it reaches the server: the player is shown the reason and when the ban
-ends. Answers `201` with `{"ban": {"account": "Pain", "reason": "botting",
+ends. Answers `201` with `{"ban": {"account": "alice", "reason": "botting",
 "by": "owner", "created_unix": ..., "expires_unix": ...}}`.
 
 The filter knows an account only by the name in its login; it does not check
@@ -156,11 +156,11 @@ without passing the filter.
 ### `GET /accounts`
 
 ```json
-{"accounts": [{"account": "Pain", "sessions": [17, 21], "addresses": ["198.51.100.4"]}]}
+{"accounts": [{"account": "alice", "sessions": [17, 21], "addresses": ["198.51.100.4"]}]}
 ```
 
 One entry per account, names matched without regard to case, in name order.
-`DELETE /accounts/Pain/sessions` ends those connections and answers
+`DELETE /accounts/alice/sessions` ends those connections and answers
 `{"kicked": 2}`, or `404` when the account is not logged in.
 
 ### `GET /accounts/{name}`
@@ -169,8 +169,8 @@ Everything the filter holds about one account, the name matched without
 regard to case:
 
 ``json
-{"account": "Pain", "online": true, "record": {...}, "alts": [...], "sessions": [],
- "characters": ["Nagato"], "addresses": ["198.51.100.4"], "devices": ["a0b1c2d3e4f5"],
+{"account": "alice", "online": true, "record": {...}, "alts": [...], "sessions": [],
+ "characters": ["Aster"], "addresses": ["198.51.100.4"], "devices": ["a0b1c2d3e4f5"],
  "ban": null, "mutes": [], "events": [], "chat": []}
 ``
 
@@ -197,8 +197,8 @@ changed and as the filter stops.
 
 ```json
 {"remember_days": 180, "total": 1843, "records": [
-  {"account": "Pain", "first_unix": 1797200000, "last_unix": 1797297565, "logins": 480,
-   "characters": ["Nagato", "Yahiko"], "matched": "address", "value": "198.51.100.4"}]}
+  {"account": "alice", "first_unix": 1797200000, "last_unix": 1797297565, "logins": 480,
+   "characters": ["Aster", "Birch"], "matched": "address", "value": "198.51.100.4"}]}
 ```
 
 `q` finds accounts whose name or a character's holds it (without regard to
@@ -220,7 +220,7 @@ at the same time (OPEN: whether to compare times as well).
 
 ```json
 {"lines": [{"seq": 12, "unix": 1797297565, "session": 17, "ip": "198.51.100.4",
-  "account": "Pain", "character": "Nagato", "channel": "all", "target": "",
+  "account": "alice", "character": "Aster", "channel": "all", "target": "",
   "text": "hello world", "refused": null}],
  "logging": {"public": true, "private": false}}
 ```
@@ -238,14 +238,14 @@ text is cut at 512 characters. The last 5,000 lines are kept in memory; with
 ### `POST /mutes`
 
 ```json
-{"kind": "character", "name": "Nagato", "reason": "spam", "duration_secs": 3600}
+{"kind": "character", "name": "Aster", "reason": "spam", "duration_secs": 3600}
 ```
 
 `kind` is `character` or `account` (every character of the account).
 `duration_secs` is optional; without it the mute holds until lifted. Chat from
 a muted account or character is dropped by the filter: it stays connected and
 is told nothing. Answers `201` with `{"mute": {...}}`. Mutes are kept in
-`mutes.json` in the state folder. `DELETE /mutes?kind=character&name=Nagato`
+`mutes.json` in the state folder. `DELETE /mutes?kind=character&name=Aster`
 lifts one.
 
 The filter learns a character's name when it enters the world; a character
@@ -742,7 +742,7 @@ necessarily who is worst.
 ```json
 {"events": [
   {"seq": 41, "unix": 1797297565, "type": "violation", "session": 17, "ip": "198.51.100.4",
-   "username": "Pain", "opcode": 28705, "reason": "opcode_rate", "inspector": null, "action": "drop"},
+   "username": "alice", "opcode": 28705, "reason": "opcode_rate", "inspector": null, "action": "drop"},
   {"seq": 42, "unix": 1797297570, "type": "banned",
    "ban": {"target": "198.51.100.4", "reason": "strikes", "by": "auto", "created_unix": 1797297570, "expires_unix": 1797298170}}
 ]}
@@ -818,7 +818,7 @@ and when the day turns. Readers may search it.
 ```json
 {"days": 90, "next": "2026-12-14:120", "events": [
   {"seq": 980, "unix": 1797310000, "type": "game", "kind": "stall_sold", "code": "stall",
-   "seller": {"character": "Mule_A", "account": "mule"}, "buyer": {"character": "Nagato"},
+   "seller": {"character": "Mule_A", "account": "mule"}, "buyer": {"character": "Aster"},
    "item": {"id": 3812, "code": "ITEM_X", "plus": 7, "count": 1}, "price": 48000000}]}
 ```
 

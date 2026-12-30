@@ -69,6 +69,13 @@ Two things follow from where it sits:
    `proxy_header = true`. On macOS, local TCP gave out at about 200,000 small
    messages a second (measured); the socket carried 300,000 without a delay.
 
+   With thousands of players, add `shared_links = 4` (OpenSRO v0.1.894 or
+   later): all players then share four connections to the server, which costs
+   both programs less. A slow player holds up nobody else, but if one of the
+   connections breaks, every player on it is disconnected. An older server
+   does not know them; the filter says so in its log and opens a connection
+   for each player, as without the setting.
+
 4. **Check, then run.**
 
    ```sh

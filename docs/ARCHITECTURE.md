@@ -126,6 +126,16 @@ passes an operator's request on to OpenSRO's control API (`control` in the
 `openfilter` crate) and keeps no copy of what the server holds (BUILT). The
 filter still writes nothing into a game stream.
 
+## Shared links to the server
+
+With `shared_links` on a listener whose server is behind a Unix socket, the
+filter keeps that many connections to the server and carries every player's
+stream over one of them (BUILT, off by default; `link.rs`). The protocol is
+OpenSRO's, `docs/protocol/proxy_link.md` in its repository. Each player has a
+window of 256 KB in each direction, so a slow client stops only its own stream.
+Bytes are forwarded exactly as read; only the wrapping between the filter and
+the server differs, and the server's end takes it off again.
+
 ## The server sees the filter's address
 
 Behind any proxy, the server sees the proxy's address for every player. The

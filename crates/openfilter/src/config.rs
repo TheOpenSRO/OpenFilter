@@ -155,6 +155,10 @@ pub struct ListenerSection {
     /// Send a PROXY protocol v2 header to the server.
     #[serde(default)]
     pub proxy_header: bool,
+    /// How many shared links carry the players to a `unix:` server; 0 gives
+    /// each player a connection of its own.
+    #[serde(default)]
+    pub shared_links: usize,
     /// Seconds connecting to the server may take.
     #[serde(default = "default_connect_timeout")]
     pub connect_timeout_secs: u64,
@@ -1119,6 +1123,18 @@ impl Config {
                     return err(format!("[[listener]] {}: upstream {path:?}: {why}", l.name));
                 }
             }
+            if l.shared_links > 0 && socket.is_none() {
+                return err(format!(
+                    "[[listener]] {}: shared_links needs a Unix socket as upstream",
+                    l.name
+                ));
+            }
+            if l.shared_links > 64 {
+                return err(format!(
+                    "[[listener]] {}: shared_links is at most 64",
+                    l.name
+                ));
+            }
             let port_ok = l
                 .upstream
                 .rsplit_once(':')
@@ -1142,6 +1158,7 @@ impl Config {
                     upstream: l.upstream.clone(),
                     mode: l.mode,
                     proxy_header: l.proxy_header,
+                    shared_links: l.shared_links,
                     connect_timeout: Duration::from_secs(l.connect_timeout_secs),
                     write_timeout: Duration::from_secs(l.write_timeout_secs),
                 },
@@ -1836,6 +1853,14 @@ strikes = 0
         );
         for (text, why) in [
             (listener("unix:/run/g.sock", false), "proxy_header = true"),
+            (
+                listener("127.0.0.1:2", true) + "\nshared_links = 4",
+                "needs a Unix socket",
+            ),
+            (
+                listener("unix:/run/g.sock", true) + "\nshared_links = 65",
+                "at most 64",
+            ),
             (listener("unix:g.sock", true), "absolute path"),
             (
                 listener(&format!("unix:/{}", "x".repeat(103)), true),

@@ -357,7 +357,7 @@ login_failure_tolerance = 5
 login_failure_block_min = 15
 inventory_size = 96
 starting_silk = 100
-gm_accounts = ["Pain", "Konan"]
+gm_accounts = ["alice", "bob"]
 inspection = false
 player_killing = true
 teleport_free = true
@@ -372,7 +372,7 @@ OPENSRO_LOGIN_COPYRIGHT = "(c) My Server"
             ("OPENSRO_DROP_ITEM_RATIO", "300"),
             ("OPENSRO_EXP_RATIO", "2500"),
             ("OPENSRO_EXP_RATIO_PARTY", "200"),
-            ("OPENSRO_GM_ACCOUNTS", "Pain,Konan"),
+            ("OPENSRO_GM_ACCOUNTS", "alice,bob"),
             ("OPENSRO_INSPECTION", "false"),
             ("OPENSRO_INVENTORY_SIZE", "96"),
             ("OPENSRO_LOGIN_COPYRIGHT", "(c) My Server"),

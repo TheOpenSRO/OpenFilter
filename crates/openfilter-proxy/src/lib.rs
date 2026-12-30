@@ -14,6 +14,8 @@
 
 mod history;
 mod hub;
+#[cfg(unix)]
+mod link;
 mod listener;
 pub mod proxyproto;
 mod session;

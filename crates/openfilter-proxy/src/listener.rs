@@ -9,6 +9,7 @@ use tokio::sync::watch;
 
 use crate::hub::Hub;
 use crate::session;
+use crate::upstream::ServerSide;
 
 /// How a listener treats the bytes it carries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +35,10 @@ pub struct ListenerConfig {
     /// Send a PROXY protocol v2 header to the server on each connection
     /// ([`crate::proxyproto`]). Only for a server that reads it.
     pub proxy_header: bool,
+    /// How many shared links carry the players to a `unix:` server; 0 gives
+    /// each player a connection of its own. A server that knows no links gets
+    /// those too.
+    pub shared_links: usize,
     /// How long connecting to the server may take.
     pub connect_timeout: Duration,
     /// How long one write to either side may block before the connection is
@@ -49,6 +54,7 @@ pub async fn serve(
     listener: TcpListener,
     mut shutdown: watch::Receiver<bool>,
 ) {
+    let links = Arc::new(ServerSide::new(&cfg));
     let cfg = Arc::new(cfg);
     let mut sessions = tokio::task::JoinSet::new();
     tracing::info!(
@@ -77,9 +83,10 @@ pub async fn serve(
                 };
                 let hub = Arc::clone(&hub);
                 let cfg = Arc::clone(&cfg);
+                let links = Arc::clone(&links);
                 let shutdown = shutdown.clone();
                 sessions.spawn(async move {
-                    let reason = session::run(&hub, &cfg, stream, &shared, shutdown).await;
+                    let reason = session::run(&hub, &cfg, &links, stream, &shared, shutdown).await;
                     hub.release(&shared, reason.as_str());
                 });
             }

@@ -31,6 +31,9 @@ upstream = "127.0.0.1:15778"
 #                       # player's address. Turn it on together with the
 #                       # server's -proxy-trusted=<the filter's address>:
 #                       # either one alone locks every player out.
+# shared_links = 4      # carry all players over this many connections to the
+#                       # server, not one for each. Only with a Unix socket;
+#                       # OpenSRO v0.1.894. 0, the default, is one for each.
 # connect_timeout_secs = 5
 # write_timeout_secs = 10
 

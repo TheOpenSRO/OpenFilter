@@ -30,50 +30,86 @@ pub(crate) enum Upstream {
     Tcp(TcpStream),
     #[cfg(unix)]
     Unix(UnixStream),
+    /// A player's stream on a shared link ([`crate::link`]).
+    #[cfg(unix)]
+    Link(crate::link::LinkStream),
+}
+
+/// How a listener reaches its server.
+pub(crate) struct ServerSide {
+    #[cfg(unix)]
+    links: Option<crate::link::Links>,
+}
+
+impl ServerSide {
+    #[cfg(unix)]
+    pub(crate) fn new(cfg: &crate::ListenerConfig) -> Self {
+        let path = cfg.upstream.strip_prefix(UNIX_PREFIX);
+        Self {
+            links: path
+                .filter(|_| cfg.shared_links > 0)
+                .map(|path| crate::link::Links::new(path, cfg.shared_links)),
+        }
+    }
+
+    #[cfg(not(unix))]
+    pub(crate) fn new(_: &crate::ListenerConfig) -> Self {
+        Self {}
+    }
+
+    /// One player's connection to the server.
+    pub(crate) async fn connect(&self, upstream: &str) -> io::Result<Upstream> {
+        #[cfg(unix)]
+        if let Some(links) = &self.links {
+            if let Some(stream) = links.open().await? {
+                return Ok(Upstream::Link(stream));
+            }
+        }
+        Upstream::connect(upstream).await
+    }
 }
 
 impl Upstream {
-    pub(crate) async fn connect(upstream: &str) -> io::Result<Self> {
+    async fn connect(upstream: &str) -> io::Result<Self> {
         if let Some(path) = upstream.strip_prefix(UNIX_PREFIX) {
-            return Self::connect_unix(path).await;
+            #[cfg(unix)]
+            return Ok(Self::Unix(connect_unix(path).await?));
+            #[cfg(not(unix))]
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!("this system has no Unix sockets: {path}"),
+            ));
         }
         let stream = TcpStream::connect(upstream).await?;
         stream.set_nodelay(true)?;
         Ok(Self::Tcp(stream))
     }
+}
 
-    #[cfg(unix)]
-    async fn connect_unix(path: &str) -> io::Result<Self> {
-        let mut tries = 0;
-        let stream = loop {
-            match UnixStream::connect(path).await {
-                Ok(stream) => break stream,
-                Err(e)
-                    if tries < RETRIES
-                        && matches!(
-                            e.kind(),
-                            io::ErrorKind::ConnectionRefused | io::ErrorKind::WouldBlock
-                        ) =>
-                {
-                    tries += 1;
-                    tokio::time::sleep(RETRY_AFTER).await;
-                }
-                Err(e) => return Err(e),
+/// Connects to the server's Unix socket.
+#[cfg(unix)]
+pub(crate) async fn connect_unix(path: &str) -> io::Result<UnixStream> {
+    let mut tries = 0;
+    let stream = loop {
+        match UnixStream::connect(path).await {
+            Ok(stream) => break stream,
+            Err(e)
+                if tries < RETRIES
+                    && matches!(
+                        e.kind(),
+                        io::ErrorKind::ConnectionRefused | io::ErrorKind::WouldBlock
+                    ) =>
+            {
+                tries += 1;
+                tokio::time::sleep(RETRY_AFTER).await;
             }
-        };
-        let socket = socket2::SockRef::from(&stream);
-        socket.set_send_buffer_size(SOCKET_BUFFER)?;
-        socket.set_recv_buffer_size(SOCKET_BUFFER)?;
-        Ok(Self::Unix(stream))
-    }
-
-    #[cfg(not(unix))]
-    async fn connect_unix(_: &str) -> io::Result<Self> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "this system has no Unix sockets",
-        ))
-    }
+            Err(e) => return Err(e),
+        }
+    };
+    let socket = socket2::SockRef::from(&stream);
+    socket.set_send_buffer_size(SOCKET_BUFFER)?;
+    socket.set_recv_buffer_size(SOCKET_BUFFER)?;
+    Ok(stream)
 }
 
 impl AsyncRead for Upstream {
@@ -86,6 +122,8 @@ impl AsyncRead for Upstream {
             Self::Tcp(s) => Pin::new(s).poll_read(cx, buf),
             #[cfg(unix)]
             Self::Unix(s) => Pin::new(s).poll_read(cx, buf),
+            #[cfg(unix)]
+            Self::Link(s) => Pin::new(s).poll_read(cx, buf),
         }
     }
 }
@@ -100,6 +138,8 @@ impl AsyncWrite for Upstream {
             Self::Tcp(s) => Pin::new(s).poll_write(cx, buf),
             #[cfg(unix)]
             Self::Unix(s) => Pin::new(s).poll_write(cx, buf),
+            #[cfg(unix)]
+            Self::Link(s) => Pin::new(s).poll_write(cx, buf),
         }
     }
 
@@ -108,6 +148,8 @@ impl AsyncWrite for Upstream {
             Self::Tcp(s) => Pin::new(s).poll_flush(cx),
             #[cfg(unix)]
             Self::Unix(s) => Pin::new(s).poll_flush(cx),
+            #[cfg(unix)]
+            Self::Link(s) => Pin::new(s).poll_flush(cx),
         }
     }
 
@@ -116,6 +158,8 @@ impl AsyncWrite for Upstream {
             Self::Tcp(s) => Pin::new(s).poll_shutdown(cx),
             #[cfg(unix)]
             Self::Unix(s) => Pin::new(s).poll_shutdown(cx),
+            #[cfg(unix)]
+            Self::Link(s) => Pin::new(s).poll_shutdown(cx),
         }
     }
 }

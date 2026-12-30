@@ -457,6 +457,7 @@ struct ListenerView {
     upstream: String,
     mode: openfilter_proxy::Mode,
     proxy_header: bool,
+    shared_links: usize,
 }
 
 fn assets(admin: &Admin) -> Arc<Assets> {
@@ -524,6 +525,7 @@ async fn status(State(admin): State<Arc<Admin>>) -> Response {
             upstream: l.upstream.clone(),
             mode: l.mode,
             proxy_header: l.proxy_header,
+            shared_links: l.shared_links,
         })
         .collect();
     let policy = admin.hub.policy();

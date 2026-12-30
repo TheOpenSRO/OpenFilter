@@ -170,6 +170,7 @@ fn listener_config(upstream: String, mode: Mode) -> ListenerConfig {
         upstream,
         mode,
         proxy_header: false,
+        shared_links: 0,
         connect_timeout: Duration::from_secs(2),
         write_timeout: Duration::from_secs(2),
     }
