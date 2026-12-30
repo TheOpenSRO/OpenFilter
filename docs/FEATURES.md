@@ -80,6 +80,7 @@ do, not how; nothing here was taken from their code.
 | Feature | State | Notes |
 | --- | --- | --- |
 | Live session list with account names | BUILT | |
+| Long lists in pages, searched and sorted by the filter | BUILT | 50, 100 or 250 rows; `docs/API.md`, "Pages of a long list". Characters, guilds and regions come in the game server's own order |
 | Character and guild inspection | BUILT | Optional equipment preview with Seal effects and enhancement glows, item and buff icons, tooltips, inventory (32 slots per page), pet bags (28), account and guild storage (30). Uses local archives and OpenSRO's protected reads. |
 | Each character's level and zone in the session list and on its account's page | BUILT | from the game server's `GET /v1/players` (OpenSRO's `docs/CONTROL_API.md`) with `[control]`, joined by character name; without it the columns are not shown |
 | Alerts to Discord or any webhook: bans, mutes, kicks, GM commands, what the game server reports, or any kinds of event you name | BUILT | `[[alert]]`; events are gathered into at most one post every few seconds; the webhook's address is read from a file and never logged or shown; mentions are switched off, since names and chat are what players typed. A failed post is dropped, not queued |

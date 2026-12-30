@@ -1,6 +1,9 @@
 // The map lives in the same authenticated panel as the Players page.
 // Coordinates are in tiles, east to the right and north up. See OpenSRO
 // docs/protocol/minimap.md and server/internal/worldmap/local.go.
+// The most names the Follow list offers; the search narrows it.
+const FOLLOW_MAX = 500;
+
 function createWorldMap() {
   const canvas = $('map-canvas');
   const ctx = canvas.getContext('2d');
@@ -325,7 +328,14 @@ function createWorldMap() {
       roster = signature;
       const selected = follow.value;
       follow.replaceChildren(new Option('Follow player…', ''));
-      for (const name of names) follow.add(new Option(name, name));
+      const listed = names.slice(0, FOLLOW_MAX);
+      if (names.includes(selected) && !listed.includes(selected)) listed.push(selected);
+      for (const name of listed) follow.add(new Option(name, name));
+      if (names.length > FOLLOW_MAX) {
+        const more = new Option(num(names.length - FOLLOW_MAX) + ' more: search for a name', '');
+        more.disabled = true;
+        follow.add(more);
+      }
       if (names.includes(selected)) follow.value = selected;
     }
     follow.disabled = !names.length;

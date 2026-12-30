@@ -2,6 +2,10 @@
 
 OpenFilter and OpenSRO have independent version numbers. Each entry links to the changes, compatibility notes and downloads for that version.
 
+## [v0.3.7](https://github.com/TheOpenSRO/OpenFilter/releases/tag/v0.3.7) · 2026-12-30
+
+Shows long lists in pages, searched and sorted by the filter. [Release notes](docs/release_notes/v0.3.7.md)
+
 ## [v0.3.6](https://github.com/TheOpenSRO/OpenFilter/releases/tag/v0.3.6) · 2026-12-29
 
 Carries many players to the game server over a few shared connections. [Release notes](docs/release_notes/v0.3.6.md)

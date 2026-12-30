@@ -27,7 +27,7 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | GET | `/health` | none | `{"status":"ok","version":"..."}` |
 | GET | `/whoami` | read | `{"name":"...","role":"admin"}` |
 | GET | `/status` | read | version, counters, listeners, ban and pack counts |
-| GET | `/sessions` | read | open connections |
+| GET | `/sessions` | read | open connections; in pages, see "Pages of a long list" |
 | DELETE | `/sessions/{id}` | admin | end a connection |
 | GET | `/bans` | read | bans in force |
 | POST | `/bans` | admin | place a ban |
@@ -76,6 +76,35 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | GET | `/config` | read | the configuration in force, token hashes hidden |
 | POST | `/reload` | admin | read the file again |
 
+### Pages of a long list
+
+`/sessions`, `/accounts`, `/bans`, `/account-bans`, `/mutes` and `/records`
+take the same query, every part of it optional:
+
+| Parameter | What |
+| --- | --- |
+| `q` | only rows that hold this text, without regard to case |
+| `sort` | the column to sort by, see below; digits in a name count as numbers |
+| `desc` | `true` turns the order round |
+| `limit` | how many rows, at most 1,000 |
+| `offset` | how many rows to pass over first |
+
+The answer then also has `matched`, how many rows match, and `total`, how many
+there are. With none of these parameters a route answers with its whole list
+and without the two (`/records` always has them, and 50 rows unless told).
+A parameter or a column it does not know is a `400`.
+
+| Route | Columns | `q` looks at |
+| --- | --- | --- |
+| `/sessions` | `id`, `account`, `character`, `level`, `where`, `state`, `address`, `device`, `connected`, `traffic`, `violations` | names, address, device tag, listener, zone, `#17`, `bot` |
+| `/accounts` | `account`, `connections`, `from` | name, addresses |
+| `/bans` | `target`, `reason`, `by`, `placed`, `ends` | target, reason, by |
+| `/account-bans` | `account`, `reason`, `by`, `placed`, `ends` | account, reason, by |
+| `/mutes` | `name`, `kind`, `reason`, `by`, `placed`, `ends` | name, reason, by |
+| `/records` | `account`, `characters`, `found`, `logins`, `last`, `first` | see `GET /records` |
+
+`connected`, `placed`, `last` and `first` run from the newest to the oldest.
+
 ### `GET /status`
 
 ```json
@@ -116,6 +145,14 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 `device` is the first 12 hex characters of the device id the client sent
 before logging in, or `null` for a client that sent none. Connections with
 the same one are the same installed client. The whole id is never returned.
+
+Asked for a page, each connection also has `same_device`, how many connections
+share its device id, and `game`, what the game server says of its character:
+`{"level", "zone", "region", "x", "z", "job_suit", "pk_state", "berserk"}`, or
+`null`. That is at most five seconds old. The answer's own `game` is `false`
+when there is no `[control]` or the game server did not answer; `states` says
+whether anyone online has a job suit, a PK state or a berserk.
+
 A `login` event carries the same `device`.
 
 `bot` is `external`, `beside-client` or `builtin` for a connection whose
@@ -204,8 +241,8 @@ changed and as the filter stops.
 `q` finds accounts whose name or a character's holds it (without regard to
 case), or that logged in from an address or a PC tag that starts with it
 (`198.51.100.` finds the range's addresses). Without `q`, every account. The
-most recently seen first; `limit` defaults to 50, at most 200. `total` is how
-many accounts are remembered; `remember_days` is `null` when
+most recently seen first, unless `sort` says otherwise. `matched` is how many
+were found, `total` how many accounts are remembered; `remember_days` is `null` when
 `[state] remember_players = false`.
 
 What is remembered is forgotten `[state] remember_days` (default 180,

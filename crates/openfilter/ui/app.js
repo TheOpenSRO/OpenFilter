@@ -14,6 +14,8 @@ let role = 'read';
 let page = 'overview';
 let timer = null;
 let busy = false;
+// A refresh was asked for while one was running.
+let queued = false;
 
 const state = {
   status: null,
@@ -31,6 +33,8 @@ const state = {
   chatLogging: null,
   names: null,
   sort: {},
+  paging: {},
+  turned: null,
   character: '',
   guild: '',
   guildsView: 'guilds',
@@ -282,7 +286,11 @@ function ask(opts) {
 // --------------------------------------------------------------- tables
 
 // columns: { label, get(row) -> sortable value, show(row) -> text or node,
-//            cls }. `acts(row, td)` adds buttons.
+//            cls, key: the API's name for the column, where it sorts }.
+// `acts(row, td)` adds buttons. A table shows one page of its rows. With
+// `remote` ({ total, sorted, all() }) the rows are one page already: of
+// `total`, in the order the API was asked for when `sorted`, and `all` reads
+// every one of them, for the CSV file.
 // The tables offered as a CSV file, by their id: the name the file gets.
 const CSV_TABLES = {
   sessions: 'connections',
@@ -305,10 +313,15 @@ const CSV_TABLES = {
 function grid(id, columns, rows, opts) {
   opts = opts || {};
   if (!rows.length) return el('p', opts.none || 'Nothing here.', 'none');
+  const remote = opts.remote;
+  const total = remote ? remote.total : rows.length;
   const sort = state.sort[id] || opts.sort;
-  if (sort) {
-    const column = columns[sort.i];
-    if (column && column.get) {
+  const sorted = (c, i) => !!sort && (c.key ? sort.key === c.key : sort.i === i);
+  // The API's order is of all rows; the browser can sort only what it has.
+  const sortable = (c) => c.get && (!remote || (remote.sorted ? c.key : total <= rows.length));
+  if (sort && !(remote && remote.sorted)) {
+    const column = columns.filter(sorted)[0];
+    if (column && sortable(column)) {
       rows = rows.slice().sort((x, y) => {
         const a = column.get(x);
         const b = column.get(y);
@@ -319,19 +332,25 @@ function grid(id, columns, rows, opts) {
       });
     }
   }
+  const every = rows;
+  if (!remote) {
+    const p = pageOf(id, sort ? [sort.i, sort.key, sort.down].join(' ') : '');
+    p.page = Math.min(p.page, lastPage(total));
+    rows = rows.slice(p.page * pageSize, (p.page + 1) * pageSize);
+  }
   const table = el('table');
   const head = el('tr');
   columns.forEach((c, i) => {
     const th = el('th', c.label, c.cls === 'num' ? 'num' : '');
-    if (c.get) {
+    if (sortable(c)) {
       th.classList.add('sortable');
-      if (sort && sort.i === i) {
+      if (sorted(c, i)) {
         th.classList.add('sorted');
         th.textContent = c.label + (sort.down ? ' ↓' : ' ↑');
       }
       th.addEventListener('click', () => {
         const was = state.sort[id] || opts.sort;
-        state.sort[id] = { i: i, down: was && was.i === i ? !was.down : c.cls === 'num' };
+        state.sort[id] = { i: i, key: c.key, down: was && sorted(c, i) ? !was.down : c.cls === 'num' };
         refresh();
       });
     }
@@ -363,20 +382,177 @@ function grid(id, columns, rows, opts) {
   const wrap = el('div', null, 'table-wrap');
   wrap.appendChild(table);
   const csv = opts.csv || CSV_TABLES[id];
-  if (!csv) return wrap;
-  // The table as shown (filtered and sorted), for a spreadsheet.
+  const turn = pager(id, rows.length, total);
+  if (!csv && !turn) return wrap;
   const box = el('div');
+  box.dataset.grid = id;
   box.appendChild(wrap);
   const foot = el('div', null, 'table-foot');
-  foot.appendChild(button('Download CSV', () => {
+  if (turn) foot.appendChild(turn);
+  box.appendChild(foot);
+  if (!csv) return box;
+  // The table (filtered and sorted, every page of it), for a spreadsheet.
+  foot.appendChild(button('Download CSV', () => attempt(async () => {
+    const list = remote && total > rows.length ? await remote.all() : every;
     // A cell's parts (a name and its tag) apart by a space.
     const text = (v) => (v instanceof Node
       ? (v.childNodes.length ? Array.from(v.childNodes) : [v]).map((n) => n.textContent.trim()).filter((s) => s).join(' ')
       : v === null || v === undefined ? '' : String(v));
-    downloadCsv(csv, [columns.map((c) => c.label)].concat(rows.map((r) => columns.map((c) => text(c.show ? c.show(r) : c.get(r))))));
-  }, 'link'));
-  box.appendChild(foot);
+    downloadCsv(csv, [columns.map((c) => c.label)].concat(list.map((r) => columns.map((c) => text(c.show ? c.show(r) : c.get(r))))));
+  }), 'link'));
   return box;
+}
+
+// --------------------------------------------------------------- pages
+
+const PAGE_SIZES = [50, 100, 250];
+const ROWS_KEY = 'openfilter.rows';
+let pageSize = 100;
+try {
+  const kept = parseInt(localStorage.getItem(ROWS_KEY), 10);
+  if (PAGE_SIZES.indexOf(kept) >= 0) pageSize = kept;
+} catch (e) { /* a browser that keeps nothing: the usual size */ }
+
+// Which page of the list `id` is shown. Another search or order (`key`)
+// starts at the first again.
+function pageOf(id, key) {
+  const p = state.paging[id] || (state.paging[id] = { page: 0, key: key });
+  if (p.key !== key) { p.key = key; p.page = 0; }
+  return p;
+}
+
+function lastPage(total) {
+  return Math.max(0, Math.ceil(total / pageSize) - 1);
+}
+
+// The buttons below a list that has more than one page, or could have; null
+// for a short one. `total` is null for a feed that is only known to go on
+// (`more`), whose pages run from newer to older.
+function pager(id, count, total, more) {
+  const p = state.paging[id] || { page: 0 };
+  const feed = total === null;
+  const last = feed ? p.page + (more ? 1 : 0) : lastPage(total);
+  if (!last && (feed ? count : total) <= PAGE_SIZES[0]) return null;
+  const nav = el('nav', null, 'pager');
+  nav.setAttribute('aria-label', 'Pages');
+  const from = p.page * pageSize;
+  nav.appendChild(el('span', num(count ? from + 1 : 0) + '\u2013' + num(from + count) + (feed ? '' : ' of ' + num(total)), 'dim'));
+  const step = (label, to, off) => {
+    const b = button(label, () => { p.page = to; state.turned = { id: id, label: label }; refresh(); }, 'small');
+    b.disabled = off;
+    b.dataset.turn = label;
+    nav.appendChild(b);
+  };
+  if (last) {
+    step(feed ? 'Newest' : 'First', 0, p.page === 0);
+    step(feed ? 'Newer' : 'Previous', p.page - 1, p.page === 0);
+    nav.appendChild(el('span', 'Page ' + num(p.page + 1) + (feed ? '' : ' of ' + num(last + 1))));
+    step(feed ? 'Older' : 'Next', p.page + 1, p.page >= last);
+    if (!feed) step('Last', last, p.page >= last);
+  }
+  // Buttons and not a drop-down list: the page is drawn again every few
+  // seconds, which would close one.
+  const size = el('span', 'Rows', 'pager-size dim');
+  PAGE_SIZES.forEach((n) => {
+    const b = button(String(n), () => {
+      // The first row shown stays in view.
+      const first = p.page * pageSize;
+      pageSize = n;
+      Object.keys(state.paging).forEach((k) => { state.paging[k].page = k === id ? Math.floor(first / n) : 0; });
+      try { localStorage.setItem(ROWS_KEY, n); } catch (e) { /* not kept */ }
+      refresh();
+    }, 'link');
+    b.disabled = n === pageSize;
+    b.setAttribute('aria-label', n + ' rows on a page');
+    size.appendChild(b);
+  });
+  nav.appendChild(size);
+  return nav;
+}
+
+// After a page was turned: its top in view, and the button still under the
+// finger or the keyboard.
+function turned() {
+  const t = state.turned;
+  state.turned = null;
+  const box = t && document.querySelector('[data-grid="' + t.id + '"]');
+  if (!box) return;
+  if (box.getBoundingClientRect().top < 0) box.scrollIntoView({ block: 'start' });
+  const b = box.querySelector('[data-turn="' + t.label + '"]');
+  if (b && !b.disabled) b.focus({ preventScroll: true });
+}
+
+// One page of a list the filter searches and sorts itself: the answer, with
+// `remote` for grid(). `list` is the name of its rows, `usual` the order
+// before anyone picks one.
+async function listPage(id, path, list, needle, usual) {
+  const sort = state.sort[id] || usual;
+  const p = pageOf(id, [path, needle, sort && sort.key, sort && sort.down].join('\n'));
+  const read = (offset, limit) => api(path + '?limit=' + limit + '&offset=' + offset
+    + (needle ? '&q=' + encodeURIComponent(needle) : '')
+    + (sort ? '&sort=' + sort.key + (sort.down ? '&desc=true' : '') : ''));
+  let got = await read(p.page * pageSize, pageSize);
+  if (!got[list].length && got.matched && p.page) {
+    // The list got shorter meanwhile.
+    p.page = lastPage(got.matched);
+    got = await read(p.page * pageSize, pageSize);
+  }
+  got.remote = { total: got.matched, sorted: true, all: () => readAll((from) => read(from, 1000), list, 'matched') };
+  return got;
+}
+
+// One page of a list the game server keeps, in the server's own order.
+// `total` names the field that says how many there are.
+async function gamePage(id, path, list, total) {
+  const p = pageOf(id, path);
+  const at = (offset, limit) => path + (path.indexOf('?') < 0 ? '?' : '&') + 'limit=' + limit + '&offset=' + offset;
+  let got = await cachedApi(at(p.page * pageSize, pageSize));
+  if (!got[list].length && got[total] && p.page) {
+    p.page = lastPage(got[total]);
+    got = await cachedApi(at(p.page * pageSize, pageSize));
+  }
+  return Object.assign({}, got, {
+    remote: { total: got[total], sorted: false, all: () => readAll((from) => api(at(from, 500)), list, total) },
+  });
+}
+
+async function readAll(read, list, total) {
+  const rows = [];
+  for (;;) {
+    const part = await read(rows.length);
+    part[list].forEach((r) => rows.push(r));
+    if (!part[list].length || rows.length >= part[total]) return rows;
+  }
+}
+
+// Fills the feed `id` with one page of its lines, newest first. `next()`
+// makes the next line that matches, or gives null after the last: lines
+// further back are not looked at. `key` is what they are searched by.
+function showFeed(id, key, next, none) {
+  const p = pageOf(id, key);
+  const lines = [];
+  for (let skip = p.page * pageSize; skip > 0; skip -= 1) {
+    if (!next()) { p.page = 0; refresh(); return; }
+  }
+  let line = next();
+  while (line && lines.length < pageSize) {
+    lines.push(line);
+    line = next();
+  }
+  if (!lines.length && p.page) { p.page = 0; refresh(); return; }
+  const box = el('div');
+  box.dataset.grid = id;
+  const feed = el('div', null, 'feed');
+  lines.forEach((l) => feed.appendChild(l));
+  if (!lines.length) feed.appendChild(el('p', none, 'none'));
+  box.appendChild(feed);
+  const turn = pager(id, lines.length, null, !!line);
+  if (turn) {
+    const foot = el('div', null, 'table-foot');
+    foot.appendChild(turn);
+    box.appendChild(foot);
+  }
+  fill(id, box);
 }
 
 // Rows as a CSV file the browser saves as `name`-<date>.csv. A cell that a
@@ -1914,15 +2090,14 @@ const pages = {
     const q = $('characters-find-name').value.trim();
     let got;
     try {
-      got = await cachedApi('/server/characters?q=' + encodeURIComponent(q) + '&limit=200');
+      got = await gamePage('characters', '/server/characters?q=' + encodeURIComponent(q), 'characters', 'total');
     } catch (e) {
       if (e.message === 'signed out') throw e;
       fill('characters', el('p', 'The game server did not answer: ' + e.message, 'none'));
       return;
     }
     const box = el('div');
-    box.appendChild(el('p', (q ? num(got.total) + ' characters match "' + q + '"' : num(got.total) + ' characters')
-      + (got.total > got.count ? '; the first ' + num(got.count) + ' are shown.' : '.'), 'dim'));
+    box.appendChild(el('p', (q ? num(got.total) + ' characters match "' + q + '".' : num(got.total) + ' characters.'), 'dim'));
     box.appendChild(grid('characters', [
       {
         label: 'Character', get: (r) => r.name,
@@ -1938,7 +2113,7 @@ const pages = {
       { label: 'Level', get: (r) => r.level, cls: 'num' },
       { label: 'Race', get: (r) => r.race, show: (r) => (r.race === 'china' ? 'Chinese' : r.race === 'europe' ? 'European' : r.race) },
       { label: 'Guild', get: (r) => (r.guild ? r.guild.name : ''), show: (r) => guildLink(r.guild) },
-    ], got.characters, { none: q ? 'No character or account by that name.' : 'No characters yet.' }));
+    ], got.characters, { remote: got.remote, none: q ? 'No character or account by that name.' : 'No characters yet.' }));
     fill('characters', box);
   },
 
@@ -2071,7 +2246,7 @@ const pages = {
         got = { count: 1, regions: [one.region], local_time: one.local_time };
       } else {
         const filter = state.regionsView === 'towns' ? '&town=true' : state.regionsView === 'occupied' ? '&occupied=true' : '';
-        got = await cachedApi('/server/regions?limit=500' + (q ? '&q=' + encodeURIComponent(q) : '') + filter);
+        got = await gamePage('regions', '/server/regions' + (q ? '?q=' + encodeURIComponent(q) + filter : filter.replace('&', '?')), 'regions', 'count');
       }
     } catch (e) {
       if (e.message === 'signed out') throw e;
@@ -2080,7 +2255,6 @@ const pages = {
     }
     const box = el('div');
     box.appendChild(el('p', num(got.count) + (got.count === 1 ? ' region' : ' regions')
-      + (got.count > got.regions.length ? '; the first ' + num(got.regions.length) + ' are shown' : '')
       + '. The server\u2019s clock: ' + (got.local_time || '').replace('T', ' ').slice(0, 16) + '. A list holds the regions the town table has, those someone stands in and those a rule names.', 'dim'));
     box.appendChild(grid('regions', [
       { label: 'Region', get: (r) => r.id, cls: 'num mono', title: (r) => (r.x !== undefined ? 'Grid ' + r.x + ', ' + r.y : 'A dungeon') },
@@ -2107,7 +2281,7 @@ const pages = {
           return cell;
         },
       },
-    ], got.regions, { none: q ? 'No region matches.' : 'No regions.' }));
+    ], got.regions, { remote: got.remote, none: q ? 'No region matches.' : 'No regions.' }));
     fill('regions', box);
   },
 
@@ -2119,7 +2293,7 @@ const pages = {
     try {
       got = unions
         ? (can('unions.read') ? await cachedApi('/server/unions') : null)
-        : await cachedApi('/server/guilds?q=' + encodeURIComponent(q) + '&limit=200');
+        : await gamePage('guilds', '/server/guilds?q=' + encodeURIComponent(q), 'guilds', 'total');
     } catch (e) {
       if (e.message === 'signed out') throw e;
       fill('guilds', el('p', 'The game server did not answer: ' + e.message, 'none'));
@@ -2145,8 +2319,7 @@ const pages = {
         },
       ], got.unions, { none: 'No unions.' }));
     } else {
-      box.appendChild(el('p', num(got.total) + (got.total === 1 ? ' guild' : ' guilds') + (q ? ' match "' + q + '"' : '')
-        + (got.total > got.count ? '; the first ' + num(got.count) + ' are shown.' : '.'), 'dim'));
+      box.appendChild(el('p', num(got.total) + (got.total === 1 ? ' guild' : ' guilds') + (q ? ' match "' + q + '"' : '') + '.', 'dim'));
       box.appendChild(grid('guilds', [
         { label: 'Guild', get: (g) => g.name, show: (g) => guildLink(g) },
         { label: 'Level', get: (g) => g.level, cls: 'num' },
@@ -2154,7 +2327,7 @@ const pages = {
         { label: 'Members', get: (g) => g.members, cls: 'num' },
         { label: 'Master', get: (g) => (g.master ? g.master.name : ''), show: (g) => (g.master ? charLink(g.master.name) : el('span', '–', 'dim')) },
         { label: 'Union', get: (g) => g.union_id || 0, show: (g) => (g.union_id ? '#' + g.union_id : el('span', '–', 'dim')), cls: 'num' },
-      ], got.guilds, { none: q ? 'No guild by that name.' : 'No guilds yet.' }));
+      ], got.guilds, { remote: got.remote, none: q ? 'No guild by that name.' : 'No guilds yet.' }));
     }
     fill('guilds', box);
   },
@@ -2432,45 +2605,46 @@ const pages = {
   async players() {
     const needle = $('players-filter').value.trim();
     if (state.playersView === 'everyone') {
-      const got = await api('/records?limit=200&q=' + encodeURIComponent(needle));
+      const got = await listPage('everyone', '/records', 'records', needle);
       if (!got.remember_days) {
         $('players-count').textContent = '';
         fill('players', el('p', 'Players are not remembered: remember_players is off under [state] in the configuration.', 'none'));
         return;
       }
-      $('players-count').textContent = got.records.length + (got.records.length === 200 ? '+' : '') + ' of ' + num(got.total) + ' remembered';
+      $('players-count').textContent = num(got.matched) + ' of ' + num(got.total) + ' remembered';
       const MATCHED = { character: 'character', address: 'address', device: 'PC' };
       const columns = [
-        { label: 'Account', get: (r) => r.account, show: (r) => playerLink(r.account) },
+        { label: 'Account', key: 'account', get: (r) => r.account, show: (r) => playerLink(r.account) },
         {
-          label: 'Characters', get: (r) => r.characters.join(', '), cls: 'wrap',
+          label: 'Characters', key: 'characters', get: (r) => r.characters.join(', '), cls: 'wrap',
           show: (r) => (r.characters.length ? r.characters.join(', ') : el('span', 'none yet', 'dim')),
         },
       ];
       if (needle) {
         columns.push({
-          label: 'Found by', get: (r) => r.matched || '',
+          label: 'Found by', key: 'found', get: (r) => r.matched || '',
           show: (r) => (r.value ? el('span', MATCHED[r.matched] + ' ' + r.value, r.matched === 'character' ? '' : 'mono') : el('span', 'name', 'dim')),
         });
       }
       fill('players', grid('everyone', columns.concat([
-        { label: 'Logins', get: (r) => r.logins, show: (r) => num(r.logins), cls: 'num' },
-        { label: 'Last seen', get: (r) => -r.last_unix, show: (r) => ago(r.last_unix), title: (r) => stamp(r.last_unix) },
-        { label: 'First seen', get: (r) => -r.first_unix, show: (r) => ago(r.first_unix), title: (r) => stamp(r.first_unix) },
+        { label: 'Logins', key: 'logins', get: (r) => r.logins, show: (r) => num(r.logins), cls: 'num' },
+        { label: 'Last seen', key: 'last', get: (r) => -r.last_unix, show: (r) => ago(r.last_unix), title: (r) => stamp(r.last_unix) },
+        { label: 'First seen', key: 'first', get: (r) => -r.first_unix, show: (r) => ago(r.first_unix), title: (r) => stamp(r.first_unix) },
       ]), got.records, {
+        remote: got.remote,
         none: needle ? 'Nobody the filter remembers matches. It searches account and character names, addresses (from the start: 198.51.100.) and PC tags.' : 'Nobody has logged in since the filter began remembering players.',
       }));
       return;
     }
     if (state.playersView === 'accounts') {
-      const a = await api('/accounts');
-      const rows = a.accounts.filter((r) => matches(needle, [r.account].concat(r.addresses)));
-      $('players-count').textContent = rows.length + ' of ' + a.accounts.length;
+      const a = await listPage('accounts', '/accounts', 'accounts', needle);
+      $('players-count').textContent = num(a.matched) + ' of ' + num(a.total);
       fill('players', grid('accounts', [
-        { label: 'Account', get: (r) => r.account, show: (r) => playerLink(r.account) },
-        { label: 'Connections', get: (r) => r.sessions.length, cls: 'num' },
-        { label: 'From', get: (r) => r.addresses.join(', '), cls: 'mono' },
-      ], rows, {
+        { label: 'Account', key: 'account', get: (r) => r.account, show: (r) => playerLink(r.account) },
+        { label: 'Connections', key: 'connections', get: (r) => r.sessions.length, cls: 'num' },
+        { label: 'From', key: 'from', get: (r) => r.addresses.join(', '), cls: 'mono' },
+      ], a.accounts, {
+        remote: a.remote,
         none: 'Nobody is logged in.',
         acts: role === 'admin' ? (r, td) => {
           td.appendChild(button('Kick', () => confirmThen(
@@ -2482,45 +2656,40 @@ const pages = {
       }));
       return;
     }
-    const [s, game] = await Promise.all([api('/sessions'), inGame()]);
-    const where = (r) => {
-      const p = r.character && game && game[r.character.toLowerCase()];
-      return p ? zoneName(p.zone) : '';
-    };
-    const rows = s.sessions.filter((r) => matches(needle, [r.username, r.character, r.ip, r.device, r.listener, '#' + r.id, r.bot ? 'bot' : '', where(r)]));
-    $('players-count').textContent = rows.length + ' of ' + s.sessions.length;
+    const s = await listPage('sessions', '/sessions', 'sessions', needle, { key: 'id', down: true });
+    $('players-count').textContent = num(s.matched) + ' of ' + num(s.total);
     fill('players', grid('sessions', [
-      { label: '#', get: (r) => r.id, cls: 'num' },
+      { label: '#', key: 'id', get: (r) => r.id, cls: 'num' },
       {
-        label: 'Account', get: (r) => r.username || '',
+        label: 'Account', key: 'account', get: (r) => r.username || '',
         show: (r) => (r.username ? playerLink(r.username) : el('span', r.authenticated ? 'logged in' : 'not logged in', 'dim')),
       },
-      { label: 'Character', get: (r) => r.character || '', show: (r) => characterCell(r, '–') },
-    ].concat(gameColumns(game), [
-      { label: 'Address', get: (r) => r.ip, cls: 'mono' },
+      { label: 'Character', key: 'character', get: (r) => r.character || '', show: (r) => characterCell(r, '–') },
+    ].concat(gameColumns(s.game, s.states), [
+      { label: 'Address', key: 'address', get: (r) => r.ip, cls: 'mono' },
       {
-        label: 'Device', get: (r) => r.device || '', cls: 'mono',
+        label: 'Device', key: 'device', get: (r) => r.device || '', cls: 'mono',
         show: (r) => {
           if (!r.device) return el('span', '–', 'dim');
-          const same = s.sessions.filter((o) => o.device === r.device).length;
-          return same > 1 ? r.device + ' ×' + same : r.device;
+          return r.same_device > 1 ? r.device + ' ×' + r.same_device : r.device;
         },
         title: (r) => (r.device ? 'The start of the id this client sent. Connections with the same one are the same installed client.' : 'This client sent no device id.'),
       },
-      { label: 'Connected', get: (r) => -r.opened_unix, show: (r) => span(nowUnix() - r.opened_unix), title: (r) => stamp(r.opened_unix) },
+      { label: 'Connected', key: 'connected', get: (r) => -r.opened_unix, show: (r) => span(nowUnix() - r.opened_unix), title: (r) => stamp(r.opened_unix) },
       {
-        label: 'Traffic', get: (r) => r.client_bytes + r.server_bytes, cls: 'num',
+        label: 'Traffic', key: 'traffic', get: (r) => r.client_bytes + r.server_bytes, cls: 'num',
         show: (r) => bytes(r.client_bytes + r.server_bytes),
         title: (r) => 'Sent ' + bytes(r.client_bytes) + ' in ' + num(r.client_frames) + ' frames; received '
           + bytes(r.server_bytes) + ' in ' + num(r.server_frames) + ' frames',
       },
       {
-        label: 'Violations', get: (r) => r.violations, cls: 'num',
+        label: 'Violations', key: 'violations', get: (r) => r.violations, cls: 'num',
         show: (r) => (r.violations ? el('span', num(r.violations), 'bad') : '0'),
       },
-    ]), rows, {
+    ]), s.sessions, {
+      remote: s.remote,
       none: 'No connections.',
-      sort: { i: 0, down: true },
+      sort: { key: 'id', down: true },
       acts: role === 'admin' ? (r, td) => {
         td.appendChild(button('Kick', () => confirmThen(
           'End connection #' + r.id + '?', (r.username || r.ip) + ' is disconnected and can connect again.', 'Kick',
@@ -2540,22 +2709,22 @@ const pages = {
     $('bans-help').textContent = accounts
       ? 'A banned account is refused at login and shown the reason and when the ban ends. Names are matched without regard to case.'
       : 'A banned address or range is refused before a byte is read. Addresses in the gate’s allow list are never refused.';
-    const got = await api(accounts ? '/account-bans' : '/bans');
+    const got = await listPage('bans-' + state.bansView, accounts ? '/account-bans' : '/bans', 'bans', needle);
     const who = (r) => (accounts ? r.account : r.target);
-    const rows = got.bans.filter((r) => matches(needle, [who(r), r.reason, r.by]));
     fill('bans', grid('bans-' + state.bansView, [
-      { label: accounts ? 'Account' : 'Address', get: who, cls: accounts ? '' : 'mono' },
-      { label: 'Reason', get: (r) => r.reason, cls: 'wrap' },
+      { label: accounts ? 'Account' : 'Address', key: accounts ? 'account' : 'target', get: who, cls: accounts ? '' : 'mono' },
+      { label: 'Reason', key: 'reason', get: (r) => r.reason, cls: 'wrap' },
       {
-        label: 'By', get: (r) => r.by,
+        label: 'By', key: 'by', get: (r) => r.by,
         show: (r) => (r.by === 'auto' ? el('span', 'automatic', 'tag dim') : r.by),
       },
-      { label: 'Placed', get: (r) => -r.created_unix, show: (r) => ago(r.created_unix), title: (r) => stamp(r.created_unix) },
+      { label: 'Placed', key: 'placed', get: (r) => -r.created_unix, show: (r) => ago(r.created_unix), title: (r) => stamp(r.created_unix) },
       {
-        label: 'Ends', get: (r) => r.expires_unix || Number.MAX_SAFE_INTEGER,
+        label: 'Ends', key: 'ends', get: (r) => r.expires_unix || Number.MAX_SAFE_INTEGER,
         show: (r) => until(r.expires_unix), title: (r) => stamp(r.expires_unix),
       },
-    ], rows, {
+    ], got.bans, {
+      remote: got.remote,
       none: 'No bans.',
       acts: role === 'admin' ? (r, td) => {
         td.appendChild(button('Lift', () => confirmThen(
@@ -2577,19 +2746,19 @@ const pages = {
     $('chat-pause').hidden = showMutes;
     if (showMutes) {
       $('chat-help').textContent = 'A muted account or character stays connected, but nothing it types in chat reaches the server. It is not told.';
-      const got = await api('/mutes');
-      const rows = got.mutes.filter((r) => matches(needle, [r.name, r.reason, r.by]));
+      const got = await listPage('mutes', '/mutes', 'mutes', needle);
       fill('chat', grid('mutes', [
-        { label: 'Who', get: (r) => r.name },
-        { label: 'Is', get: (r) => (r.kind === 'account' ? 'an account' : 'a character') },
-        { label: 'Reason', get: (r) => r.reason, cls: 'wrap' },
-        { label: 'By', get: (r) => r.by },
-        { label: 'Placed', get: (r) => -r.created_unix, show: (r) => ago(r.created_unix), title: (r) => stamp(r.created_unix) },
+        { label: 'Who', key: 'name', get: (r) => r.name },
+        { label: 'Is', key: 'kind', get: (r) => (r.kind === 'account' ? 'an account' : 'a character') },
+        { label: 'Reason', key: 'reason', get: (r) => r.reason, cls: 'wrap' },
+        { label: 'By', key: 'by', get: (r) => r.by },
+        { label: 'Placed', key: 'placed', get: (r) => -r.created_unix, show: (r) => ago(r.created_unix), title: (r) => stamp(r.created_unix) },
         {
-          label: 'Ends', get: (r) => r.expires_unix || Number.MAX_SAFE_INTEGER,
+          label: 'Ends', key: 'ends', get: (r) => r.expires_unix || Number.MAX_SAFE_INTEGER,
           show: (r) => until(r.expires_unix), title: (r) => stamp(r.expires_unix),
         },
-      ], rows, {
+      ], got.mutes, {
+        remote: got.remote,
         none: 'Nobody is muted.',
         acts: role === 'admin' ? (r, td) => {
           td.appendChild(button('Lift', () => confirmThen(
@@ -2619,22 +2788,20 @@ const pages = {
       : logging.private
         ? 'Public and private chat is being kept: the last 5,000 lines in memory.'
         : 'Public chat is being kept (the last 5,000 lines in memory). Whispers, party, guild, union and academy chat are not.';
-    const feed = el('div', null, 'feed');
-    let shown = 0;
-    for (let i = state.chatLines.length - 1; i >= 0 && shown < 400; i -= 1) {
-      const c = state.chatLines[i];
-      if (!matches(needle, [c.character, c.account, c.ip, c.target, c.text, c.channel])) continue;
-      feed.appendChild(chatLine(c));
-
-      shown += 1;
-    }
-    if (!shown) feed.appendChild(el('p', 'No chat lines.', 'none'));
-    clear($('chat')).appendChild(feed);
+    let i = state.chatLines.length;
+    showFeed('chat', needle, () => {
+      while (i > 0) {
+        i -= 1;
+        const c = state.chatLines[i];
+        if (matches(needle, [c.character, c.account, c.ip, c.target, c.text, c.channel])) return chatLine(c);
+      }
+      return null;
+    }, 'No chat lines.');
   },
 
   async player() {
     const target = state.player;
-    const [p, game] = await Promise.all([api('/accounts/' + encodeURIComponent(state.player)), inGame()]);
+    const p = await api('/accounts/' + encodeURIComponent(state.player));
     const admin = role === 'admin';
     const box = el('div');
 
@@ -2729,7 +2896,7 @@ const pages = {
       now.appendChild(grid('player-sessions', [
         { label: '#', get: (r) => r.id, cls: 'num' },
         { label: 'Character', get: (r) => r.character || '', show: (r) => characterCell(r, 'not in the world') },
-      ].concat(gameColumns(game), [
+      ].concat(gameColumns(p.game, p.sessions.some((r) => stateTags(r.game).length)), [
         { label: 'Address', get: (r) => r.ip, cls: 'mono' },
         { label: 'Device', get: (r) => r.device || '', show: (r) => r.device || el('span', '–', 'dim'), cls: 'mono' },
         { label: 'Connected', get: (r) => -r.opened_unix, show: (r) => span(nowUnix() - r.opened_unix), title: (r) => stamp(r.opened_unix) },
@@ -2998,17 +3165,15 @@ const pages = {
       }
     }
     const needle = $('activity-filter').value.trim();
-    const feed = el('div');
-    let shown = 0;
-    for (let i = state.events.length - 1; i >= 0 && shown < 400; i -= 1) {
-      const line = describe(state.events[i]);
-      if (!state.kinds[line.kind]) continue;
-      if (!matches(needle, [line.text])) continue;
-      feed.appendChild(line.node);
-      shown += 1;
-    }
-    if (!shown) feed.appendChild(el('p', 'Nothing matches.', 'none'));
-    clear($('activity')).appendChild(feed);
+    let i = state.events.length;
+    showFeed('activity', needle + JSON.stringify(state.kinds), () => {
+      while (i > 0) {
+        i -= 1;
+        const line = describe(state.events[i]);
+        if (state.kinds[line.kind] && matches(needle, [line.text])) return line.node;
+      }
+      return null;
+    }, 'Nothing matches.');
   },
 
   async gamelog() {
@@ -3023,16 +3188,17 @@ const pages = {
   },
 
   async audit() {
-    const got = await api('/audit?limit=1000');
+    const got = await cachedApi('/audit?limit=1000');
     const needle = $('audit-filter').value.trim();
     const days = el('div');
     let day = '';
     let feed = null;
-    let shown = 0;
-    for (let i = got.audit.length - 1; i >= 0; i -= 1) {
-      const a = got.audit[i];
-      const line = describe(Object.assign({}, a.event, { unix: a.unix }));
-      if (!matches(needle, [a.by, line.text])) continue;
+    const lines = got.audit.map((a) => ({ a: a, line: describe(Object.assign({}, a.event, { unix: a.unix })) }))
+      .filter((x) => matches(needle, [x.a.by, x.line.text])).reverse();
+    const p = pageOf('audit', needle);
+    p.page = Math.min(p.page, lastPage(lines.length));
+    const shown = lines.slice(p.page * pageSize, (p.page + 1) * pageSize);
+    shown.forEach(({ a, line }) => {
       const date = new Date(a.unix * 1000).toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
       if (date !== day) {
         day = date;
@@ -3041,10 +3207,16 @@ const pages = {
         days.appendChild(feed);
       }
       feed.appendChild(line.node);
-      shown += 1;
+    });
+    days.dataset.grid = 'audit';
+    const turn = pager('audit', shown.length, lines.length);
+    if (turn) {
+      const foot = el('div', null, 'table-foot');
+      foot.appendChild(turn);
+      days.appendChild(foot);
     }
-    $('audit-count').textContent = shown + ' of ' + got.audit.length;
-    if (!shown) days.appendChild(el('p', got.audit.length ? 'Nothing matches.' : 'No operator has done anything yet.', 'none'));
+    $('audit-count').textContent = num(lines.length) + ' of ' + num(got.audit.length);
+    if (!lines.length) days.appendChild(el('p', got.audit.length ? 'Nothing matches.' : 'No operator has done anything yet.', 'none'));
     fill('audit', days);
   },
 
@@ -4670,40 +4842,22 @@ function silkText(silk) {
   return num(silk.silk) + ' silk, ' + num(silk.gift) + ' gift, ' + num(silk.point) + ' points';
 }
 
-// An account's name as a link to its page.
-// What the game server says of each character online (its level and where
-// it is), by name without regard to case; null without [control] or when the
-// server does not answer: the pages then go without.
-async function inGame() {
-  if (!state.status || !state.status.control) return null;
-  try {
-    const got = await api('/server/players');
-    const by = {};
-    (got.players || []).forEach((p) => { by[String(p.name).toLowerCase()] = p; });
-    return by;
-  } catch (e) {
-    if (e.message === 'signed out') throw e;
-    return null;
-  }
-}
-
 function zoneName(zone) {
   return String(zone || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 // The Level and Where columns, when the game server answered.
-function gameColumns(game) {
-  if (!game) return [];
-  const of = (r) => (r.character && game[r.character.toLowerCase()]) || null;
-  const states = Object.keys(game).some((k) => stateTags(game[k]).length);
+function gameColumns(answered, states) {
+  if (!answered) return [];
+  const of = (r) => r.game;
   return [
     {
-      label: 'Level', cls: 'num',
+      label: 'Level', key: 'level', cls: 'num',
       get: (r) => (of(r) ? of(r).level : -1),
       show: (r) => (of(r) ? String(of(r).level) : el('span', '–', 'dim')),
     },
     {
-      label: 'Where',
+      label: 'Where', key: 'where',
       get: (r) => (of(r) ? of(r).zone : ''),
       show: (r) => (of(r) ? zoneName(of(r).zone) : el('span', '–', 'dim')),
       title: (r) => (of(r) ? 'Region ' + of(r).region + ' at ' + of(r).x + ', ' + of(r).z : ''),
@@ -4711,7 +4865,7 @@ function gameColumns(game) {
   ].concat(states ? [
     {
       // OpenSRO round 931: the suit worn, the PvP state, a berserk running.
-      label: 'State',
+      label: 'State', key: 'state',
       get: (r) => stateTags(of(r)).map((t) => t[0]).join(' '),
       show: (r) => {
         const tags = stateTags(of(r));
@@ -4799,13 +4953,16 @@ function frame(s) {
 }
 
 async function refresh() {
-  if (busy || !token) return;
+  if (!token) return;
+  if (busy) { queued = true; return; }
   busy = true;
   try {
     frame(await api('/status'));
     await loadCaps();
     await loadNames();
     await pages[page]();
+    // A page turned while this ran is not drawn yet: the next one is.
+    if (!queued) turned();
     $('stale').hidden = true;
   } catch (e) {
     if (e.message !== 'signed out') {
@@ -4815,6 +4972,10 @@ async function refresh() {
     }
   } finally {
     busy = false;
+  }
+  if (queued) {
+    queued = false;
+    await refresh();
   }
 }
 
@@ -4911,7 +5072,7 @@ async function signIn() {
       }
       return;
     }
-    refresh();
+    if (!busy) refresh();
   }, EVERY_MS);
 }
 
@@ -4965,7 +5126,7 @@ segment('gamelog-kinds', 'kind', state.logKind, (v) => { state.logKind = v; });
 $('gamelog-csv').addEventListener('click', gamelogCsv);
 ['trivia', 'number', 'lottery'].forEach((k) => $('new-' + k).addEventListener('click', () => chatGameDialog(k)));
 let typing = null;
-['characters-find-name', 'guilds-find-name', 'regions-q', 'gamelog-character', 'gamelog-account', 'gamelog-q'].forEach((id) => {
+['players-filter', 'bans-filter', 'characters-find-name', 'guilds-find-name', 'regions-q', 'gamelog-character', 'gamelog-account', 'gamelog-q'].forEach((id) => {
   $(id).addEventListener('input', () => {
     clearTimeout(typing);
     typing = setTimeout(refresh, 300);
@@ -4997,7 +5158,7 @@ document.querySelectorAll('#activity-kinds button').forEach((b) => {
   });
 });
 
-['players-filter', 'bans-filter', 'chat-filter', 'activity-filter', 'audit-filter', 'traffic-filter'].forEach((id) => {
+['chat-filter', 'activity-filter', 'audit-filter', 'traffic-filter'].forEach((id) => {
   $(id).addEventListener('input', refresh);
 });
 $('traffic-refused').addEventListener('change', refresh);

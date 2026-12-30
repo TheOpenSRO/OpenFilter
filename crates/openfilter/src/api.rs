@@ -43,7 +43,6 @@ use openfilter_core::accounts::{account_key, account_name_problem};
 use openfilter_core::bucket::{Rate, TokenBucket};
 use openfilter_core::chat::MuteKind;
 use openfilter_core::net::{any_contains, canonical, Cidr};
-use openfilter_core::records;
 use openfilter_proxy::Hub;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -95,6 +94,13 @@ const APP_CSS: &str = concat!(
 );
 
 mod inspection;
+mod paging;
+
+use paging::{any_holds, by, by_text, PageQuery, Roster};
+
+/// How long the game server's list of players serves every page that shows
+/// it, before it is read again.
+const ROSTER_FOR: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Who a request comes from.
 #[derive(Clone, Debug)]
@@ -130,6 +136,9 @@ pub struct Admin {
     shutdown: watch::Receiver<bool>,
     /// The game server's control API, when `[control]` names it.
     control: Option<Control>,
+    /// Who is in the world, as the game server last said, and when. Held
+    /// while it is asked, so that many viewers ask once.
+    roster: tokio::sync::Mutex<Option<(Instant, Option<Arc<Roster>>)>>,
     /// Held while the configuration file is read or replaced.
     editing: tokio::sync::Mutex<()>,
     /// The planned operations.
@@ -218,6 +227,7 @@ impl Admin {
             hub,
             // Validated before this is called; a bad one means no client.
             control: config.control().ok().flatten(),
+            roster: tokio::sync::Mutex::new(None),
             editing: tokio::sync::Mutex::new(()),
             assets: Mutex::new(Assets::load(&config_path, config.assets.as_ref())),
             render_slots: Arc::new(tokio::sync::Semaphore::new(4)),
@@ -551,8 +561,49 @@ async fn status(State(admin): State<Arc<Admin>>) -> Response {
     .into_response()
 }
 
-async fn sessions(State(admin): State<Arc<Admin>>) -> Response {
-    Json(json!({ "sessions": admin.hub.sessions() })).into_response()
+impl Admin {
+    /// Who is in the world, at most [`ROSTER_FOR`] old; `None` when there is
+    /// no game server to ask, or it does not say.
+    async fn roster(&self) -> Option<Arc<Roster>> {
+        let client = self.control.as_ref()?;
+        let mut kept = self.roster.lock().await;
+        if let Some((at, roster)) = &*kept {
+            if at.elapsed() < ROSTER_FOR {
+                return roster.clone();
+            }
+        }
+        let answer = client.call("GET", "players", None).await.ok();
+        let roster = match answer.filter(|a| a.status == 200) {
+            Some(a) => tokio::task::spawn_blocking(move || Roster::read(&a.body))
+                .await
+                .ok()
+                .flatten()
+                .map(Arc::new),
+            None => None,
+        };
+        *kept = Some((Instant::now(), roster.clone()));
+        roster
+    }
+}
+
+/// Answers with what `work` makes of a long list, away from the threads that
+/// carry the players' traffic.
+async fn listed(
+    work: impl FnOnce() -> Result<serde_json::Value, String> + Send + 'static,
+) -> Response {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(Ok(answer)) => Json(answer).into_response(),
+        Ok(Err(why)) => error(StatusCode::BAD_REQUEST, &why),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "the list failed"),
+    }
+}
+
+async fn sessions(State(admin): State<Arc<Admin>>, Query(query): Query<PageQuery>) -> Response {
+    if query.is_whole() {
+        return Json(json!({ "sessions": admin.hub.sessions() })).into_response();
+    }
+    let roster = admin.roster().await;
+    listed(move || paging::session_page(&query, admin.hub.sessions(), roster.as_deref())).await
 }
 
 async fn kick(
@@ -570,8 +621,39 @@ async fn kick(
     }
 }
 
-async fn bans(State(admin): State<Arc<Admin>>) -> Response {
-    Json(json!({ "bans": admin.hub.bans() })).into_response()
+/// When a ban or a mute ends, for sorting: one without an end comes last.
+fn ends(expires_unix: Option<u64>) -> u64 {
+    expires_unix.unwrap_or(u64::MAX)
+}
+
+async fn bans(State(admin): State<Arc<Admin>>, Query(query): Query<PageQuery>) -> Response {
+    listed(move || {
+        let all = admin.hub.bans();
+        if query.is_whole() {
+            return Ok(json!({ "bans": all }));
+        }
+        let total = all.len();
+        let (rows, matched) = query.cut(
+            all,
+            |b, q| any_holds([b.target.to_string().as_str(), &b.reason, &b.by], q),
+            |column| {
+                Some(match column {
+                    "target" => Box::new(|a, b| {
+                        paging::natural(&a.target.to_string(), &b.target.to_string())
+                    }),
+                    "reason" => by_text(|b: &openfilter_core::gate::Ban| &b.reason),
+                    "by" => by_text(|b: &openfilter_core::gate::Ban| &b.by),
+                    "placed" => {
+                        by(|b: &openfilter_core::gate::Ban| std::cmp::Reverse(b.created_unix))
+                    }
+                    "ends" => by(|b: &openfilter_core::gate::Ban| ends(b.expires_unix)),
+                    _ => return None,
+                })
+            },
+        )?;
+        Ok(json!({ "bans": rows, "matched": matched, "total": total }))
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -653,8 +735,32 @@ async fn unban(
     }
 }
 
-async fn account_bans(State(admin): State<Arc<Admin>>) -> Response {
-    Json(json!({ "bans": admin.hub.account_bans() })).into_response()
+async fn account_bans(State(admin): State<Arc<Admin>>, Query(query): Query<PageQuery>) -> Response {
+    listed(move || {
+        let all = admin.hub.account_bans();
+        if query.is_whole() {
+            return Ok(json!({ "bans": all }));
+        }
+        let total = all.len();
+        let (rows, matched) = query.cut(
+            all,
+            |b, q| any_holds([b.account.as_str(), &b.reason, &b.by], q),
+            |column| {
+                Some(match column {
+                    "account" => by_text(|b: &openfilter_core::accounts::AccountBan| &b.account),
+                    "reason" => by_text(|b: &openfilter_core::accounts::AccountBan| &b.reason),
+                    "by" => by_text(|b: &openfilter_core::accounts::AccountBan| &b.by),
+                    "placed" => by(|b: &openfilter_core::accounts::AccountBan| {
+                        std::cmp::Reverse(b.created_unix)
+                    }),
+                    "ends" => by(|b: &openfilter_core::accounts::AccountBan| ends(b.expires_unix)),
+                    _ => return None,
+                })
+            },
+        )?;
+        Ok(json!({ "bans": rows, "matched": matched, "total": total }))
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -757,8 +863,33 @@ async fn chat(State(admin): State<Arc<Admin>>, Query(query): Query<EventsQuery>)
     .into_response()
 }
 
-async fn mutes(State(admin): State<Arc<Admin>>) -> Response {
-    Json(json!({ "mutes": admin.hub.mutes() })).into_response()
+async fn mutes(State(admin): State<Arc<Admin>>, Query(query): Query<PageQuery>) -> Response {
+    listed(move || {
+        let all = admin.hub.mutes();
+        if query.is_whole() {
+            return Ok(json!({ "mutes": all }));
+        }
+        let total = all.len();
+        let (rows, matched) = query.cut(
+            all,
+            |m, q| any_holds([m.name.as_str(), &m.reason, &m.by], q),
+            |column| {
+                Some(match column {
+                    "name" => by_text(|m: &openfilter_core::chat::Mute| &m.name),
+                    "kind" => by(|m: &openfilter_core::chat::Mute| m.kind == MuteKind::Account),
+                    "reason" => by_text(|m: &openfilter_core::chat::Mute| &m.reason),
+                    "by" => by_text(|m: &openfilter_core::chat::Mute| &m.by),
+                    "placed" => {
+                        by(|m: &openfilter_core::chat::Mute| std::cmp::Reverse(m.created_unix))
+                    }
+                    "ends" => by(|m: &openfilter_core::chat::Mute| ends(m.expires_unix)),
+                    _ => return None,
+                })
+            },
+        )?;
+        Ok(json!({ "mutes": rows, "matched": matched, "total": total }))
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -971,8 +1102,31 @@ async fn server_control(
     error(status, &message)
 }
 
-async fn accounts(State(admin): State<Arc<Admin>>) -> Response {
-    Json(json!({ "accounts": admin.hub.accounts() })).into_response()
+async fn accounts(State(admin): State<Arc<Admin>>, Query(query): Query<PageQuery>) -> Response {
+    listed(move || {
+        let all = admin.hub.accounts();
+        if query.is_whole() {
+            return Ok(json!({ "accounts": all }));
+        }
+        let total = all.len();
+        let (rows, matched) = query.cut(
+            all,
+            |a, q| {
+                any_holds([a.account.as_str()], q)
+                    || a.addresses.iter().any(|ip| ip.to_string().contains(q))
+            },
+            |column| {
+                Some(match column {
+                    "account" => by_text(|a: &openfilter_proxy::AccountInfo| &a.account),
+                    "connections" => by(|a: &openfilter_proxy::AccountInfo| a.sessions.len()),
+                    "from" => by(|a: &openfilter_proxy::AccountInfo| a.addresses.clone()),
+                    _ => return None,
+                })
+            },
+        )?;
+        Ok(json!({ "accounts": rows, "matched": matched, "total": total }))
+    })
+    .await
 }
 
 /// The most events and the most chat lines one account's page lists.
@@ -1012,6 +1166,12 @@ async fn account(State(admin): State<Arc<Admin>>, Path(name): Path<String>) -> R
         .into_iter()
         .filter(|s| s.username.as_deref().is_some_and(|u| account_key(u) == key))
         .collect();
+
+    let roster = if sessions.is_empty() {
+        None
+    } else {
+        admin.roster().await
+    };
 
     let (mut characters, mut addresses, mut devices) = (Vec::new(), Vec::new(), Vec::new());
     let mut numbers: Vec<u64> = sessions.iter().map(|s| s.id).collect();
@@ -1108,7 +1268,8 @@ async fn account(State(admin): State<Arc<Admin>>, Path(name): Path<String>) -> R
         "record": record,
         "alts": alts,
         "online": !sessions.is_empty(),
-        "sessions": sessions,
+        "sessions": paging::with_game(sessions, roster.as_deref()),
+        "game": roster.is_some(),
         "characters": characters,
         "addresses": addresses,
         "devices": devices,
@@ -1120,23 +1281,41 @@ async fn account(State(admin): State<Arc<Admin>>, Path(name): Path<String>) -> R
     .into_response()
 }
 
-#[derive(Deserialize)]
-struct RecordsQuery {
-    #[serde(default)]
-    q: String,
-    limit: Option<usize>,
-}
-
 /// Searches every account the filter remembers, online or not.
-async fn records(State(admin): State<Arc<Admin>>, Query(query): Query<RecordsQuery>) -> Response {
-    let limit = query.limit.unwrap_or(50).clamp(1, records::SEARCH_MAX);
-    let (found, total) = admin.hub.search_records(&query.q, limit);
-    Json(json!({
-        "remember_days": admin.hub.records_days(),
-        "total": total,
-        "records": found,
-    }))
-    .into_response()
+async fn records(State(admin): State<Arc<Admin>>, Query(query): Query<PageQuery>) -> Response {
+    listed(move || {
+        // The search knows more than a text match: addresses and PCs count
+        // from their start, and it says what matched.
+        let (found, total) = admin.hub.find_records(query.needle());
+        let (rows, matched) = query.or_limit(50).cut(
+            found,
+            |_, _| true,
+            |column| {
+                Some(match column {
+                    "account" => by_text(|r: &openfilter_core::records::Hit| &r.account),
+                    "characters" => by(|r: &openfilter_core::records::Hit| {
+                        r.characters.join(", ").to_lowercase()
+                    }),
+                    "found" => by(|r: &openfilter_core::records::Hit| r.matched),
+                    "logins" => by(|r: &openfilter_core::records::Hit| r.logins),
+                    "last" => {
+                        by(|r: &openfilter_core::records::Hit| std::cmp::Reverse(r.last_unix))
+                    }
+                    "first" => {
+                        by(|r: &openfilter_core::records::Hit| std::cmp::Reverse(r.first_unix))
+                    }
+                    _ => return None,
+                })
+            },
+        )?;
+        Ok(json!({
+            "remember_days": admin.hub.records_days(),
+            "total": total,
+            "matched": matched,
+            "records": rows,
+        }))
+    })
+    .await
 }
 
 async fn kick_account(

@@ -290,6 +290,13 @@ impl Records {
     /// that starts with it; with an empty `needle`, every account. The most
     /// recently seen first, at most `limit` (held to [`SEARCH_MAX`]).
     pub fn search(&self, needle: &str, limit: usize) -> Vec<Hit> {
+        let mut hits = self.find(needle);
+        hits.truncate(limit.min(SEARCH_MAX));
+        hits
+    }
+
+    /// Every account [`Records::search`] would find, in its order.
+    pub fn find(&self, needle: &str) -> Vec<Hit> {
         let needle: String = needle.trim().chars().take(NEEDLE_MAX).collect();
         let lower = needle.to_lowercase();
         let mut hits: Vec<Hit> = self
@@ -315,7 +322,6 @@ impl Records {
                 .cmp(&a.last_unix)
                 .then(a.account.cmp(&b.account))
         });
-        hits.truncate(limit.min(SEARCH_MAX));
         hits
     }
 }

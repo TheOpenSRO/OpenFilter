@@ -1335,6 +1335,13 @@ impl Hub {
         (records.search(needle, limit), records.len())
     }
 
+    /// Every account remembered that matches (see [`Records::find`]), and
+    /// how many are remembered: for a list shown in pages.
+    pub fn find_records(&self, needle: &str) -> (Vec<Hit>, usize) {
+        let records = lock(&self.records);
+        (records.find(needle), records.len())
+    }
+
     /// Writes the records to disk when they have changed and the last write
     /// was a while ago, or `now` (the program does that as it stops), first
     /// forgetting what is older than they keep. Without a state directory
