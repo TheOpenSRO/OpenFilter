@@ -15,7 +15,6 @@ use std::time::Duration;
 
 use openfilter_core::event::Event;
 use openfilter_core::guard::{Reason, SessionGuard, Verdict, Violation};
-use openfilter_core::net::Cidr;
 use openfilter_core::opensro::{
     chat_sent, gm_command, login_refusal_answer, OP_GATEWAY_LOGIN, OP_LOGIN,
 };
@@ -208,11 +207,10 @@ impl Framed<'_> {
             action,
         });
         if violation.struck_out && violation.ban_secs > 0 {
-            self.hub.ban(
-                Cidr::host(self.shared.peer.ip()),
+            self.hub.strike_out(
+                self.shared,
                 &format!("strike limit ({})", violation.reason.as_str()),
-                "auto",
-                Some(violation.ban_secs),
+                violation.ban_secs,
             );
         }
     }

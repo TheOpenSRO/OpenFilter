@@ -401,6 +401,63 @@ async fn a_strike_out_bans_the_address_and_the_ban_holds() {
 }
 
 #[tokio::test]
+async fn a_strike_out_leaves_the_other_players_of_an_address_alone() {
+    let rig = rig(Policy {
+        rules: HashMap::from([(0x00FD, drop_rule())]),
+        strikes: Some(StrikePolicy {
+            limit: 2,
+            window_ms: 60_000,
+            ban_secs: 600,
+        }),
+        ..Policy::default()
+    })
+    .await;
+    async fn player(rig: &Rig, name: &str) -> (Client, u8) {
+        let mut c = Client::connect(rig.addr).await;
+        c.send(OP_LOGIN, &login_payload(name, "hunter2")).await;
+        let answer = c.recv().await.unwrap().payload()[0];
+        (c, answer)
+    }
+    let (mut bystander, _) = player(&rig, "Quiet").await;
+    let (mut flooder, _) = player(&rig, "Noisy").await;
+    // One that never logged in, on the same address: ended, nobody banned.
+    let mut nobody = Client::connect(rig.addr).await;
+    nobody.send(0x00FD, &[]).await;
+    nobody.send(0x00FD, &[]).await;
+    nobody.expect_closed().await;
+    assert!(rig.hub.bans().is_empty() && rig.hub.account_bans().is_empty());
+
+    flooder.send(0x00FD, &[]).await;
+    flooder.send(0x00FD, &[]).await;
+    flooder.expect_closed().await;
+    assert!(rig.hub.bans().is_empty(), "the address is not banned");
+    let bans = rig.hub.account_bans();
+    assert_eq!(bans.len(), 1);
+    assert_eq!(
+        (bans[0].account.as_str(), bans[0].by.as_str()),
+        ("Noisy", "auto")
+    );
+    assert_eq!(bans[0].expires_unix, Some(bans[0].created_unix + 600));
+
+    // The other player plays on; the banned account does not come back in.
+    bystander.send(ECHO, &[7]).await;
+    assert!(bystander.recv().await.is_some());
+    assert_eq!(player(&rig, "Noisy").await.1, 0);
+
+    // Alone on the address, a strike-out bans the address as before.
+    drop(bystander);
+    while rig.hub.accounts_online() > 0 {
+        tokio::task::yield_now().await;
+    }
+    let (mut alone, _) = player(&rig, "Third").await;
+    alone.send(0x00FD, &[]).await;
+    alone.send(0x00FD, &[]).await;
+    alone.expect_closed().await;
+    assert_eq!(rig.hub.bans().len(), 1);
+    assert_eq!(rig.hub.account_bans().len(), 1);
+}
+
+#[tokio::test]
 async fn follows_a_login_into_the_session_list() {
     let rig = rig(Policy::default()).await;
     let mut client = Client::connect(rig.addr).await;

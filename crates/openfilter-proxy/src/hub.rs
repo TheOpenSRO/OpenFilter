@@ -1143,6 +1143,32 @@ impl Hub {
         ban
     }
 
+    /// The ban for a connection that reached its strike limit. Its address,
+    /// unless other accounts are logged in from there: a household, an
+    /// internet cafe or a carrier's shared address is not shut out for what
+    /// one of its players sent. Then it is the connection's own account, and
+    /// a connection that has not logged in is only ended.
+    pub(crate) fn strike_out(&self, shared: &SessionShared, reason: &str, ban_secs: u64) {
+        let ip = shared.peer.ip();
+        let own = if shared.authenticated.load(Ordering::Relaxed) {
+            lock(&shared.username).clone()
+        } else {
+            None
+        };
+        let own_key = own.as_deref().map(account_key);
+        let others = lock(&self.sessions).values().any(|s| {
+            s.id != shared.id
+                && s.peer.ip() == ip
+                && s.authenticated.load(Ordering::Relaxed)
+                && lock(&s.username).as_deref().map(account_key) != own_key
+        });
+        if !others {
+            self.ban(Cidr::host(ip), reason, "auto", Some(ban_secs));
+        } else if let Some(account) = own {
+            self.ban_account(&account, reason, "auto", Some(ban_secs));
+        }
+    }
+
     /// Lifts the ban on exactly `target`. `false` when there is none.
     pub fn unban(&self, target: &Cidr, by: &str) -> bool {
         let lifted = lock(&self.gate).unban(target).is_some();

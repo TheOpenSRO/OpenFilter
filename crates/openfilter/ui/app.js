@@ -3455,7 +3455,7 @@ const SETTINGS = [
     { name: 'session.idle_timeout_secs', label: 'Seconds a connection may stay silent', kind: 'opt', none: 'no limit' },
     { name: 'session.strict_login', label: 'End a connection whose login cannot be read', kind: 'yes' },
   ] },
-  { title: 'Strikes', text: 'Each refused message is a strike. Enough of them in a short time ends the connection and can ban the address.', items: [
+  { title: 'Strikes', text: 'Each refused message is a strike. Enough of them in a short time ends the connection and can ban the address, or only the account when others play from the same address.', items: [
     { name: 'strikes', label: 'Strikes', kind: 'trio', words: ['strikes', 'end the connection'] },
   ] },
   { title: 'Accounts', items: [
@@ -3567,7 +3567,7 @@ function settingDialog(r) {
       };
       break;
     case 'trio': {
-      const ban = r.name === 'strikes' ? 'Then ban the address for, in seconds' : 'Ban the address for, in seconds';
+      const ban = r.name === 'strikes' ? 'Then ban for, in seconds' : 'Ban the address for, in seconds';
       fields = [
         { name: 'on', label: r.label, value: v ? 'on' : 'off', options: [['on', 'On'], ['off', 'Off']] },
         { name: 'limit', label: 'How many', value: v ? String(v.limit) : '', showIf: (f) => f.on === 'on' },

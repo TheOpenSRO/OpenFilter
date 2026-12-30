@@ -90,7 +90,8 @@ pre_login_max_frames = 30
 
 # ------------------------------------------------------------------ strikes
 # Every violation is a strike. `limit` strikes within `window_secs` end the
-# connection and ban the address for `ban_secs` (0: no ban).
+# connection and ban the address for `ban_secs` (0: no ban). When other accounts
+# are logged in from that address, only the connection's own account is banned.
 [strikes]
 limit = 20
 window_secs = 60

@@ -85,7 +85,10 @@ it.
 
 A violation is counted, reported as an event, and counts as strikes. Enough
 strikes inside the window end the connection and, if configured, ban the
-address.
+address. When other accounts are logged in from that address (a household, an
+internet cafe, a carrier's shared address), the ban goes to the account the
+connection is logged in as instead, and a connection that has not logged in is
+only ended (BUILT, v0.3.8).
 
 ## Answering at the edge
 

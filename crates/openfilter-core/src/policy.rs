@@ -66,14 +66,14 @@ impl Default for OpcodeRule {
 
 /// Strikes: violations are counted per connection, and a connection that
 /// collects `limit` of them within `window_ms` is ended and its address
-/// banned.
+/// banned, or its account when others are logged in from that address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StrikePolicy {
     /// Strikes that end the connection.
     pub limit: u32,
     /// How long a strike counts, in milliseconds.
     pub window_ms: u64,
-    /// How long the address is banned, in seconds (0: no ban, the connection
+    /// How long the ban lasts, in seconds (0: no ban, the connection
     /// is only ended).
     pub ban_secs: u64,
 }

@@ -323,7 +323,8 @@ Two lists: addresses and accounts. A ban can be for a time or until lifted,
 and carries a reason and who placed it. An address ban may be a range
 (`203.0.113.0/24`). A banned account is told so at login, in the game's own
 words. Bans placed by the filter itself (strike-outs, too many wrong
-passwords) are marked `auto` and expire on their own.
+passwords) are marked `auto` and expire on their own. A strike-out bans the
+address, or only the account when others are logged in from the same address.
 
 Bans by PC are the server's, on the Game server page.
 
