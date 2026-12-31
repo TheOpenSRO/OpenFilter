@@ -2,6 +2,10 @@
 
 OpenFilter and OpenSRO have independent version numbers. Each entry links to the changes, compatibility notes and downloads for that version.
 
+## [v0.3.9](https://github.com/TheOpenSRO/OpenFilter/releases/tag/v0.3.9) · 2026-12-31
+
+Finds banned words however they are hidden in a line. [Release notes](docs/release_notes/v0.3.9.md)
+
 ## [v0.3.8](https://github.com/TheOpenSRO/OpenFilter/releases/tag/v0.3.8) · 2026-12-30
 
 Bans the account, not everyone at its address, when one of several players there breaks a limit. [Release notes](docs/release_notes/v0.3.8.md)

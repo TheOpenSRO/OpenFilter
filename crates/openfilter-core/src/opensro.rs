@@ -302,12 +302,19 @@ pub fn login_username(payload: &[u8]) -> Option<String> {
 }
 
 /// A user name made safe to show: cut to [`USERNAME_DISPLAY_MAX`] characters,
-/// control characters replaced.
+/// control and invisible characters replaced. OpenSRO refuses a login whose
+/// name holds one, so it must not be shown, or looked up, as the name without.
 fn display_name(name: &[u8]) -> String {
     String::from_utf8_lossy(name)
         .chars()
         .take(USERNAME_DISPLAY_MAX)
-        .map(|c| if c.is_control() { '?' } else { c })
+        .map(|c| {
+            if c.is_control() || is_hidden(c) {
+                '?'
+            } else {
+                c
+            }
+        })
         .collect()
 }
 
@@ -367,14 +374,55 @@ pub const CHAT_TYPE_GLOBAL: u8 = 0x06;
 /// is cut for the log; the frame itself is forwarded or refused whole.
 pub const CHAT_TEXT_DISPLAY_MAX: usize = 512;
 
-/// Text made safe to show: cut to `max` characters, control characters
-/// replaced.
-fn display_text(text: &[u8], max: usize) -> String {
-    String::from_utf8_lossy(text)
-        .chars()
-        .take(max)
+/// The most combining marks kept in a row (OpenSRO's `wiretext.MaxMarks`).
+const MARKS_MAX: usize = 6;
+
+/// Text as OpenSRO's server reads it (`server/internal/wiretext`, `Clean` and
+/// `Line`): what is not UTF-8, control characters and invisible or
+/// direction-forcing characters are dropped, line ends and tabs are spaces,
+/// and marks beyond [`MARKS_MAX`] in a row go. The words a chat rule looks
+/// for must be looked for in what the other players will read: a banned word
+/// with an invisible character in it is that word again behind the server.
+fn wire_text(text: &[u8]) -> String {
+    let mut marks = 0;
+    text.utf8_chunks()
+        .flat_map(|chunk| chunk.valid().chars())
+        .filter(|&c| !is_hidden(c))
+        .filter(|&c| {
+            marks = if is_mark(c) { marks + 1 } else { 0 };
+            marks <= MARKS_MAX
+        })
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
+}
+
+/// A character `wiretext` takes out (its `refused`).
+fn is_hidden(c: char) -> bool {
+    let u = u32::from(c);
+    match u {
+        0x09 | 0x0a | 0x0d => false,
+        0..=0x1f | 0x7f..=0x9f | 0xad => true,
+        0x115f | 0x1160 | 0x3164 | 0xffa0 => true,
+        0x180e | 0x200b | 0xfeff | 0x2028..=0x202e | 0x2060..=0x206f => true,
+        0xfdd0..=0xfdef | 0xfff9..=0xfffb | 0xe0000..=0xe0fff => true,
+        _ => u & 0xfffe == 0xfffe,
+    }
+}
+
+/// The combining marks of the scripts the game is played in, and the
+/// invisible joiners and direction marks. `wiretext` knows every script's.
+fn is_mark(c: char) -> bool {
+    matches!(u32::from(c), 0x300..=0x36f | 0x483..=0x489 | 0x591..=0x5bd | 0x610..=0x61c | 0x64b..=0x65f | 0x670
+        | 0x1ab0..=0x1aff | 0x1dc0..=0x1dff | 0x200c..=0x200f | 0x20d0..=0x20ff | 0xfe00..=0xfe0f | 0xfe20..=0xfe2f)
+}
+
+/// Text made safe to show: [`wire_text`] cut to `max` characters.
+fn display_text(text: &[u8], max: usize) -> String {
+    let mut text = wire_text(text);
+    if let Some((at, _)) = text.char_indices().nth(max) {
+        text.truncate(at);
+    }
+    text
 }
 
 /// The character named by an [`OP_START`] or [`OP_ENTER_WORLD`] payload, for
@@ -451,7 +499,7 @@ pub fn gm_command(opcode: u16, payload: &[u8]) -> Option<GmCommand> {
     if rest.len() < 8 || line.is_empty() {
         return None;
     }
-    let typed = String::from_utf8_lossy(line);
+    let typed = String::from_utf8_lossy(line); // as typed: the server refuses an unclean one
     let typed = typed.trim();
     let word = typed
         .strip_prefix('/')
@@ -1921,5 +1969,53 @@ mod tests {
         assert!(with(many).check().is_err());
         let most: Vec<Pack> = (0..32).map(|i| pack(&format!("p{i}.pk3"), 1)).collect();
         assert!(with(most).encode().is_ok());
+    }
+
+    /// A rule's word is found however it was hidden, and text of every
+    /// language is left as it is.
+    #[test]
+    fn chat_is_read_as_the_server_passes_it_on() {
+        let sent = |text: &[u8]| {
+            let mut p = vec![1u8, 0, 0, 0];
+            p.extend_from_slice(&(text.len() as u16).to_le_bytes());
+            p.extend_from_slice(text);
+            chat_sent(OP_CHAT_SEND, &p).unwrap().text
+        };
+        for hidden in [
+            "ba\u{200b}d".as_bytes(),
+            "b\u{202e}ad".as_bytes(),
+            "ba\u{ad}\u{e0041}d".as_bytes(),
+            b"ba\x01d",
+            b"ba\xffd",
+            b"b\xe2\x80ad",
+        ] {
+            assert_eq!(sent(hidden), "bad", "{hidden:x?}");
+        }
+        for text in [
+            "안녕하세요",
+            "مُحَمَّدٌ",
+            "Straße ğüş",
+            "👩\u{200d}👧 ❤\u{fe0f}",
+            "e\u{301}",
+        ] {
+            assert_eq!(sent(text.as_bytes()), text);
+        }
+        assert_eq!(sent(b"two\r\nlines"), "two  lines");
+        let tower = format!("a{}b", "\u{301}".repeat(400));
+        assert_eq!(sent(tower.as_bytes()).chars().count(), 2 + MARKS_MAX);
+        assert_eq!(display_name("ad\u{200b}min".as_bytes()), "ad?min");
+        // No bytes stop it.
+        let mut x = 1313u32;
+        for _ in 0..20_000 {
+            let bytes: Vec<u8> = (0..x % 24)
+                .map(|_| {
+                    x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (x >> 24) as u8
+                })
+                .collect();
+            x = x.wrapping_add(1);
+            let shown = display_text(&bytes, 9);
+            assert!(shown.chars().count() <= 9 && !shown.chars().any(char::is_control));
+        }
     }
 }
