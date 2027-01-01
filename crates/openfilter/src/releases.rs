@@ -597,13 +597,14 @@ impl Releases {
             if u.result.is_some() {
                 return Err("this upload is over".into());
             }
-            if offset + data.len() as u64 <= u.have {
+            let end = offset.saturating_add(data.len() as u64);
+            if end <= u.have {
                 return Ok(u.have);
             }
             if u.busy || offset != u.have {
                 return Err(format!("the next part begins at {}", u.have));
             }
-            if offset + data.len() as u64 > u.size {
+            if end > u.size {
                 return Err("this is more than the file's size".into());
             }
             u.busy = true;

@@ -245,6 +245,7 @@ fn nothing_strange_gets_in() {
         .contains("tell them apart"));
     let id = r.begin(SHARED, "x", 4, None).unwrap();
     assert!(r.part(&id, 1, b"a").is_err() && r.part(&id, 0, b"abcde").is_err());
+    assert!(r.part(&id, u64::MAX, b"abc").is_err());
     r.part(&id, 0, b"ab").unwrap();
     assert!(r.finish(&id).err().unwrap().contains("2 of 4"));
     r.cancel(&id);

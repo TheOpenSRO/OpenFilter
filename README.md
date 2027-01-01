@@ -17,6 +17,8 @@ manage access, and change server settings while the game is running.
   items, inventory, pet bags, and personal or guild storage.
 - **Run your world.** Adjust rates, schedule notices, run chat games, and track
   unique monster kills.
+- **Ship your game.** Publish signed releases, and design and build a launcher of your
+  own that installs them and keeps itself up to date.
 
 The proxy can enforce connection rules on its own. Connect
 [TrueSRO’s control API](docs/TRUESRO_INTEGRATION.md#the-servers-control-api) for

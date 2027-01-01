@@ -2,6 +2,10 @@
 
 OpenFilter and TrueSRO (until 2026-12-31: OpenSRO) have independent version numbers. Each entry links to the changes, compatibility notes and downloads for that version.
 
+## [v0.4.0](https://github.com/TrueSRO/OpenFilter/releases/tag/v0.4.0) · 2027-01-01
+
+Releases of the game, and a launcher of your own, designed and built in the panel. [Release notes](docs/release_notes/v0.4.0.md)
+
 ## [v0.3.10](https://github.com/TrueSRO/OpenFilter/releases/tag/v0.3.10) · 2026-12-31
 
 Follows the project's new name, TrueSRO. [Release notes](docs/release_notes/v0.3.10.md)

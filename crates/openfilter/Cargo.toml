@@ -27,9 +27,9 @@ base64 = "0.22"
 futures-util = "0.3"
 getrandom = "0.4"
 # The launcher's format and patch engine.
-openlauncher-engine = { path = "/root/openlauncher-wt/main/crates/openlauncher-engine", default-features = false }
-openlauncher-import = { path = "/root/openlauncher-wt/main/crates/openlauncher-import" }
-openlauncher-format = { path = "/root/openlauncher-wt/main/crates/openlauncher-format" }
+openlauncher-engine = { git = "https://github.com/TrueSRO/OpenLauncher", tag = "v0.1.0", default-features = false }
+openlauncher-import = { git = "https://github.com/TrueSRO/OpenLauncher", tag = "v0.1.0" }
+openlauncher-format = { git = "https://github.com/TrueSRO/OpenLauncher", tag = "v0.1.0" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 sha2 = "0.11"
 tokio-util = { version = "0.7", features = ["io"] }
@@ -44,7 +44,7 @@ zip = { version = "9.7.3", default-features = false }
 
 [dev-dependencies]
 # With downloading, to test the host as a launcher meets it.
-openlauncher-engine = { path = "/root/openlauncher-wt/main/crates/openlauncher-engine" }
+openlauncher-engine = { git = "https://github.com/TrueSRO/OpenLauncher", tag = "v0.1.0" }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 tower = { version = "0.5", features = ["util"] }
 

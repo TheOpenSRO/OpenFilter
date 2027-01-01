@@ -909,6 +909,7 @@ impl Config {
                 releases.certificate.as_mut(),
                 releases.key.as_mut(),
                 releases.client_authorities.as_mut(),
+                releases.programs_keys.as_mut(),
             ];
             for path in paths.into_iter().flatten().filter(|p| p.is_relative()) {
                 *path = base.join(&*path);
@@ -2143,5 +2144,20 @@ strikes = 0
         assert_eq!(at(&own).as_deref(), Some("[::]:8443"));
         assert_eq!(at("serve = false"), None);
         assert!(toml::from_str::<ReleasesSection>("port = 1").is_err());
+    }
+
+    #[test]
+    fn the_releases_files_are_beside_the_configuration() {
+        let dir = std::env::temp_dir().join(format!("openfilter-paths-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("of.toml");
+        let text = include_str!("../../../openfilter.example.toml").to_owned()
+            + "\n[releases]\ncertificate = \"c\"\nkey = \"k\"\nclient_authorities = \"a\"\nprograms_keys = \"p\"\n";
+        std::fs::write(&path, text).unwrap();
+        let r = Config::load(&path).unwrap().releases.unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(r.dir, dir.join("releases"));
+        let files = [r.certificate, r.key, r.client_authorities, r.programs_keys];
+        assert_eq!(files, ["c", "k", "a", "p"].map(|f| Some(dir.join(f))));
     }
 }

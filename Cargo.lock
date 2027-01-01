@@ -1812,7 +1812,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "openfilter"
-version = "0.3.10"
+version = "0.4.0"
 dependencies = [
  "axum",
  "axum-server",
@@ -1845,7 +1845,7 @@ dependencies = [
 
 [[package]]
 name = "openfilter-core"
-version = "0.3.10"
+version = "0.4.0"
 dependencies = [
  "openfilter-wire",
  "serde",
@@ -1854,7 +1854,7 @@ dependencies = [
 
 [[package]]
 name = "openfilter-proxy"
-version = "0.3.10"
+version = "0.4.0"
 dependencies = [
  "openfilter-core",
  "openfilter-wire",
@@ -1867,11 +1867,12 @@ dependencies = [
 
 [[package]]
 name = "openfilter-wire"
-version = "0.3.10"
+version = "0.4.0"
 
 [[package]]
 name = "openlauncher-engine"
 version = "0.1.0"
+source = "git+https://github.com/TrueSRO/OpenLauncher?tag=v0.1.0#a824e410bd3b8c884073984f78173492ba876d51"
 dependencies = [
  "fastcdc",
  "fs4",
@@ -1888,6 +1889,7 @@ dependencies = [
 [[package]]
 name = "openlauncher-format"
 version = "0.1.0"
+source = "git+https://github.com/TrueSRO/OpenLauncher?tag=v0.1.0#a824e410bd3b8c884073984f78173492ba876d51"
 dependencies = [
  "serde",
  "serde_json",
@@ -1897,6 +1899,7 @@ dependencies = [
 [[package]]
 name = "openlauncher-import"
 version = "0.1.0"
+source = "git+https://github.com/TrueSRO/OpenLauncher?tag=v0.1.0#a824e410bd3b8c884073984f78173492ba876d51"
 dependencies = [
  "image",
  "openlauncher-format",
