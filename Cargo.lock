@@ -1871,8 +1871,8 @@ version = "0.4.1"
 
 [[package]]
 name = "openlauncher-engine"
-version = "0.2.0"
-source = "git+https://github.com/TrueSRO/OpenLauncher?tag=v0.2.0#91725bac688ed0c32c08dc5b86da8c0b5ca43777"
+version = "0.4.0"
+source = "git+https://github.com/TrueSRO/OpenLauncher?tag=v0.4.0#957299940c3b173cd858e93a2e06fc4bd13e7e48"
 dependencies = [
  "fastcdc",
  "fs4",
@@ -1888,8 +1888,8 @@ dependencies = [
 
 [[package]]
 name = "openlauncher-format"
-version = "0.2.0"
-source = "git+https://github.com/TrueSRO/OpenLauncher?tag=v0.2.0#91725bac688ed0c32c08dc5b86da8c0b5ca43777"
+version = "0.4.0"
+source = "git+https://github.com/TrueSRO/OpenLauncher?tag=v0.4.0#957299940c3b173cd858e93a2e06fc4bd13e7e48"
 dependencies = [
  "serde",
  "serde_json",
@@ -1898,11 +1898,12 @@ dependencies = [
 
 [[package]]
 name = "openlauncher-import"
-version = "0.2.0"
-source = "git+https://github.com/TrueSRO/OpenLauncher?tag=v0.2.0#91725bac688ed0c32c08dc5b86da8c0b5ca43777"
+version = "0.4.0"
+source = "git+https://github.com/TrueSRO/OpenLauncher?tag=v0.4.0#957299940c3b173cd858e93a2e06fc4bd13e7e48"
 dependencies = [
  "image",
  "openlauncher-format",
+ "zip",
 ]
 
 [[package]]
@@ -3569,6 +3570,7 @@ checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
+ "flate2",
  "getrandom 0.4.4",
  "indexmap",
  "libc",
@@ -3577,6 +3579,7 @@ dependencies = [
  "typed-path",
  "windows-sys 0.101.0",
  "zeroize",
+ "zopfli",
 ]
 
 [[package]]
@@ -3590,6 +3593,18 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zopfli"
+version = "0.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aaf7fc5d30c28483d93805c4a5e12b05bbb52407fa67c5f8bd552374cd01fb11"
+dependencies = [
+ "bumpalo",
+ "crc32fast",
+ "log",
+ "simd-adler32",
+]
 
 [[package]]
 name = "zstd"

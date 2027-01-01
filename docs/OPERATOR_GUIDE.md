@@ -556,6 +556,10 @@ The launcher for macOS comes as a zip with an app in it. It is signed, but by
 nobody Apple knows: a player who downloaded it has to allow it once under
 Privacy & Security in the system's settings.
 
+A launcher nobody designed takes the original launcher's look from the release's
+own `.pk2` and `.pk3` files when they hold all of its pictures, from the second
+start on. The designer shows this project's look until you take one or change it.
+
 **The game's start window** is the small window without a frame that shows
 while the game loads. Without pictures of your own it shows the client's.
 
