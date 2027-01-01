@@ -228,7 +228,7 @@ fn add(tiles: &mut Tiles, pack: &Arc<Pack>, e: &Entry, name: &str, dungeon: bool
     }
 }
 
-// OpenSRO worldmap_info_reader.gd, Dungeonmap section. A single image set
+// TrueSRO worldmap_info_reader.gd, Dungeonmap section. A single image set
 // can serve more than one region, and a region can have several floors.
 fn mappings(text: &str) -> BTreeMap<String, BTreeSet<u16>> {
     let mut out = BTreeMap::<String, BTreeSet<u16>>::new();

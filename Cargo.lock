@@ -633,7 +633,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "openfilter"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "axum",
  "base64",
@@ -643,7 +643,6 @@ dependencies = [
  "openfilter-core",
  "openfilter-proxy",
  "openfilter-wire",
- "opensro_native",
  "serde",
  "serde_json",
  "sha2",
@@ -654,12 +653,13 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "truesro_native",
  "ureq",
 ]
 
 [[package]]
 name = "openfilter-core"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "openfilter-wire",
  "serde",
@@ -668,7 +668,7 @@ dependencies = [
 
 [[package]]
 name = "openfilter-proxy"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "openfilter-core",
  "openfilter-wire",
@@ -681,16 +681,7 @@ dependencies = [
 
 [[package]]
 name = "openfilter-wire"
-version = "0.3.9"
-
-[[package]]
-name = "opensro_native"
-version = "0.1.0"
-source = "git+https://github.com/TheOpenSRO/OpenSRO.git?rev=f136de4038732e1a72c85317ad186c9b54c33604#f136de4038732e1a72c85317ad186c9b54c33604"
-dependencies = [
- "crc32fast",
- "miniz_oxide 0.9.1",
-]
+version = "0.3.10"
 
 [[package]]
 name = "percent-encoding"
@@ -1195,6 +1186,15 @@ dependencies = [
  "thread_local",
  "tracing-core",
  "tracing-log",
+]
+
+[[package]]
+name = "truesro_native"
+version = "0.1.0"
+source = "git+https://github.com/TrueSRO/TrueSRO.git?rev=e322c0a6a9aeb0a6669aa39b08cf3dacba5987b9#e322c0a6a9aeb0a6669aa39b08cf3dacba5987b9"
+dependencies = [
+ "crc32fast",
+ "miniz_oxide 0.9.1",
 ]
 
 [[package]]

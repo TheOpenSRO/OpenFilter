@@ -8,7 +8,7 @@ These hold for people and for AI agents alike.
   tables, no captures of real traffic. Tests build their own bytes.
 - **No code from other filters or from the game.** Not copied, not decompiled,
   not translated. A feature is designed from what it should do, as publicly
-  described, and from OpenSRO's own published protocol documents.
+  described, and from TrueSRO's own published protocol documents.
 - **No secrets.** No tokens, passwords, keys, addresses of real servers or
   names of real accounts, in code, tests, documents or commit messages.
 
@@ -17,8 +17,8 @@ These hold for people and for AI agents alike.
 - Never present a guess as fact. In documents, mark statements **BUILT** (in
   the code and tested), **DECIDED** (chosen, with the reason), **PROPOSED** (an
   idea, not built) or **OPEN** (not known).
-- What OpenFilter says about OpenSRO's wire or settings must come from OpenSRO's
-  source or documents, and say where. If OpenSRO changes, OpenFilter follows;
+- What OpenFilter says about TrueSRO's wire or settings must come from TrueSRO's
+  source or documents, and say where. If TrueSRO changes, OpenFilter follows;
   it does not fork the protocol.
 - A limit's default is a starting point unless it was measured; say which.
 
@@ -49,5 +49,5 @@ they are: a failing test is reported as failing.
 ## Scope
 
 OpenFilter is optional. Nothing here may make the game server depend on it, and
-nothing in OpenSRO is changed from this repository: what the filter needs from
-the server is written down in `docs/OPENSRO_INTEGRATION.md` as a proposal.
+nothing in TrueSRO is changed from this repository: what the filter needs from
+the server is written down in `docs/TRUESRO_INTEGRATION.md` as a proposal.

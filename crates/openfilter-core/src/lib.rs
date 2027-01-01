@@ -26,8 +26,8 @@
 //!   changed for a while, maintenance at a set time, notices.
 //! - [`ingame`] builds the menu and the windows the filter shows inside the
 //!   game, as documents the game server's UI hook draws.
-//! - [`opensro`] holds the few OpenSRO messages the filter reads or writes,
-//!   each taken from OpenSRO's own code and named there.
+//! - [`truesro`] holds the few TrueSRO messages the filter reads or writes,
+//!   each taken from TrueSRO's own code and named there.
 //!
 //! The program that owns the sockets is `openfilter-proxy`.
 
@@ -44,11 +44,11 @@ pub mod guard;
 pub mod ingame;
 pub mod inspect;
 pub mod net;
-pub mod opensro;
 pub mod policy;
 pub mod ranking;
 pub mod records;
 pub mod reward;
 pub mod schedule;
+pub mod truesro;
 
 pub use openfilter_wire as wire;

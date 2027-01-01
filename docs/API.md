@@ -69,7 +69,7 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | POST | `/alerts/test` | admin | posts one line to every `[[alert]]`: `{"alerts": [{"name": "staff", "ok": true, "error": null}]}`; `404` when none is set up. An error names the kind of failure, never the webhook's address |
 | GET | `/audit` | read | what operators did, oldest first: `{"audit": [{"unix": 1797297000, "by": "owner", "event": {"type": "banned", ...}}]}`. The newest 1,000 (`?limit=`, default 200): bans, mutes and kicks placed or lifted by hand, maintenance, reloads, requests to the game server. Kept apart from `/events` and, in `audit.json` in the state folder, across a restart |
 | GET | `/opcodes` | read | per-opcode counts since start |
-| GET | `/opcodes/names` | read | OpenSRO's name for each opcode its server code names: `{"names": [{"opcode": 24834, "hex": "0x6102", "name": "gateway login"}]}`. For showing to people; no rule goes by a name |
+| GET | `/opcodes/names` | read | TrueSRO's name for each opcode its server code names: `{"names": [{"opcode": 24834, "hex": "0x6102", "name": "gateway login"}]}`. For showing to people; no rule goes by a name |
 | GET | `/events` | read | event history (`?after=<seq>&limit=<n>`, at most 1000) |
 | GET | `/events/stream` | read | events as they happen (Server-Sent Events) |
 | GET | `/packs` | read | the packs named to clients |
@@ -122,7 +122,7 @@ A parameter or a column it does not know is a `400`.
     "answered": 12, "logins": 9, "login_failures": 3, "login_refusals": 1,
     "upstream_failures": 0
   },
-  "listeners": [{"name": "game", "bind": "0.0.0.0:15779", "upstream": "127.0.0.1:15778", "mode": "opensro", "proxy_header": false, "shared_links": 0}],
+  "listeners": [{"name": "game", "bind": "0.0.0.0:15779", "upstream": "127.0.0.1:15778", "mode": "truesro", "proxy_header": false, "shared_links": 0}],
   "bans": 1,
   "account_bans": 0,
   "maintenance": null,
@@ -157,7 +157,7 @@ A `login` event carries the same `device`.
 
 `bot` is `external`, `beside-client` or `builtin` for a connection whose
 client told the server it runs a bot and was accepted, else `null`. The filter
-reads it from the bot hello and the server's answer as they pass (OpenSRO's
+reads it from the bot hello and the server's answer as they pass (TrueSRO's
 `docs/protocol/bot_hello.md`); it does not decide anything and does not detect
 a bot that hides.
 
@@ -311,7 +311,7 @@ Invalidate the view on a change to `map.generation`.
 **DECIDED** — The browser component takes data and callbacks so another
 front end can reuse it. Load `ui/inspector.css`, `ui/model.js`,
 `ui/inspector-stats.js` and `ui/inspector.js` from `crates/openfilter`.
-Call `OpenSROInspector.mount(host, {character, items, storage, guild}, source)`.
+Call `TrueSROInspector.mount(host, {character, items, storage, guild}, source)`.
 Supply `source.assets(batch, signal)` and `source.model(name, signal)` returning
 JSON promises, and `source.icon(kind, id, signal)` returning a Blob promise.
 Set `source.backdrops` to request slot art. Call `view.update(snapshot)` on the
@@ -351,14 +351,14 @@ filter keeps up to 128 rendered tiles in memory. These are starting limits.
 positive ID identifies a floor, and null means the position could not be resolved.
 Account, device and network identifiers are omitted. Field mobs optionally use `GET /server/monsters` when
 `GET /server/capabilities` includes `routes["monsters.read"] = true`. See
-`OPENSRO_INTEGRATION.md` for the optional server contract.
+`TRUESRO_INTEGRATION.md` for the optional server contract.
 
 ### `/server/<path>`: the game server's control API
 
 With `[control]` set, a request for `/api/v1/server/<path>` is passed on to
-OpenSRO's control API as `/v1/<path>`, under the filter's own token for it,
+TrueSRO's control API as `/v1/<path>`, under the filter's own token for it,
 and the server's answer comes back as it is. The routes, bodies and answers
-are OpenSRO's (`docs/CONTROL_API.md` there): `status`, `settings`, `players`,
+are TrueSRO's (`docs/CONTROL_API.md` there): `status`, `settings`, `players`,
 `notice`, `notices/schedule`, `kick`, `mute`, `unmute`, `ban`, `unban`,
 `bans`, and round 921's grants: `message` (a line to one player), `silk`
 (give or take an account's silk, online or not) and `items` (an item into a
@@ -370,7 +370,7 @@ optional groups the server offers now), `characters` and
 digits, or negative for a dungeon). A name in the path is sent
 percent-encoded, 1 to 64 bytes. A list takes `q`, `limit` and `offset` (and
 the regions' `town` and `occupied`), and no other query: anything else is
-refused here with `400` and not sent. Round 924's writes (OpenSRO v0.1.694,
+refused here with `400` and not sent. Round 924's writes (TrueSRO v0.1.694,
 its "Writes") are passed on with an admin token: `PATCH characters/{name}`
 (`character`), `POST accounts/{name}/storage/items` and
 `guilds/{guild}/storage/items` (`storage`), `PATCH guilds/{guild}`
@@ -398,28 +398,28 @@ curl -H "Authorization: Bearer $TOKEN" -X POST -d '{"device": "a0b1c2d3e4f5", "m
 ```
 
 Check `GET server/settings` for available fields before sending a patch.
-On servers that offer them (OpenSRO's `docs/CONTROL_API.md`), these settings
+On servers that offer them (TrueSRO's `docs/CONTROL_API.md`), these settings
 can be changed independently. Send `null` for a field to reset it.
 
-- `durability_enabled` is a boolean, default `true`. Set it to `false` to prevent combat wear and new durability flaws from failed reinforcement. See OpenSRO `docs/CONTROL_API.md`.
+- `durability_enabled` is a boolean, default `true`. Set it to `false` to prevent combat wear and new durability flaws from failed reinforcement. See TrueSRO `docs/CONTROL_API.md`.
 - `weather_enabled` takes a boolean. The default is `true`.
 - `seasonal_decorations` replaces the whole array. Each entry names one
   `set` (`christmas`, `halloween`, `summer`, `obt`, `newyear`) and a `mode` (`on`, `off`,
   `scheduled`). A schedule requires RFC 3339 `start` (inclusive) and `end`
   (exclusive) times. Omitted sets are off. The default is `[]`.
-- `stack_sizes` replaces the category overrides on OpenSRO servers that
+- `stack_sizes` replaces the category overrides on TrueSRO servers that
   offer it. Each value is a whole number from 1 through 32767. For example,
   `{"stack_sizes":{"hp_potions":5000,"arrows":2500}}` sets two categories.
   Omit a key to use the server baseline for that category. Send
-  `{"stack_sizes":null}` to reset all categories. See OpenSRO
+  `{"stack_sizes":null}` to reset all categories. See TrueSRO
   `docs/CONTROL_API.md` and `server/internal/settings/stacks.go` for the
   supported keys and the item classification.
 - `new_player_gifts` (`true` or `false`), `new_account_silk`, `new_character_gold` and
-  `new_character_items` are what new players start with, on OpenSRO servers that
+  `new_character_items` are what new players start with, on TrueSRO servers that
   offer them (v0.1.890). The items are a list of `CODE_NAME:count`, for example
   `{"new_player_gifts":true,"new_account_silk":500,"new_character_items":["ITEM_NAME:20"]}`.
   The server refuses an item it does not have. The amounts stay while the switch is off. See
-  OpenSRO `docs/CONTROL_API.md` and `server/internal/settings/gifts.go`.
+  TrueSRO `docs/CONTROL_API.md` and `server/internal/settings/gifts.go`.
 - `minimap_buttons` replaces all five positions. Use distinct integers
   from 1 through 12. The default layout is
   `{"macro":1,"chest":2,"server_menu":3,"quests":4,"letters":5}`.
@@ -446,7 +446,7 @@ can be changed independently. Send `null` for a field to reset it.
 ```
 
 While maintenance is on, a login is refused before it reaches the server and
-the client is given the answer OpenSRO's server gives when it is under
+the client is given the answer TrueSRO's server gives when it is under
 inspection. The accounts in `[accounts] maintenance_accounts` and anyone at an
 address in `[gate] allow` still log in; an account ban still applies to them.
 `note` is optional and is for the other operators: players are not shown it.
@@ -552,7 +552,7 @@ count over and records `rankings_reset`.
 `GET /uniques` follows each unique monster by its code name from
 `unique_spawned` and `unique_killed`: `{"uniques": [{"code", "name", "alive"
 (the world ids standing, as far as the feed has told), "zone", "region",
-"local" (the region-local point the server sent, OpenSRO round 927, or null),
+"local" (the region-local point the server sent, TrueSRO round 927, or null),
 "spawned_unix", "killed_unix", "killer", "killer_account", "party_kill",
 "by_gm" (a GM spawned it last: one spawned in a town is removed at once with no death in the feed, so it may be shown standing when it is not),
 "spawns", "kills"}]}`, those standing first. It is kept in the same file, for
@@ -570,7 +570,7 @@ ranking reset. It contains no account names, addresses or device tags.
 ### `/handout`: reward everyone online
 
 Gives silk to each account in the world, or an item into each character's
-bag, through the game server's grants (OpenSRO round 921). Admin only.
+bag, through the game server's grants (TrueSRO round 921). Admin only.
 
 ```json
 {"silk": {"amount": 100, "balance": "gift"}, "min_level": 30, "one_per": "device",
@@ -805,7 +805,7 @@ always for a dropped line), `server_control` (see `/server/<path>`),
 `subject_id`, `limit`, `rule`, `zone`, `region`, `destination` (`zone`,
 `region`, `world`: where a refused teleport would have arrived, round 936),
 `reason`, `by`, `until`,
-`forever`, `suppressed`, `time`; the kinds and codes are OpenSRO's, in its
+`forever`, `suppressed`, `time`; the kinds and codes are TrueSRO's, in its
 `docs/CONTROL_API.md`: a `rule_refused` for a blocked skill, item or job
 names it in `subject` (and the skill's or item's id in `subject_id`), one for
 a job limit gives the `limit`, and one for a scoped rule (round 934, code
@@ -832,7 +832,7 @@ payments: `accounts` paid, at most 100 named, `paid` counting them all,
 of the windows in the game (`kind` `ui_menu`, `ui_action` or `ui_closed`; `teleported` for an arrival by teleport,
 the `character` and `account`, the `entry` picked or the `window` and
 `button`, and for a press the window's `inputs` as typed and `picks`, from
-OpenSRO's UI hook, its round 949). `seq` rises by one
+TrueSRO's UI hook, its round 949). `seq` rises by one
 per event; pass the last one seen as `after` to continue. The history keeps the
 most recent 2,000. An event never carries a password or a token (the hook has no password
 field), and no payload but one: the line of a `gm_command`.

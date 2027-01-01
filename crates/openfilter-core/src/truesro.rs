@@ -1,10 +1,10 @@
-//! The OpenSRO messages the filter reads or writes.
+//! The TrueSRO messages the filter reads or writes.
 //!
-//! Every opcode and layout here is taken from OpenSRO's own code, named
+//! Every opcode and layout here is taken from TrueSRO's own code, named
 //! beside it. Nothing is guessed: a message that is not here is forwarded
 //! unread.
 //!
-//! | opcode | direction | what | OpenSRO source |
+//! | opcode | direction | what | TrueSRO source |
 //! |---|---|---|---|
 //! | `0x0001` | client to server | login: user name, password | `server/internal/session/login.go` |
 //! | `0x0002` | server to client | login result: ok byte, reason | `server/internal/session/login.go`, `wire.go` |
@@ -15,7 +15,7 @@
 //! | `0x0007` / `0x0008` | question / answer | server status | `server/internal/session/serverstatus.go` |
 //! | `0x0009` / `0x000A` | question / answer | client packs | `server/internal/clientpacks/manifest.go`, `docs/protocol/asset_packs.md` |
 //!
-//! A string on OpenSRO's own wire is a `u16` little-endian byte length and
+//! A string on TrueSRO's own wire is a `u16` little-endian byte length and
 //! then that many UTF-8 bytes (`encodeStrings`, `session/wire.go`).
 
 use std::sync::OnceLock;
@@ -55,7 +55,7 @@ pub const OP_GATEWAY_LOGIN: u16 = 0x6102;
 /// 1 accepted or 2 refused, then fields the filter does not read.
 pub const OP_GATEWAY_LOGIN_ACK: u16 = 0xA102;
 
-/// The opcodes OpenSRO's session code names as sent by a client that has not
+/// The opcodes TrueSRO's session code names as sent by a client that has not
 /// logged in: both logins, register and the three pre-login questions.
 /// Whether a client build sends anything else before login was not measured.
 pub const PRE_LOGIN_OPCODES: [u16; 8] = [
@@ -84,7 +84,7 @@ pub const OP_BOT_HELLO: u16 = 0x000C;
 pub const OP_BOT_ANSWER: u16 = 0x000D;
 
 /// What kind of bot a client says it runs (`kind` in
-/// `docs/protocol/bot_hello.md`). The names are the ones OpenSRO's log,
+/// `docs/protocol/bot_hello.md`). The names are the ones TrueSRO's log,
 /// metrics and control API use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -98,7 +98,7 @@ pub enum BotKind {
 }
 
 impl BotKind {
-    /// OpenSRO's name for the kind.
+    /// TrueSRO's name for the kind.
     pub fn as_str(self) -> &'static str {
         match self {
             BotKind::External => "external",
@@ -142,7 +142,7 @@ pub fn bot_hello(opcode: u16, payload: &[u8]) -> Option<BotHello> {
 }
 
 /// The server's verdict on one bot hello (`verdict` in
-/// `docs/protocol/bot_hello.md`), under the names OpenSRO's log and metrics
+/// `docs/protocol/bot_hello.md`), under the names TrueSRO's log and metrics
 /// use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -158,7 +158,7 @@ pub enum BotVerdict {
 }
 
 impl BotVerdict {
-    /// OpenSRO's name for the verdict.
+    /// TrueSRO's name for the verdict.
     pub fn as_str(self) -> &'static str {
         match self {
             BotVerdict::Accepted => "accepted",
@@ -193,12 +193,12 @@ pub fn bot_answer(opcode: u16, payload: &[u8]) -> Option<BotVerdict> {
 /// `server/internal/session/device.go`, `docs/protocol/device_id.md`).
 pub const OP_DEVICE_HELLO: u16 = 0x000B;
 
-/// How many hex characters of a device id are shown: OpenSRO's own tag
+/// How many hex characters of a device id are shown: TrueSRO's own tag
 /// length (`TagLen`, `server/internal/device/device.go`).
 pub const DEVICE_TAG_LEN: usize = 12;
 
 /// The tag of the device id in an [`OP_DEVICE_HELLO`] payload: the id's first
-/// [`DEVICE_TAG_LEN`] hex characters, which is what OpenSRO's server writes in
+/// [`DEVICE_TAG_LEN`] hex characters, which is what TrueSRO's server writes in
 /// its own log and GM console (`ID.Tag`). `None` for another opcode and for a
 /// hello the server would not read (`DecodeHello`: a version other than 1, a
 /// length other than 33, the zero id).
@@ -222,15 +222,15 @@ pub fn device_tag(opcode: u16, payload: &[u8]) -> Option<String> {
     )
 }
 
-/// OpenSRO's opcodes by name: `opcode <tab> name <tab> constant <tab> file`,
-/// written by `tools/opcode_names.py` from the `Op` constants of OpenSRO's
+/// TrueSRO's opcodes by name: `opcode <tab> name <tab> constant <tab> file`,
+/// written by `tools/opcode_names.py` from the `Op` constants of TrueSRO's
 /// server code. The file's head says from which commit.
 const OPCODE_NAMES: &str = include_str!("opcode_names.tsv");
 
-/// Every opcode OpenSRO's server code names, in order, each with a few plain
+/// Every opcode TrueSRO's server code names, in order, each with a few plain
 /// words made from the name of its constant there (`OpStallOpen` is "stall
 /// open"). The names are for people reading a list; no rule goes by them. An
-/// opcode missing here is one OpenSRO's code does not name, not one that is
+/// opcode missing here is one TrueSRO's code does not name, not one that is
 /// not sent.
 pub fn opcode_names() -> &'static [(u16, &'static str)] {
     static NAMES: OnceLock<Vec<(u16, &'static str)>> = OnceLock::new();
@@ -259,7 +259,7 @@ pub fn opcode_name(opcode: u16) -> Option<&'static str> {
         .map(|at| names[at].1)
 }
 
-/// Appends a string as OpenSRO's wire writes it. The caller keeps `s` under
+/// Appends a string as TrueSRO's wire writes it. The caller keeps `s` under
 /// 65,536 bytes.
 fn put_string(out: &mut Vec<u8>, s: &[u8]) {
     debug_assert!(s.len() <= usize::from(u16::MAX));
@@ -287,7 +287,7 @@ fn take_string(data: &[u8]) -> Option<(&[u8], &[u8])> {
 pub const USERNAME_DISPLAY_MAX: usize = 64;
 
 /// The user name of an [`OP_LOGIN`] payload, for display: exactly two
-/// strings and nothing after them, as OpenSRO's server requires
+/// strings and nothing after them, as TrueSRO's server requires
 /// (`DecodeLoginRequest`). `None` when the payload is not that shape.
 ///
 /// The password is never returned, kept or logged. Control characters in the
@@ -302,7 +302,7 @@ pub fn login_username(payload: &[u8]) -> Option<String> {
 }
 
 /// A user name made safe to show: cut to [`USERNAME_DISPLAY_MAX`] characters,
-/// control and invisible characters replaced. OpenSRO refuses a login whose
+/// control and invisible characters replaced. TrueSRO refuses a login whose
 /// name holds one, so it must not be shown, or looked up, as the name without.
 fn display_name(name: &[u8]) -> String {
     String::from_utf8_lossy(name)
@@ -320,7 +320,7 @@ fn display_name(name: &[u8]) -> String {
 
 /// The user name of an [`OP_GATEWAY_LOGIN`] payload, for display: a content
 /// id byte, two strings, and exactly the two bytes of the shard id, as
-/// OpenSRO's server requires (`DecodeGatewayLoginRequest`). `None` when the
+/// TrueSRO's server requires (`DecodeGatewayLoginRequest`). `None` when the
 /// payload is not that shape. The password is never returned, kept or logged.
 pub fn gateway_login_username(payload: &[u8]) -> Option<String> {
     let (_content_id, rest) = payload.split_first()?;
@@ -344,7 +344,7 @@ pub fn gateway_login_ack_ok(payload: &[u8]) -> Option<bool> {
 }
 
 /// Whether an [`OP_LOGIN_RESULT`] payload says the login was accepted.
-/// `None` for an empty payload, which OpenSRO's decoder refuses.
+/// `None` for an empty payload, which TrueSRO's decoder refuses.
 pub fn login_result_ok(payload: &[u8]) -> Option<bool> {
     payload.first().map(|&b| b != 0)
 }
@@ -367,17 +367,17 @@ pub const OP_CHAT_SEND: u16 = 0x00A5;
 /// A global chat line from a client (`OpChatGlobal`, the same file): the
 /// 8-byte inventory slot of the item that pays for it, then the message.
 pub const OP_CHAT_GLOBAL: u16 = 0x00A8;
-/// The chat type OpenSRO's server gives a global line (`ChatGlobal`).
+/// The chat type TrueSRO's server gives a global line (`ChatGlobal`).
 pub const CHAT_TYPE_GLOBAL: u8 = 0x06;
 
 /// The longest chat text kept for the chat log, in characters. A longer one
 /// is cut for the log; the frame itself is forwarded or refused whole.
 pub const CHAT_TEXT_DISPLAY_MAX: usize = 512;
 
-/// The most combining marks kept in a row (OpenSRO's `wiretext.MaxMarks`).
+/// The most combining marks kept in a row (TrueSRO's `wiretext.MaxMarks`).
 const MARKS_MAX: usize = 6;
 
-/// Text as OpenSRO's server reads it (`server/internal/wiretext`, `Clean` and
+/// Text as TrueSRO's server reads it (`server/internal/wiretext`, `Clean` and
 /// `Line`): what is not UTF-8, control characters and invisible or
 /// direction-forcing characters are dropped, line ends and tabs are spaces,
 /// and marks beyond [`MARKS_MAX`] in a row go. The words a chat rule looks
@@ -457,7 +457,7 @@ pub fn entered_world(opcode: u16, payload: &[u8]) -> Option<bool> {
 /// the chat log.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChatSent {
-    /// OpenSRO's chat type byte; [`CHAT_TYPE_GLOBAL`] for an
+    /// TrueSRO's chat type byte; [`CHAT_TYPE_GLOBAL`] for an
     /// [`OP_CHAT_GLOBAL`].
     pub kind: u8,
     /// Who a whisper is for; empty otherwise.
@@ -478,14 +478,14 @@ pub struct GmCommand {
     pub character: String,
     /// The line as typed, made safe to show.
     pub line: String,
-    /// The command: the line's first word as OpenSRO's server takes it
+    /// The command: the line's first word as TrueSRO's server takes it
     /// (`Run`, `server/internal/gm/gm.go`: trimmed, one leading `/`
     /// removed, split at white space, lowered). Bytes that are not
     /// UTF-8 show as U+FFFD. Empty for a line of white space.
     pub word: String,
 }
 
-/// The GM console line of an [`OP_GM_COMMAND`] payload, in the shape OpenSRO's
+/// The GM console line of an [`OP_GM_COMMAND`] payload, in the shape TrueSRO's
 /// server requires (`DecodeGMCommandRequest`: two strings, then at least the
 /// 8 bytes of the selected monster). `None` for another opcode, another
 /// shape, and for the empty line every client sends when it enters the world
@@ -516,7 +516,7 @@ pub fn gm_command(opcode: u16, payload: &[u8]) -> Option<GmCommand> {
 }
 
 /// The chat line of an [`OP_CHAT_SEND`] or [`OP_CHAT_GLOBAL`] payload, in the
-/// shape OpenSRO's server requires (`DecodeChatSendRequest`,
+/// shape TrueSRO's server requires (`DecodeChatSendRequest`,
 /// `DecodeChatGlobalRequest`). `None` for another opcode or another shape:
 /// the server refuses those itself.
 pub fn chat_sent(opcode: u16, payload: &[u8]) -> Option<ChatSent> {
@@ -567,12 +567,12 @@ const LOGIN_ERR_IP_LIMIT: u8 = 8;
 const LOGIN_BLOCK_PUNISHED: u8 = 1;
 /// The block kind for a server under inspection (`LoginBlockInspection`).
 const LOGIN_BLOCK_INSPECTION: u8 = 2;
-/// What OpenSRO's server writes in an [`OP_LOGIN_RESULT`] when it is under
+/// What TrueSRO's server writes in an [`OP_LOGIN_RESULT`] when it is under
 /// inspection (`LoginRefusedInspection`,
 /// `server/internal/session/serverstatus.go`).
 const LEGACY_INSPECTION: &str =
     "Cannot connect to the server because the server is now in inspection.";
-/// What OpenSRO's server writes in an [`OP_LOGIN_RESULT`] for a wrong name
+/// What TrueSRO's server writes in an [`OP_LOGIN_RESULT`] for a wrong name
 /// or password (`LegacyReason`, `server/internal/session/loginservice.go`).
 const LEGACY_WRONG_PASSWORD: &[u8] = b"invalid username or password";
 
@@ -585,7 +585,7 @@ pub fn gateway_login_ack_wrong_password(payload: &[u8]) -> bool {
 
 /// Whether an [`OP_LOGIN_RESULT`] payload refuses the login for a wrong name
 /// or password. The older answer carries only words, so this goes by the
-/// words OpenSRO's server writes (`LegacyReason`): a server that words it
+/// words TrueSRO's server writes (`LegacyReason`): a server that words it
 /// differently is not counted.
 pub fn login_result_wrong_password(payload: &[u8]) -> bool {
     let Some((&0, rest)) = payload.split_first() else {
@@ -664,7 +664,7 @@ fn refusal_reason(reason: &str) -> Vec<u8> {
 }
 
 /// The answer the filter gives a login it refuses itself: the opcode and
-/// payload OpenSRO's server would answer `request_opcode` with for the same
+/// payload TrueSRO's server would answer `request_opcode` with for the same
 /// outcome, so the client shows its own message for it.
 ///
 /// For [`OP_GATEWAY_LOGIN`] (`LoginAck.Encode`, `loginack.go`):
@@ -678,7 +678,7 @@ fn refusal_reason(reason: &str) -> Vec<u8> {
 /// | too many accounts from the address | `[2, 8]`: the per-address limit |
 ///
 /// The end time is six `u16` (year, month, day, hour, minute, second) and a
-/// `u32` fraction, in UTC; OpenSRO's server sends its own local time there.
+/// `u32` fraction, in UTC; TrueSRO's server sends its own local time there.
 /// A ban until lifted is sent as ending 9999-12-31.
 ///
 /// For [`OP_LOGIN`]: `[0, reason]`, the reason in words
@@ -746,7 +746,7 @@ pub fn login_refusal_answer(request_opcode: u16, refusal: &LoginRefusal) -> (u16
 /// the [`OP_FRONT_END_THEME`] payload.
 ///
 /// Every value is a name the client resolves inside a fixed folder of its
-/// own, so each is held to the pattern OpenSRO's server holds it to
+/// own, so each is held to the pattern TrueSRO's server holds it to
 /// (`NewFrontEndTheme`). An empty field means "not set": the client uses its
 /// own default.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -826,7 +826,7 @@ fn valid_image(s: &str) -> bool {
 }
 
 impl Theme {
-    /// Why this theme cannot be served (`Ok` when it can). OpenSRO's server
+    /// Why this theme cannot be served (`Ok` when it can). TrueSRO's server
     /// drops a bad value with a warning; a filter's configuration is refused
     /// instead, so an operator's typing error is seen at once.
     pub fn validate(&self) -> Result<(), String> {
@@ -1233,7 +1233,7 @@ mod tests {
     }
 
     #[test]
-    fn names_the_opcodes_as_opensro_does() {
+    fn names_the_opcodes_as_truesro_does() {
         // Every line of the table is read, and no opcode is there twice.
         let lines = OPCODE_NAMES
             .lines()
@@ -1257,7 +1257,7 @@ mod tests {
 
     #[test]
     fn reads_a_bot_hello_and_its_answer_as_the_server_does() {
-        // The vectors of OpenSRO's document.
+        // The vectors of TrueSRO's document.
         assert_eq!(
             bot_hello(OP_BOT_HELLO, &[1, 1, 1]),
             Some(BotHello {
@@ -1644,7 +1644,7 @@ mod tests {
     }
 
     #[test]
-    fn encodes_a_theme_as_opensro_does() {
+    fn encodes_a_theme_as_truesro_does() {
         let theme = Theme {
             intro: "roc".into(),
             bgm: "maintheme_cut.ogg".into(),
@@ -1756,7 +1756,7 @@ mod tests {
         25, 26, 27, 28, 29, 30, 31,
     ];
 
-    /// The vectors of OpenSRO's `client/scripts/net/testdata/
+    /// The vectors of TrueSRO's `client/scripts/net/testdata/
     /// client_packs_golden.json`, which its server and its client are both
     /// held to: (fields, hex).
     fn golden() -> Vec<(PackManifest, &'static str)> {
@@ -1823,7 +1823,7 @@ mod tests {
     }
 
     #[test]
-    fn manifest_matches_opensros_golden_vectors() {
+    fn manifest_matches_truesros_golden_vectors() {
         for (fields, text) in golden() {
             let bytes = hex(text);
             assert_eq!(fields.encode().unwrap(), bytes, "encoding {fields:?}");
@@ -1832,7 +1832,7 @@ mod tests {
     }
 
     #[test]
-    fn manifest_refuses_opensros_error_vectors() {
+    fn manifest_refuses_truesros_error_vectors() {
         let one = "0100000000000000 | 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f | 0000";
         let bad = [
             ("version 2", "02 | 00 | 0000 | 00".to_string()),

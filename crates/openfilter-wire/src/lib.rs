@@ -1,8 +1,8 @@
-//! OpenSRO's client-server frame codec, for a program that sits between the
+//! TrueSRO's client-server frame codec, for a program that sits between the
 //! two ends.
 //!
-//! The framing is the one OpenSRO's game connection uses, as written in
-//! OpenSRO's `docs/protocol/PACKET_FORMAT.md` and implemented by its server
+//! The framing is the one TrueSRO's game connection uses, as written in
+//! TrueSRO's `docs/protocol/PACKET_FORMAT.md` and implemented by its server
 //! (`server/internal/proto/packet.go`). One frame is a 6-byte header followed
 //! by the payload:
 //!
@@ -15,11 +15,11 @@
 //!
 //! A filter forwards what it did not write, so a [`Frame`] keeps the bytes it
 //! arrived as, the two security bytes included, and [`Frame::as_bytes`] gives
-//! them back unchanged. OpenSRO's own connection writes zero for both today;
+//! them back unchanged. TrueSRO's own connection writes zero for both today;
 //! a frame this crate builds itself ([`Frame::new`]) does the same.
 //!
 //! A frame whose length field has the top bit set is refused
-//! ([`WireError::Encrypted`]), as OpenSRO's server refuses it: its payload
+//! ([`WireError::Encrypted`]), as TrueSRO's server refuses it: its payload
 //! cannot be read and the stream cannot be followed past it.
 //!
 //! The codec is sans-I/O: [`FrameReader`] is fed bytes and hands back frames.
@@ -88,7 +88,7 @@ impl std::error::Error for WireError {}
 
 impl Frame {
     /// Builds a frame with this opcode and payload. The rolling byte and the
-    /// checksum byte are zero, as OpenSRO's own connection writes them.
+    /// checksum byte are zero, as TrueSRO's own connection writes them.
     pub fn new(opcode: u16, payload: &[u8]) -> Result<Self, WireError> {
         let len = payload.len();
         if len > MAX_PAYLOAD {
@@ -253,7 +253,7 @@ mod tests {
 
     #[test]
     fn refuses_the_flagged_length_and_stays_refused() {
-        // The same bytes OpenSRO's server test uses: length 0x8000.
+        // The same bytes TrueSRO's server test uses: length 0x8000.
         let mut reader = FrameReader::new();
         reader.push(&[0x00, 0x80, 0x30, 0x01, 0x00, 0x00]);
         let refused = Err(WireError::Encrypted { opcode: 0x0130 });

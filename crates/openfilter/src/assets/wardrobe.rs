@@ -1,7 +1,7 @@
 //! Resolve inspection metadata from the same Media tables as the game.
 //! Keep paths private and independent of player data. Only the caller's
 //! authenticated icon and model handlers should turn them into files.
-//! See OpenSRO docs/protocol/item_tooltip.md and magic_options.md for
+//! See TrueSRO docs/protocol/item_tooltip.md and magic_options.md for
 //! the reference columns, variance groups and packed option ranges.
 use super::{decode, inspect::Library, png};
 use axum::body::Bytes;

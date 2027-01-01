@@ -44,16 +44,16 @@ pub const FIRINGS_PER_MINUTE: usize = 30;
 pub const TRACKED_MAX: usize = 10_000;
 /// How the actions of an automation are signed: `automation: <name>`.
 pub const BY_PREFIX: &str = "automation: ";
-/// The most silk one action gives or takes: OpenSRO's own bound
+/// The most silk one action gives or takes: TrueSRO's own bound
 /// (`POST /v1/silk`, docs/CONTROL_API.md "Grants (round 921)").
 pub const SILK_MAX: i64 = 1_000_000;
 /// The most items one action gives. The game server holds a grant to the
 /// item's stack size; this is only a bound on what is kept.
 pub const ITEM_COUNT_MAX: u32 = 10_000;
-/// The highest plus an item may be given with: OpenSRO's `max_plus` range.
+/// The highest plus an item may be given with: TrueSRO's `max_plus` range.
 pub const PLUS_MAX: u8 = 250;
 
-/// How a message is shown to its player (OpenSRO's `as`).
+/// How a message is shown to its player (TrueSRO's `as`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Shown {
@@ -62,7 +62,7 @@ pub enum Shown {
     System,
     /// A whisper from the server's name.
     Whisper,
-    /// OpenSRO's big notice across the screen.
+    /// TrueSRO's big notice across the screen.
     Banner,
 }
 
@@ -77,7 +77,7 @@ impl Shown {
     }
 }
 
-/// Which of an account's balances silk goes to (OpenSRO's silk `kind`).
+/// Which of an account's balances silk goes to (TrueSRO's silk `kind`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Balance {
@@ -964,7 +964,7 @@ mod tests {
     #[test]
     fn the_game_servers_rule_refusals_can_be_counted() {
         // The panel's recipe for someone pushing against a rule by place
-        // (OpenSRO round 934's `scoped_rule` refusals).
+        // (TrueSRO round 934's `scoped_rule` refusals).
         let mut a = Automations::default();
         a.add(
             rule(

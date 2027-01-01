@@ -1,8 +1,8 @@
 //! The game server's control API, reached for the operator.
 //!
-//! OpenSRO's server has an HTTP API of its own for changing its rules while
+//! TrueSRO's server has an HTTP API of its own for changing its rules while
 //! it runs, sending notices, and kicking, muting and banning by what only the
-//! server knows: a character, a device (`docs/CONTROL_API.md` in OpenSRO;
+//! server knows: a character, a device (`docs/CONTROL_API.md` in TrueSRO;
 //! `server/internal/control`). The filter does not copy any of that. With
 //! `[control]` set it passes an operator's request on, under the filter's own
 //! token for that API, so the panel is one place for both.
@@ -42,7 +42,7 @@ pub enum Access {
     Change(&'static str),
 }
 
-/// A name or id in a route's path: 1 to 64 bytes (OpenSRO's bound), without
+/// A name or id in a route's path: 1 to 64 bytes (TrueSRO's bound), without
 /// a control character.
 fn named(segment: &str) -> bool {
     !segment.is_empty() && segment.len() <= 64 && !segment.chars().any(char::is_control)
@@ -65,7 +65,7 @@ pub fn wire_path(path: &str) -> String {
 
 /// The query a request may carry, as the browser encoded it: a read only
 /// `q`, `limit`, `offset`, and the region list's `town` and `occupied`
-/// (OpenSRO answers 400 to any other), a `DELETE`
+/// (TrueSRO answers 400 to any other), a `DELETE`
 /// only `request_id` and `count` (round 924's takes), and nothing else
 /// may; printable ASCII without spaces, at most 400 bytes. `None` when it is
 /// anything else.
@@ -102,11 +102,11 @@ pub fn route(method: &str, path: &str) -> Option<Access> {
         ("POST", "silk") => Change("silk"),
         ("POST", "items") => Change("items"),
         ("POST", "unban") | ("DELETE", "ban") => Change("unban"),
-        // Round 923's reads (OpenSRO docs/CONTROL_API.md, "Reads").
+        // Round 923's reads (TrueSRO docs/CONTROL_API.md, "Reads").
         ("GET", "capabilities" | "characters" | "guilds" | "unions") => Read,
-        // Round 936's regions (OpenSRO docs/CONTROL_API.md, "Regions").
+        // Round 936's regions (TrueSRO docs/CONTROL_API.md, "Regions").
         ("GET", "regions") => Read,
-        // Round 949's UI hook (OpenSRO docs/CONTROL_API.md, "The UI hook").
+        // Round 949's UI hook (TrueSRO docs/CONTROL_API.md, "The UI hook").
         ("GET", "ui/menu") => Read,
         ("PUT", "ui/menu") => Change("ui_menu"),
         _ => return named_route(method, path),
@@ -114,13 +114,13 @@ pub fn route(method: &str, path: &str) -> Option<Access> {
     Some(access)
 }
 
-/// A region's id as OpenSRO takes it: up to five digits, or a dungeon's
+/// A region's id as TrueSRO takes it: up to five digits, or a dungeon's
 /// written as a signed short.
 fn region_id(segment: &str) -> bool {
     digits(segment.strip_prefix('-').unwrap_or(segment), 5)
 }
 
-/// An id of the UI hook, as OpenSRO takes it: 1 to 32 of `A-Z a-z 0-9 . _ :
+/// An id of the UI hook, as TrueSRO takes it: 1 to 32 of `A-Z a-z 0-9 . _ :
 /// -` (its `docs/CONTROL_API.md`, "The UI hook").
 pub fn ui_id(segment: &str) -> bool {
     (1..=32).contains(&segment.len())
@@ -134,7 +134,7 @@ fn digits(segment: &str, most: usize) -> bool {
 }
 
 /// The routes that name something in their path: round 923's reads and
-/// round 924's writes (OpenSRO `docs/CONTROL_API.md`, "Reads" and
+/// round 924's writes (TrueSRO `docs/CONTROL_API.md`, "Reads" and
 /// "Writes"), and a scheduled notice.
 fn named_route(method: &str, path: &str) -> Option<Access> {
     use Access::{Change, Read};
@@ -357,7 +357,7 @@ fn feed_text(event: &serde_json::Value, key: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// The feed's kinds that are facts of play or grants (OpenSRO round 921,
+/// The feed's kinds that are facts of play or grants (TrueSRO round 921,
 /// docs/CONTROL_API.md "The kinds"): each becomes a `game` event rather than
 /// a `server` one, so that what follows the server's refusals and
 /// punishments is not handed every level gained.
@@ -415,13 +415,13 @@ fn clean(value: &serde_json::Value, depth: u8) -> serde_json::Value {
     }
 }
 
-/// The feed's kinds that are a player's use of the UI hook (OpenSRO round
+/// The feed's kinds that are a player's use of the UI hook (TrueSRO round
 /// 949, docs/CONTROL_API.md "The kinds"), and the teleport of a player whose
 /// client has it (round 1181).
 pub const UI_KINDS: [&str; 4] = ["ui_menu", "ui_action", "ui_closed", "teleported"];
 
 /// The most inputs and picks of a window read from one event: a window
-/// holds at most 32 blocks (OpenSRO's `document_parts`).
+/// holds at most 32 blocks (TrueSRO's `document_parts`).
 const UI_PARTS_MAX: usize = 32;
 
 /// A player's use of the UI hook; `None` when the event names no character
@@ -615,7 +615,7 @@ pub async fn follow(control: Control, hub: Arc<Hub>, until: impl std::future::Fu
                 Err(why) => (why, Duration::from_secs(60)),
             },
             Ok(answer) if answer.status == 404 => (
-                "the game server has no event feed (it came with OpenSRO v0.1.675)".to_string(),
+                "the game server has no event feed (it came with TrueSRO v0.1.675)".to_string(),
                 Duration::from_secs(300),
             ),
             Ok(answer) if answer.status == 401 => (

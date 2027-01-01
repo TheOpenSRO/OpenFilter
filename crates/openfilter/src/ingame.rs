@@ -1,5 +1,5 @@
 //! Shows the filter's windows inside the game (`openfilter_core::ingame`)
-//! through the game server's UI hook (OpenSRO round 949, its
+//! through the game server's UI hook (TrueSRO round 949, its
 //! `docs/CONTROL_API.md`, "The UI hook"): keeps the filter's entries in the
 //! game's menu, and answers a player's pick or press with a window.
 //!

@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const context = vm.createContext({});
 vm.runInContext(fs.readFileSync('crates/openfilter/ui/inspector-stats.js', 'utf8'), context);
-const { openSROItemStats: stats, openSROOption: option } = context;
+const { trueSROItemStats: stats, trueSROOption: option } = context;
 const weapon = { stats: [
   { label: 'Attack', group: 4, format: 'int', inc: 1.25, range: [100, 131], high: [200, 262] },
   { label: 'Durability', group: 0, format: 'durability', range: [60, 103] },

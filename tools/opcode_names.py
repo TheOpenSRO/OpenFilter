@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Writes crates/openfilter-core/src/opcode_names.tsv from OpenSRO's source.
+"""Writes crates/openfilter-core/src/opcode_names.tsv from TrueSRO's source.
 
-OpenFilter names an opcode the way OpenSRO's server code names it, and no
-other way: this reads the `Op...` constants of an OpenSRO checkout and turns
+OpenFilter names an opcode the way TrueSRO's server code names it, and no
+other way: this reads the `Op...` constants of an TrueSRO checkout and turns
 each into a few plain words. Nothing is taken from anywhere else.
 
-    tools/opcode_names.py /path/to/opensro [revision]
+    tools/opcode_names.py /path/to/truesro [revision]
 
 The checkout is only read (`git grep` on the revision, `origin/dev` unless
-given). Run it again when OpenSRO adds opcodes, and commit the result.
+given). Run it again when TrueSRO adds opcodes, and commit the result.
 """
 
 import re
@@ -153,8 +153,8 @@ def main():
             found[code] = entry
     out = Path(__file__).resolve().parent.parent / "crates/openfilter-core/src/opcode_names.tsv"
     with out.open("w", encoding="utf-8", newline="\n") as f:
-        f.write("# OpenSRO's opcodes by name. Written by tools/opcode_names.py: do not edit.\n")
-        f.write(f"# From the Op constants of OpenSRO's server/internal at {commit}.\n")
+        f.write("# TrueSRO's opcodes by name. Written by tools/opcode_names.py: do not edit.\n")
+        f.write(f"# From the Op constants of TrueSRO's server/internal at {commit}.\n")
         f.write("# opcode\tname\tconstant\twhere\n")
         for code in sorted(found):
             _, name, path = found[code]

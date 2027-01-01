@@ -17,7 +17,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use openfilter_core::opensro::opcode_name;
+use openfilter_core::truesro::opcode_name;
 use openfilter_proxy::Stamped;
 use serde_json::{json, Value};
 use tokio::sync::broadcast::error::RecvError;
@@ -315,7 +315,7 @@ fn lasting(placed: &Value) -> String {
     }
 }
 
-/// A game event (OpenSRO round 921) as a sentence.
+/// A game event (TrueSRO round 921) as a sentence.
 fn game_sentence(e: &Value) -> String {
     let s = |v: &Value| v.as_str().unwrap_or("").to_string();
     let n = |v: &Value| v.as_i64().map_or(String::new(), |n| n.to_string());

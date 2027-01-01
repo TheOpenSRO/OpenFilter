@@ -1,8 +1,8 @@
-//! Compile the playback section of an equipment EFP for OpenSRO's native
+//! Compile the playback section of an equipment EFP for TrueSRO's native
 //! simulator. The length-delimited authoring controllers are not needed.
 //! See EfpReader._node and EfpSim._compile_node in the client.
 use super::resource::Reader;
-use opensro_native::core::{efp_sim::*, gdmath::V3};
+use truesro_native::core::{efp_sim::*, gdmath::V3};
 
 pub(super) struct Draw<'a> {
     pub mode: &'a str,

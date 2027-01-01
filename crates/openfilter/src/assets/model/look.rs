@@ -1,4 +1,4 @@
-//! Select only visible models. OpenSRO's character_look.md,
+//! Select only visible models. TrueSRO's character_look.md,
 //! AVATAR_RESEARCH.md and CharacterAppearance define the slot order,
 //! overlap groups, default clothes and weapon-specific variants.
 

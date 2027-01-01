@@ -3,11 +3,11 @@
 //! an address may hold at once.
 //!
 //! The filter learns an account's name from the login the client sends
-//! (`opensro::login_username`, `opensro::gateway_login_username`). A rule is
+//! (`truesro::login_username`, `truesro::gateway_login_username`). A rule is
 //! applied before that login is sent on, so the server never sees a login
 //! the filter refuses.
 //!
-//! Names are compared without regard to ASCII case. OpenSRO's account store
+//! Names are compared without regard to ASCII case. TrueSRO's account store
 //! matches a name exactly (`server/internal/account/sqlstore.go`), so two
 //! accounts whose names differ only in case are one account to these rules:
 //! a ban on one covers the other. That is the safe side for a ban.
@@ -89,7 +89,7 @@ pub struct AccountsConfig {
 }
 
 /// Maintenance: while it is on, the filter refuses every login but the
-/// staff's, with the answer OpenSRO's server gives when it is under
+/// staff's, with the answer TrueSRO's server gives when it is under
 /// inspection.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Maintenance {

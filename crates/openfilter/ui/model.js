@@ -1,7 +1,7 @@
 // A disposable WebGL view of a posed mesh. No API, credentials, or archive
 // access. Camera and lighting follow paper_doll.gd and player_portrait.gd,
 // with neutral light since an inspection has no live zone or time of day.
-globalThis.OpenSROModel = (() => {
+globalThis.TrueSROModel = (() => {
   'use strict';
 
   // Leave detail in the blade where several additive Seal layers overlap.

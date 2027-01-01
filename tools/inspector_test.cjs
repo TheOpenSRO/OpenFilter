@@ -78,7 +78,7 @@ async function check(browser) {
   await page.addInitScript(() => {
     sessionStorage.setItem('openfilter.token', 'fixture');
     window.disposed = 0;
-    window.OpenSROModel = { mount(host) {
+    window.TrueSROModel = { mount(host) {
       host.append(document.createElement('canvas'));
       return () => { window.disposed++; };
     } };
@@ -171,7 +171,7 @@ async function check(browser) {
   await page.evaluate(() => go('character', 'Test'));
   await view.waitFor();
   fixtures['/status'].map.generation = 'c';
-  await page.evaluate(() => { OpenSROModel.mount = () => null; return refresh(); });
+  await page.evaluate(() => { TrueSROModel.mount = () => null; return refresh(); });
   await page.locator('#character .oi-flat').waitFor();
   assert.equal(await view.locator('.oi-count').textContent(), '20');
   items.inventory[0].count = 17;

@@ -1,4 +1,4 @@
-//! OpenSRO ItemGlowTables thresholds and EquipGlow.row_params. Texture,
+//! TrueSRO ItemGlowTables thresholds and EquipGlow.row_params. Texture,
 //! colours and timing all come from the operator's Media and Data packs.
 
 use super::{wardrobe::Item, Library, Scene};

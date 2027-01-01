@@ -3,11 +3,11 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.3.9"
+version = "0.3.10"
 edition = "2021"
 rust-version = "1.85"
 license = "MIT"
-repository = "https://github.com/TheOpenSRO/OpenFilter"
+repository = "https://github.com/TrueSRO/OpenFilter"
 homepage = "https://opensro.org"
 publish = false
 

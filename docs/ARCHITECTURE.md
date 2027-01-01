@@ -5,7 +5,7 @@ Statements are marked **BUILT**, **DECIDED**, **PROPOSED** or **OPEN**.
 ## The shape
 
 ```
-players ──► openfilter ──► OpenSRO game server
+players ──► openfilter ──► TrueSRO game server
               │  ▲
    REST API ──┘  └── packs (HTTP) ──► players' clients
    web panel
@@ -40,7 +40,7 @@ alone, and keeps a fault in a rule from taking the game down with it.
   - `guard`: one connection's state; given a frame and the time, it returns a
     verdict (forward, ignore, drop, disconnect, reply).
   - `inspect`: the trait other filters' rules implement.
-  - `opensro`: the pre-login messages the filter understands (login, login
+  - `truesro`: the pre-login messages the filter understands (login, login
     result, theme, packs).
   - `event`: what is reported.
 - **`openfilter-proxy`** (BUILT). Tokio. A `Hub` holds the gate, the policy,
@@ -68,7 +68,7 @@ tested with exact numbers instead of sleeps.
    sent on: is the account banned, may it log in from this address, is the
    filter in maintenance and the account not staff, is it already logged in on as many connections as allowed, has the address as
    many accounts as allowed. A refused login is not forwarded: the filter
-   answers it as OpenSRO's server answers the same outcome, so the client
+   answers it as TrueSRO's server answers the same outcome, so the client
    shows its own message, and ends the connection (BUILT).
 5. **Forward.** The server is connected to only when the first frame is to be
    forwarded (DECIDED): a connection that only asks a pre-login question the
@@ -92,10 +92,10 @@ only ended (BUILT, v0.3.8).
 
 ## Answering at the edge
 
-OpenSRO's client asks two things before login that depend on the server's
+TrueSRO's client asks two things before login that depend on the server's
 branding, not on its state: the front-end theme and the list of asset packs.
 When the filter is configured with a theme or a pack folder it answers those
-itself (BUILT), in OpenSRO's own formats, and the server is not asked. As the
+itself (BUILT), in TrueSRO's own formats, and the server is not asked. As the
 server does, it answers each once per connection and ends a connection that
 asked without being logged in.
 
@@ -110,7 +110,7 @@ changes nothing.
 
 ## What the filter cannot see
 
-- **Encrypted or retail-framed streams.** OpenSRO also has listeners that
+- **Encrypted or retail-framed streams.** TrueSRO also has listeners that
   speak the original client's handshake. The filter does not implement that
   handshake, so it cannot read those frames (OPEN whether it should). An
   `opaque` listener relays such a stream unread and applies only the gate
@@ -119,13 +119,13 @@ changes nothing.
   would have to terminate it. Not built (PROPOSED).
 - **The game's meaning.** Beyond the pre-login messages, the filter knows
   opcodes and sizes, not what a frame means. Rules that need meaning are added
-  as inspectors as OpenSRO's protocol documents cover them.
+  as inspectors as TrueSRO's protocol documents cover them.
 
 ## What only the server can do
 
 A character's level, a notice on every screen, a ban that holds however the
 player connects: these are the game server's. With `[control]` the filter
-passes an operator's request on to OpenSRO's control API (`control` in the
+passes an operator's request on to TrueSRO's control API (`control` in the
 `openfilter` crate) and keeps no copy of what the server holds (BUILT). The
 filter still writes nothing into a game stream.
 
@@ -134,7 +134,7 @@ filter still writes nothing into a game stream.
 With `shared_links` on a listener whose server is behind a Unix socket, the
 filter keeps that many connections to the server and carries every player's
 stream over one of them (BUILT, off by default; `link.rs`). The protocol is
-OpenSRO's, `docs/protocol/proxy_link.md` in its repository. Each player has a
+TrueSRO's, `docs/protocol/proxy_link.md` in its repository. Each player has a
 window of 256 KB in each direction, so a slow client stops only its own stream.
 Bytes are forwarded exactly as read; only the wrapping between the filter and
 the server differs, and the server's end takes it off again.
@@ -145,7 +145,7 @@ Behind any proxy, the server sees the proxy's address for every player. The
 server's own per-address features (accounts per address, address in its logs)
 then see one address. To prevent that the filter sends a PROXY protocol v2
 header carrying the player's address (BUILT, `proxy_header`, off by default),
-and OpenSRO's gateway reads it from the addresses its `-proxy-trusted` setting
-names (BUILT in OpenSRO, round 901). The two are switched on together; see
-`OPENSRO_INTEGRATION.md`. Without them, apply per-address limits in the filter
+and TrueSRO's gateway reads it from the addresses its `-proxy-trusted` setting
+names (BUILT in TrueSRO, round 901). The two are switched on together; see
+`TRUESRO_INTEGRATION.md`. Without them, apply per-address limits in the filter
 (`[gate] max_per_ip`), which always sees the real address.

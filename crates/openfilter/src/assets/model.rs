@@ -6,9 +6,9 @@ use super::{
     inspect::{base64, Library},
     png, wardrobe,
 };
-use opensro_native::core::bms;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use truesro_native::core::bms;
 
 mod efp;
 mod glow;

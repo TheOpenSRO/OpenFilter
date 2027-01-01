@@ -7,7 +7,7 @@ use openfilter_wire::{HEADER_SIZE, MAX_PAYLOAD};
 use serde::{Deserialize, Serialize};
 
 use crate::bucket::Rate;
-use crate::opensro::{OP_CLIENT_PACKS_REQUEST, OP_FRONT_END_THEME_REQUEST};
+use crate::truesro::{OP_CLIENT_PACKS_REQUEST, OP_FRONT_END_THEME_REQUEST};
 
 /// What is done with a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,7 +104,7 @@ pub struct Policy {
     /// How long a connection may send nothing, in milliseconds. Kept by the
     /// proxy.
     pub idle_timeout_ms: Option<u64>,
-    /// End a connection whose login payload is not the shape OpenSRO's server
+    /// End a connection whose login payload is not the shape TrueSRO's server
     /// reads (two strings and nothing more). Off: it is forwarded and the
     /// server refuses it itself.
     pub strict_login: bool,

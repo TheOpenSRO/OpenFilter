@@ -266,7 +266,7 @@ impl Scheduler {
                     .map(|o| o.iter().filter_map(Value::as_str).collect())
                     .unwrap_or_default();
                 // What each rule is to go back to: the value it had been
-                // changed to, or the server's own. OpenSRO's
+                // changed to, or the server's own. TrueSRO's
                 // docs/CONTROL_API.md: `overrides` lists the fields changed
                 // from the boot values, and a PATCH with null drops one.
                 let mut back = Map::new();

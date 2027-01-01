@@ -1,5 +1,5 @@
 //! Private character assets. Match the client's mixed-mode precedence
-//! (OpenSRO asset_archives.gd). Paths come from local tables, never the URL.
+//! (TrueSRO asset_archives.gd). Paths come from local tables, never the URL.
 use super::{catalog::Pack, wardrobe::Catalog};
 use base64::Engine;
 use std::path::Path;

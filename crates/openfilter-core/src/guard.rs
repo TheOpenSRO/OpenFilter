@@ -9,14 +9,14 @@ use serde::Serialize;
 
 use crate::bucket::TokenBucket;
 use crate::inspect::{Decision, Inspector, SessionView};
-use crate::opensro::{
+use crate::policy::{Action, Penalty, Policy};
+use crate::truesro::{
     bot_answer, bot_hello, device_tag, entered_world, entering_character, gateway_login_ack_ok,
     gateway_login_ack_wrong_password, gateway_login_username, login_result_ok,
     login_result_wrong_password, login_username, BotHello, BotKind, BotVerdict, OP_CLIENT_PACKS,
     OP_CLIENT_PACKS_REQUEST, OP_FRONT_END_THEME, OP_FRONT_END_THEME_REQUEST, OP_GATEWAY_LOGIN,
     OP_GATEWAY_LOGIN_ACK, OP_LOGIN, OP_LOGIN_RESULT,
 };
-use crate::policy::{Action, Penalty, Policy};
 
 /// The most bot hellos one connection has waiting for the server's answer.
 /// A client waits for each answer, so one is usual; a hello past this many
@@ -271,7 +271,7 @@ impl SessionGuard {
     }
 
     /// The tag of the device id the client sent before its login (see
-    /// [`crate::opensro::device_tag`]); `None` for a client that sent none
+    /// [`crate::truesro::device_tag`]); `None` for a client that sent none
     /// the server would read.
     pub fn device(&self) -> Option<&str> {
         self.device.as_deref()
@@ -525,7 +525,7 @@ impl SessionGuard {
             },
         }
 
-        // 5. The questions the filter answers itself. As OpenSRO's server
+        // 5. The questions the filter answers itself. As TrueSRO's server
         // does: one answer a connection, nothing for a repeat, and a
         // connection that has not logged in is ended after its answer.
         if opcode == OP_FRONT_END_THEME_REQUEST {
@@ -753,8 +753,8 @@ impl SessionGuard {
 mod tests {
     use super::*;
     use crate::bucket::Rate;
-    use crate::opensro::{PackManifest, Theme, PRE_LOGIN_OPCODES};
     use crate::policy::{OpcodeRule, StrikePolicy};
+    use crate::truesro::{PackManifest, Theme, PRE_LOGIN_OPCODES};
 
     fn ip() -> IpAddr {
         "203.0.113.7".parse().unwrap()
@@ -788,7 +788,7 @@ mod tests {
 
     #[test]
     fn follows_the_bot_state_the_server_accepted() {
-        use crate::opensro::{OP_BOT_ANSWER, OP_BOT_HELLO};
+        use crate::truesro::{OP_BOT_ANSWER, OP_BOT_HELLO};
         let hello = |kind, state| Frame::new(OP_BOT_HELLO, &[1, kind, state]).unwrap();
         let answer = |verdict| Frame::new(OP_BOT_ANSWER, &[1, verdict, 1]).unwrap();
         let mut g = guard(Policy::default());
@@ -906,7 +906,7 @@ mod tests {
 
     #[test]
     fn learns_the_character_when_the_server_lets_it_in() {
-        use crate::opensro::{OP_ENTER_WORLD, OP_ENTER_WORLD_RESULT, OP_START, OP_START_RESULT};
+        use crate::truesro::{OP_ENTER_WORLD, OP_ENTER_WORLD_RESULT, OP_START, OP_START_RESULT};
         let enter = |opcode: u16, name: &str| {
             let mut p = (name.len() as u16).to_le_bytes().to_vec();
             p.extend_from_slice(name.as_bytes());
@@ -974,7 +974,7 @@ mod tests {
         );
         assert_eq!(g.take_refused_login(), None, "handed over once");
 
-        // OpenSRO's own words for one are.
+        // TrueSRO's own words for one are.
         let mut payload = vec![0u8, 28, 0];
         payload.extend_from_slice(b"invalid username or password");
         g.on_client_frame(&login_frame("Pain", "wrong"), 2);
@@ -1397,7 +1397,7 @@ mod tests {
         for op in [
             OP_FRONT_END_THEME_REQUEST,
             OP_CLIENT_PACKS_REQUEST,
-            crate::opensro::OP_SERVER_STATUS_REQUEST,
+            crate::truesro::OP_SERVER_STATUS_REQUEST,
         ] {
             assert_eq!(g.on_client_frame(&frame(op, 0), 0), Verdict::Forward);
         }

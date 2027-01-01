@@ -1,9 +1,9 @@
 //! `openfilter`: the filter as a program.
 //!
-//! It stands between players and an OpenSRO game server, lets in who the
+//! It stands between players and an TrueSRO game server, lets in who the
 //! operator's rules let in, forwards what the rules allow, and offers a REST
 //! API and a web panel to watch and steer it. The server runs without it;
-//! see `docs/OPENSRO_INTEGRATION.md`.
+//! see `docs/TRUESRO_INTEGRATION.md`.
 
 mod alerts;
 mod api;
@@ -36,7 +36,7 @@ use tokio::task::JoinSet;
 use crate::config::Config;
 
 const USAGE: &str = "\
-openfilter: the filter for OpenSRO game servers
+openfilter: the filter for TrueSRO game servers
 
 USAGE:
   openfilter run        [-c FILE]            run the filter
@@ -593,7 +593,7 @@ mod tests {
         let loaded = load(&path).unwrap();
         assert_eq!(loaded.packs.len(), 1);
         let answer = loaded.packs_answer.clone().unwrap();
-        let manifest = openfilter_core::opensro::PackManifest::decode(&answer).unwrap();
+        let manifest = openfilter_core::truesro::PackManifest::decode(&answer).unwrap();
         assert!(manifest.required);
         assert_eq!(manifest.http_port, 15780);
         assert_eq!(manifest.packs[0].name, "myserver.pk3");

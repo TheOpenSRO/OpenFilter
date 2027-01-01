@@ -1,6 +1,6 @@
 //! Silk per hour (`[silk_per_hour]`). Once a minute the game server's player
 //! list is read (`GET /v1/players`) and `openfilter_core::reward` says whom
-//! to pay; the payment is the game server's own (`POST /v1/silk`, OpenSRO
+//! to pay; the payment is the game server's own (`POST /v1/silk`, TrueSRO
 //! round 921), sent with a `request_id` made of the account and the minute,
 //! so that a payment asked for twice is made once.
 //!

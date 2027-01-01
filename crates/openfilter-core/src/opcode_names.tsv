@@ -1,5 +1,5 @@
-# OpenSRO's opcodes by name. Written by tools/opcode_names.py: do not edit.
-# From the Op constants of OpenSRO's server/internal at ce409508f17c.
+# TrueSRO's opcodes by name. Written by tools/opcode_names.py: do not edit.
+# From the Op constants of TrueSRO's server/internal at ce409508f17c.
 # opcode	name	constant	where
 0x0001	login	OpLogin	server/internal/session/login.go
 0x0002	login answer	OpLoginResult	server/internal/session/login.go

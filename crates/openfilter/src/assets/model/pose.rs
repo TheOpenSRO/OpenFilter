@@ -1,9 +1,9 @@
 //! Bake the inventory's town-stand frame from the player's actual animation.
-//! See OpenSRO Skeleton3DBuilder, CharacterAppearance and SkinnedBsrAssembler.
+//! See TrueSRO Skeleton3DBuilder, CharacterAppearance and SkinnedBsrAssembler.
 
 use super::{resource::Resource, Library};
-use opensro_native::core::{ban, bms, bsk};
 use std::{array::from_fn, collections::HashMap};
+use truesro_native::core::{ban, bms, bsk};
 
 type V = [f32; 3];
 
@@ -269,7 +269,7 @@ impl Rig {
             .iter()
             .map(|name| socket.compose(self.influence(name)))
             .collect();
-        palette.push(socket); // OpenSRO's object-space sentinel
+        palette.push(socket); // TrueSRO's object-space sentinel
         let skin = mesh
             .skin
             .as_ref()

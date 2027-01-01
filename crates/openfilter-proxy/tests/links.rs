@@ -1,4 +1,4 @@
-//! Shared links, against a server's end written from OpenSRO's
+//! Shared links, against a server's end written from TrueSRO's
 //! `docs/protocol/proxy_link.md` and not with the filter's own code.
 #![cfg(unix)]
 

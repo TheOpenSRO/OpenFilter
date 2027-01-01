@@ -1,4 +1,4 @@
-//! Rankings, counted from the game server's own facts (OpenSRO's event feed,
+//! Rankings, counted from the game server's own facts (TrueSRO's event feed,
 //! round 921: `unique_killed`, `pvp_kill`, `plus_reached`, `stall_sold`; its
 //! `docs/CONTROL_API.md`, "The kinds"). Each character has one tally; a board
 //! is the tallies in the order of one of its numbers.
@@ -141,7 +141,7 @@ pub struct Unique {
     /// Its region there (0 in a dungeon or instance).
     pub region: u64,
     /// Where it last appeared or died as the server's region-local point
-    /// (`{"region", "x", "y", "z"}`, OpenSRO round 927's `local`), which its
+    /// (`{"region", "x", "y", "z"}`, TrueSRO round 927's `local`), which its
     /// character write takes back as a position; `None` when the server
     /// does not send it.
     pub local: Option<Value>,
@@ -156,7 +156,7 @@ pub struct Unique {
     pub killer_account: String,
     /// Whether the killer's party took the kill.
     pub party_kill: bool,
-    /// Whether a GM spawned it the last time it appeared. OpenSRO removes a
+    /// Whether a GM spawned it the last time it appeared. TrueSRO removes a
     /// unique a GM spawns in a town at once, with no death in the feed, so
     /// such a one may be shown standing when it is not.
     pub by_gm: bool,

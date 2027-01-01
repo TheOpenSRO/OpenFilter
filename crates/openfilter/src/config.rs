@@ -19,8 +19,8 @@ use openfilter_core::chat::ChatConfig;
 use openfilter_core::gate::GateConfig;
 use openfilter_core::gm::{command_name, GmConfig, GmLimit};
 use openfilter_core::net::{parse_cidr_list, Cidr, CidrSet};
-use openfilter_core::opensro::Theme;
 use openfilter_core::policy::{Action, OpcodeRule, Penalty, Policy, StrikePolicy};
+use openfilter_core::truesro::Theme;
 use openfilter_proxy::{ListenerConfig, Mode, UNIX_PREFIX};
 use serde::{Deserialize, Serialize};
 
@@ -149,7 +149,7 @@ pub struct ListenerSection {
     /// The game server's address, `host:port`, or `unix:/path` for a Unix
     /// socket on the same machine.
     pub upstream: String,
-    /// `opensro` (frames are read) or `opaque` (bytes are relayed unread).
+    /// `truesro` (frames are read) or `opaque` (bytes are relayed unread).
     #[serde(default = "default_mode")]
     pub mode: Mode,
     /// Send a PROXY protocol v2 header to the server.
@@ -168,7 +168,7 @@ pub struct ListenerSection {
 }
 
 fn default_mode() -> Mode {
-    Mode::Opensro
+    Mode::Truesro
 }
 
 fn default_connect_timeout() -> u64 {
@@ -705,7 +705,7 @@ pub struct ServerSection {
     pub player_killing: Option<bool>,
     /// Every gate teleport is free.
     pub teleport_free: Option<bool>,
-    /// Any other `OPENSRO_*` setting, by its own name.
+    /// Any other `TRUESRO_*` setting, by its own name.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
 }
@@ -1321,7 +1321,7 @@ impl Config {
                 if url.contains('?') {
                     return err("[packs]: base_url may not carry a query");
                 }
-                if let Some(why) = openfilter_core::opensro::pack_url_problem(url) {
+                if let Some(why) = openfilter_core::truesro::pack_url_problem(url) {
                     return err(format!("[packs]: base_url: {why}"));
                 }
             }
@@ -1408,6 +1408,18 @@ upstream = "127.0.0.1:15778"
     }
 
     #[test]
+    fn a_listeners_mode_is_read_by_its_old_name_too() {
+        #[derive(serde::Deserialize)]
+        struct M {
+            mode: Mode,
+        }
+        for name in ["truesro", "opensro"] {
+            let m: M = toml::from_str(&format!("mode = \"{name}\"")).unwrap();
+            assert_eq!(m.mode, Mode::Truesro);
+        }
+    }
+
+    #[test]
     fn the_smallest_file_is_a_plain_relay() {
         let c = with("").unwrap();
         assert!(c.validate().unwrap().is_empty());
@@ -1415,7 +1427,7 @@ upstream = "127.0.0.1:15778"
         assert_eq!(c.gate().unwrap(), GateConfig::default());
         let listeners = c.listeners().unwrap();
         assert_eq!(listeners.len(), 1);
-        assert_eq!(listeners[0].1.mode, Mode::Opensro);
+        assert_eq!(listeners[0].1.mode, Mode::Truesro);
         assert!(!listeners[0].1.proxy_header);
     }
 

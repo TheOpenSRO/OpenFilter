@@ -28,7 +28,7 @@ async function test() {
         glow_texture: 0, glow_c1: [0, 0, 0.1], glow_c2: [0, 0, 0.3], glow_speed: [1, 1],
         glow_period: 2, glow_mul: 1, glow_signed: false,
       };
-      if (OpenSROModel.mount(host, {parts: []}) !== null) return false;
+      if (TrueSROModel.mount(host, {parts: []}) !== null) return false;
       window.mountSeal = (withEffect, seal = true) => {
         const record = new Float32Array([
           3, 0, 0, 0, 0, 3, 0, 0, 0, 0, 3, 0,
@@ -42,12 +42,12 @@ async function test() {
           holders: [[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 3, 9, 1, 1]],
           tracks: [track], frame_ms: 50, seal,
         };
-        window.cleanup = OpenSROModel.mount(host, {
+        window.cleanup = TrueSROModel.mount(host, {
           parts: [{ ...part, glow_period: 0 }], textures: [tile.toDataURL().split(',')[1]],
           particles: [clip],
         });
       };
-      window.cleanup = OpenSROModel.mount(host, {
+      window.cleanup = TrueSROModel.mount(host, {
         parts: [part], textures: [tile.toDataURL().split(',')[1]],
       });
       return !!cleanup;

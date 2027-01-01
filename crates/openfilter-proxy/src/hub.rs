@@ -19,9 +19,9 @@ use openfilter_core::gm::GmConfig;
 use openfilter_core::guard::{BotAnswered, RefusedLogin};
 use openfilter_core::inspect::{Inspector, InspectorFactory};
 use openfilter_core::net::{any_contains, canonical, Cidr};
-use openfilter_core::opensro::{BotKind, ChatSent, GmCommand};
 use openfilter_core::policy::Policy;
 use openfilter_core::records::{Alt, Hit, Record, Records};
+use openfilter_core::truesro::{BotKind, ChatSent, GmCommand};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, Notify};
 
@@ -81,7 +81,7 @@ pub struct SessionInfo {
     /// The character in the world on it, once one has entered.
     pub character: Option<String>,
     /// The tag of the device id its client sent before logging in: the
-    /// id's first 12 hex characters, as OpenSRO's server shows it. Two
+    /// id's first 12 hex characters, as TrueSRO's server shows it. Two
     /// connections with one tag are one installed client. Set at login.
     pub device: Option<String>,
     /// The kind of bot the server has accepted on it (`external`,

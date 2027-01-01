@@ -1,5 +1,5 @@
 // The map lives in the same authenticated panel as the Players page.
-// Coordinates are in tiles, east to the right and north up. See OpenSRO
+// Coordinates are in tiles, east to the right and north up. See TrueSRO
 // docs/protocol/minimap.md and server/internal/worldmap/local.go.
 // The most names the Follow list offers; the search narrows it.
 const FOLLOW_MAX = 500;

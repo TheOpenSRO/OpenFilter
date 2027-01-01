@@ -6,7 +6,7 @@
 //! Nothing is held back for it. Each stream has a window in each direction, so
 //! a player who reads slowly holds up nobody else.
 //!
-//! The protocol is OpenSRO's (`docs/protocol/proxy_link.md` there): the filter
+//! The protocol is TrueSRO's (`docs/protocol/proxy_link.md` there): the filter
 //! greets with [`HELLO`] and is answered the same. Then frames in both
 //! directions, little-endian: `u32` length of the payload, `u32` player, `u8`
 //! kind, the payload. A server that knows no links closes the connection; the

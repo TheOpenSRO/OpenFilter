@@ -23,7 +23,7 @@ pub const MAX_ENTRIES: usize = 100;
 /// The longest name, in characters.
 pub const NAME_MAX: usize = 64;
 /// The longest notice, in bytes: the game server's own limit for a notice
-/// (OpenSRO `docs/CONTROL_API.md`, `POST /v1/notice`).
+/// (TrueSRO `docs/CONTROL_API.md`, `POST /v1/notice`).
 pub const TEXT_MAX_BYTES: usize = 512;
 /// The most warnings before a start.
 pub const WARNINGS_MAX: usize = 6;

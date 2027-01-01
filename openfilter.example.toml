@@ -24,7 +24,7 @@ upstream = "127.0.0.1:15778"
 #                       # on the same machine as the same user: much faster on
 #                       # a full server. Needs proxy_header = true and the
 #                       # server's -proxy-socket=<that path> (v0.1.869).
-# mode = "opensro"      # frames are read and the rules below apply (default)
+# mode = "truesro"      # frames are read and the rules below apply (default)
 # mode = "opaque"       # bytes are relayed unread; only [gate] applies. For a
 #                       # listener whose stream the filter cannot read.
 # proxy_header = true   # send a PROXY protocol v2 header so the server sees the
@@ -33,7 +33,7 @@ upstream = "127.0.0.1:15778"
 #                       # either one alone locks every player out.
 # shared_links = 4      # carry all players over this many connections to the
 #                       # server, not one for each. Only with a Unix socket;
-#                       # OpenSRO v0.1.894. 0, the default, is one for each.
+#                       # TrueSRO v0.1.894. 0, the default, is one for each.
 # connect_timeout_secs = 5
 # write_timeout_secs = 10
 
@@ -76,7 +76,7 @@ on_rate = "drop"            # or "disconnect"
 # into a whitelist (list every opcode your server uses first).
 unlisted = "forward"
 # What a connection may send before the server accepts its login. These are
-# OpenSRO's pre-login messages: login (0x6102 from current clients, 0x0001
+# TrueSRO's pre-login messages: login (0x6102 from current clients, 0x0001
 # from older ones), register, theme, status, packs, and the device id a
 # current client sends right before its login (0x000B). Leave 0x000B out and
 # every current client is turned away at the door. 0x000C is a bot saying it
@@ -220,7 +220,7 @@ max_payload = 1024
 
 # -------------------------------------------------------------------- theme
 # The front-end theme, answered by the filter so the server is not asked.
-# The names follow OpenSRO's theme rules (docs/protocol in OpenSRO); leave a
+# The names follow TrueSRO's theme rules (docs/protocol in TrueSRO); leave a
 # value out to keep the client's own.
 # [theme]
 # intro = "roc"
@@ -230,7 +230,7 @@ max_payload = 1024
 
 # -------------------------------------------------------------------- packs
 # Your server's own assets: items, icons, art, text. Put .pk3 / .zip packs
-# (built with OpenSRO's pk3pack) in `dir`. The filter names them to every
+# (built with TrueSRO's pk3pack) in `dir`. The filter names them to every
 # client before login and serves them; a client downloads what it lacks and
 # layers exactly these over its base archives.
 # [packs]
@@ -273,7 +273,7 @@ allow = ["127.0.0.1", "::1"]
 # The game server's control API. With it the panel's "Game server" page
 # changes the server's rules while it runs, sends and schedules notices, and
 # bans, mutes and kicks by character, account or PC. Turn the API on in the
-# server first (-control-addr, -control-token-file; OpenSRO's
+# server first (-control-addr, -control-token-file; TrueSRO's
 # docs/CONTROL_API.md), with a line `openfilter:<secret>` in its token file,
 # and put that secret alone in the file named here (chmod 600). The API has
 # no TLS: keep it on loopback. Changing this needs a restart of the filter.
@@ -300,7 +300,7 @@ allow = ["127.0.0.1", "::1"]
 
 # ------------------------------------------------------------ silk per hour
 # Silk for time in the game, paid through the game server's control API
-# ([control], OpenSRO v0.1.690 or later). Every minute the filter reads who
+# ([control], TrueSRO v0.1.690 or later). Every minute the filter reads who
 # is in the world; an account with a character there at min_level or above
 # for every_minutes in a row is paid. Leaving, or a restart of the filter,
 # starts its count again. Changed from the panel's Settings page too.
@@ -314,7 +314,7 @@ allow = ["127.0.0.1", "::1"]
 
 # ------------------------------------------------------------------ in game
 # Windows inside the game, drawn by the game's own client through the game
-# server's UI hook ([control], and an OpenSRO server and client with the
+# server's UI hook ([control], and an TrueSRO server and client with the
 # hook: its round 949). The filter adds entries to the game's menu; a player
 # who picks one is shown the window. Nothing is installed by players, and
 # with this off the game shows no button. With `[session] unlisted = "drop"`
@@ -336,7 +336,7 @@ allow = ["127.0.0.1", "::1"]
 # board = "uniques"
 # needs = 10
 #
-# # A new character name for a price, from the Change name window (OpenSRO
+# # A new character name for a price, from the Change name window (TrueSRO
 # # round 950). The price is taken first and given back when the name is
 # # refused. The player is disconnected and logs in under the new name; the
 # # old name is retired. Price 0 (the default): not offered.
@@ -344,7 +344,7 @@ allow = ["127.0.0.1", "::1"]
 # price = 500
 # balance = "silk"         # "silk", "gift" or "point"
 #
-# # An auto-equip button (OpenSRO v0.1.852 or newer, server and client): the
+# # An auto-equip button (TrueSRO v0.1.852 or newer, server and client): the
 # # best Seal gear for the character's level, of the armour and weapon type
 # # it wears. Its own gear goes to its bag. The gear sells for 1 gold.
 # [ingame.auto_equip]
@@ -372,16 +372,16 @@ remember_days = 180    # forgotten this long after last seen; 1 to 3650
 #
 #   openfilter server-env -o server.env
 #
-# writes them as OPENSRO_* variables for the server's service or compose
+# writes them as TRUESRO_* variables for the server's service or compose
 # file, and the server reads them when it next starts. Each value is held to
-# the bounds OpenSRO's server applies.
+# the bounds TrueSRO's server applies.
 [server]
 exp_ratio = 100            # experience, percent: 100 is 1x (100-100000, up to 1000x)
 exp_ratio_party = 100      # the same for a character in a party
 # sp_ratio = 100           # skill points; left out, they follow exp_ratio
 # sp_ratio_party = 100     # left out, they follow exp_ratio_party
 drop_gold_ratio = 100      # gold, percent (100-100000)
-drop_item_ratio = 100      # drops, percent; the server does not apply it yet
+drop_item_ratio = 100      # drops, percent (100-100000)
 max_players = 10000         # capacity (1-65535)
 max_users_per_ip = 0       # accounts logged in from one address (0: no limit)
 # max_accounts_per_device = 0   # accounts logged in from one PC (0: no limit).
@@ -416,9 +416,9 @@ login_failure_block_min = 10
 # player_killing = false
 # teleport_free = false
 
-# Any other OPENSRO_* setting, by its own name.
+# Any other TRUESRO_* setting, by its own name.
 [server.env]
-# OPENSRO_MONSTER_AI = "true"
+# TRUESRO_MONSTER_AI = "true"
 
 # ---------------------------------------------------------------------- log
 [log]

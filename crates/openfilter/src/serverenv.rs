@@ -2,8 +2,8 @@
 //!
 //! Some of what an operator customises is decided inside the game server,
 //! not on the wire: how fast characters gain experience, how many players
-//! fit, how many accounts one address may log in. OpenSRO's server reads
-//! those from `OPENSRO_*` environment variables when it starts
+//! fit, how many accounts one address may log in. TrueSRO's server reads
+//! those from `TRUESRO_*` environment variables when it starts
 //! (`server/README.md`, "cmd/server flags"; `server/internal/rates`).
 //!
 //! So that an operator has one file to edit, the `[server]` table holds
@@ -32,32 +32,32 @@ const RATE_CAP: u32 = 100_000;
 
 const EXP: Ratio = Ratio {
     key: "exp_ratio",
-    env: "OPENSRO_EXP_RATIO",
+    env: "TRUESRO_EXP_RATIO",
     cap: RATE_CAP,
 };
 const EXP_PARTY: Ratio = Ratio {
     key: "exp_ratio_party",
-    env: "OPENSRO_EXP_RATIO_PARTY",
+    env: "TRUESRO_EXP_RATIO_PARTY",
     cap: RATE_CAP,
 };
 const SP: Ratio = Ratio {
     key: "sp_ratio",
-    env: "OPENSRO_SP_RATIO",
+    env: "TRUESRO_SP_RATIO",
     cap: RATE_CAP,
 };
 const SP_PARTY: Ratio = Ratio {
     key: "sp_ratio_party",
-    env: "OPENSRO_SP_RATIO_PARTY",
+    env: "TRUESRO_SP_RATIO_PARTY",
     cap: RATE_CAP,
 };
 const DROP_ITEM: Ratio = Ratio {
     key: "drop_item_ratio",
-    env: "OPENSRO_DROP_ITEM_RATIO",
+    env: "TRUESRO_DROP_ITEM_RATIO",
     cap: RATE_CAP,
 };
 const DROP_GOLD: Ratio = Ratio {
     key: "drop_gold_ratio",
-    env: "OPENSRO_DROP_GOLD_AMOUNT_COEF",
+    env: "TRUESRO_DROP_GOLD_AMOUNT_COEF",
     cap: RATE_CAP,
 };
 
@@ -68,41 +68,41 @@ const DROP_GOLD: Ratio = Ratio {
 const RULES: [(&str, &str, u32, u32); 12] = [
     (
         "global_chat_min_level",
-        "OPENSRO_GLOBAL_CHAT_MIN_LEVEL",
+        "TRUESRO_GLOBAL_CHAT_MIN_LEVEL",
         0,
         255,
     ),
-    ("exchange_min_level", "OPENSRO_EXCHANGE_MIN_LEVEL", 0, 255),
-    ("stall_min_level", "OPENSRO_STALL_MIN_LEVEL", 0, 255),
+    ("exchange_min_level", "TRUESRO_EXCHANGE_MIN_LEVEL", 0, 255),
+    ("stall_min_level", "TRUESRO_STALL_MIN_LEVEL", 0, 255),
     (
         "party_match_min_level",
-        "OPENSRO_PARTY_MATCH_MIN_LEVEL",
+        "TRUESRO_PARTY_MATCH_MIN_LEVEL",
         0,
         255,
     ),
     (
         "party_create_min_level",
-        "OPENSRO_PARTY_CREATE_MIN_LEVEL",
+        "TRUESRO_PARTY_CREATE_MIN_LEVEL",
         0,
         255,
     ),
     (
         "global_chat_delay_secs",
-        "OPENSRO_GLOBAL_CHAT_DELAY_SECONDS",
+        "TRUESRO_GLOBAL_CHAT_DELAY_SECONDS",
         0,
         86_400,
     ),
     (
         "exchange_delay_secs",
-        "OPENSRO_EXCHANGE_DELAY_SECONDS",
+        "TRUESRO_EXCHANGE_DELAY_SECONDS",
         0,
         86_400,
     ),
-    ("stall_delay_secs", "OPENSRO_STALL_DELAY_SECONDS", 0, 86_400),
-    ("logout_secs", "OPENSRO_LOGOUT_SECONDS", 0, 255),
-    ("logout_trade_secs", "OPENSRO_LOGOUT_TRADE_SECONDS", 0, 255),
-    ("max_plus", "OPENSRO_MAX_PLUS", 0, 250),
-    ("level_cap", "OPENSRO_LEVEL_CAP", 0, 255),
+    ("stall_delay_secs", "TRUESRO_STALL_DELAY_SECONDS", 0, 86_400),
+    ("logout_secs", "TRUESRO_LOGOUT_SECONDS", 0, 255),
+    ("logout_trade_secs", "TRUESRO_LOGOUT_TRADE_SECONDS", 0, 255),
+    ("max_plus", "TRUESRO_MAX_PLUS", 0, 250),
+    ("level_cap", "TRUESRO_LEVEL_CAP", 0, 255),
 ];
 
 fn fail<T>(msg: String) -> Result<T, ConfigError> {
@@ -123,7 +123,7 @@ fn ratio(
     }
     if v > knob.cap {
         return fail(format!(
-            "{} = {v}: OpenSRO's server caps it at {} ({}x); a higher value is read as {}",
+            "{} = {v}: TrueSRO's server caps it at {} ({}x); a higher value is read as {}",
             knob.key,
             knob.cap,
             f64::from(knob.cap) / 100.0,
@@ -185,14 +185,14 @@ pub fn render(server: &ServerSection) -> Result<Vec<(String, String)>, ConfigErr
     ranged(
         &mut out,
         "max_accounts_per_device",
-        "OPENSRO_MAX_ACCOUNTS_PER_DEVICE",
+        "TRUESRO_MAX_ACCOUNTS_PER_DEVICE",
         server.max_accounts_per_device,
         0,
         2_147_483_647,
     )?;
     flag(
         &mut out,
-        "OPENSRO_REQUIRE_DEVICE_ID",
+        "TRUESRO_REQUIRE_DEVICE_ID",
         server.require_device_id,
     );
     // Round 907 (`server/cmd/server/bot.go`): a value the server does not
@@ -203,12 +203,12 @@ pub fn render(server: &ServerSection) -> Result<Vec<(String, String)>, ConfigErr
                 "bot_policy = {policy:?}: the server takes \"allowed\", \"builtin\" or \"refused\""
             ));
         }
-        out.push(("OPENSRO_BOT_POLICY".to_string(), policy.clone()));
+        out.push(("TRUESRO_BOT_POLICY".to_string(), policy.clone()));
     }
     ranged(
         &mut out,
         "max_bots_per_ip",
-        "OPENSRO_MAX_BOTS_PER_IP",
+        "TRUESRO_MAX_BOTS_PER_IP",
         server.max_bots_per_ip,
         0,
         65_535,
@@ -216,7 +216,7 @@ pub fn render(server: &ServerSection) -> Result<Vec<(String, String)>, ConfigErr
     ranged(
         &mut out,
         "max_players",
-        "OPENSRO_MAX_PLAYERS",
+        "TRUESRO_MAX_PLAYERS",
         server.max_players,
         1,
         65_535,
@@ -224,7 +224,7 @@ pub fn render(server: &ServerSection) -> Result<Vec<(String, String)>, ConfigErr
     ranged(
         &mut out,
         "max_users_per_ip",
-        "OPENSRO_MAX_USERS_PER_IP",
+        "TRUESRO_MAX_USERS_PER_IP",
         server.max_users_per_ip,
         0,
         65_535,
@@ -232,7 +232,7 @@ pub fn render(server: &ServerSection) -> Result<Vec<(String, String)>, ConfigErr
     ranged(
         &mut out,
         "login_failure_tolerance",
-        "OPENSRO_LOGIN_FAILURE_TOLERANCE",
+        "TRUESRO_LOGIN_FAILURE_TOLERANCE",
         server.login_failure_tolerance,
         1,
         100,
@@ -240,7 +240,7 @@ pub fn render(server: &ServerSection) -> Result<Vec<(String, String)>, ConfigErr
     ranged(
         &mut out,
         "login_failure_block_min",
-        "OPENSRO_LOGIN_FAILURE_BLOCK_MIN",
+        "TRUESRO_LOGIN_FAILURE_BLOCK_MIN",
         server.login_failure_block_min,
         0,
         525_600,
@@ -248,7 +248,7 @@ pub fn render(server: &ServerSection) -> Result<Vec<(String, String)>, ConfigErr
     ranged(
         &mut out,
         "inventory_size",
-        "OPENSRO_INVENTORY_SIZE",
+        "TRUESRO_INVENTORY_SIZE",
         server.inventory_size,
         1,
         96,
@@ -256,7 +256,7 @@ pub fn render(server: &ServerSection) -> Result<Vec<(String, String)>, ConfigErr
     ranged(
         &mut out,
         "starting_silk",
-        "OPENSRO_STARTING_SILK",
+        "TRUESRO_STARTING_SILK",
         server.starting_silk,
         0,
         u32::MAX,
@@ -273,14 +273,20 @@ pub fn render(server: &ServerSection) -> Result<Vec<(String, String)>, ConfigErr
                 ));
             }
         }
-        out.push(("OPENSRO_GM_ACCOUNTS".to_string(), accounts.join(",")));
+        out.push(("TRUESRO_GM_ACCOUNTS".to_string(), accounts.join(",")));
     }
-    flag(&mut out, "OPENSRO_INSPECTION", server.inspection);
-    flag(&mut out, "OPENSRO_PLAYER_KILLING", server.player_killing);
-    flag(&mut out, "OPENSRO_TELEPORT_FREE", server.teleport_free);
+    flag(&mut out, "TRUESRO_INSPECTION", server.inspection);
+    flag(&mut out, "TRUESRO_PLAYER_KILLING", server.player_killing);
+    flag(&mut out, "TRUESRO_TELEPORT_FREE", server.teleport_free);
 
     for (key, value) in &server.env {
-        let name_ok = key.strip_prefix("OPENSRO_").is_some_and(|rest| {
+        // A file from before the project's rename has the old prefix; the
+        // setting is written out by its present name.
+        let key = &match key.strip_prefix("OPENSRO_") {
+            Some(rest) => format!("TRUESRO_{rest}"),
+            None => key.clone(),
+        };
+        let name_ok = key.strip_prefix("TRUESRO_").is_some_and(|rest| {
             !rest.is_empty()
                 && rest
                     .chars()
@@ -288,7 +294,7 @@ pub fn render(server: &ServerSection) -> Result<Vec<(String, String)>, ConfigErr
         });
         if !name_ok {
             return fail(format!(
-                "env: {key:?} is not an OPENSRO_ setting's name (OPENSRO_ then capitals, digits and _)"
+                "env: {key:?} is not an TRUESRO_ setting's name (TRUESRO_ then capitals, digits and _)"
             ));
         }
         if value.chars().any(|c| c.is_control()) {
@@ -363,27 +369,27 @@ player_killing = true
 teleport_free = true
 
 [env]
-OPENSRO_MONSTER_AI = "true"
-OPENSRO_LOGIN_COPYRIGHT = "(c) My Server"
+TRUESRO_MONSTER_AI = "true"
+TRUESRO_LOGIN_COPYRIGHT = "(c) My Server"
 "#,
         );
         let want = [
-            ("OPENSRO_DROP_GOLD_AMOUNT_COEF", "150"),
-            ("OPENSRO_DROP_ITEM_RATIO", "300"),
-            ("OPENSRO_EXP_RATIO", "2500"),
-            ("OPENSRO_EXP_RATIO_PARTY", "200"),
-            ("OPENSRO_GM_ACCOUNTS", "alice,bob"),
-            ("OPENSRO_INSPECTION", "false"),
-            ("OPENSRO_INVENTORY_SIZE", "96"),
-            ("OPENSRO_LOGIN_COPYRIGHT", "(c) My Server"),
-            ("OPENSRO_LOGIN_FAILURE_BLOCK_MIN", "15"),
-            ("OPENSRO_LOGIN_FAILURE_TOLERANCE", "5"),
-            ("OPENSRO_MAX_PLAYERS", "500"),
-            ("OPENSRO_MAX_USERS_PER_IP", "3"),
-            ("OPENSRO_MONSTER_AI", "true"),
-            ("OPENSRO_PLAYER_KILLING", "true"),
-            ("OPENSRO_STARTING_SILK", "100"),
-            ("OPENSRO_TELEPORT_FREE", "true"),
+            ("TRUESRO_DROP_GOLD_AMOUNT_COEF", "150"),
+            ("TRUESRO_DROP_ITEM_RATIO", "300"),
+            ("TRUESRO_EXP_RATIO", "2500"),
+            ("TRUESRO_EXP_RATIO_PARTY", "200"),
+            ("TRUESRO_GM_ACCOUNTS", "alice,bob"),
+            ("TRUESRO_INSPECTION", "false"),
+            ("TRUESRO_INVENTORY_SIZE", "96"),
+            ("TRUESRO_LOGIN_COPYRIGHT", "(c) My Server"),
+            ("TRUESRO_LOGIN_FAILURE_BLOCK_MIN", "15"),
+            ("TRUESRO_LOGIN_FAILURE_TOLERANCE", "5"),
+            ("TRUESRO_MAX_PLAYERS", "500"),
+            ("TRUESRO_MAX_USERS_PER_IP", "3"),
+            ("TRUESRO_MONSTER_AI", "true"),
+            ("TRUESRO_PLAYER_KILLING", "true"),
+            ("TRUESRO_STARTING_SILK", "100"),
+            ("TRUESRO_TELEPORT_FREE", "true"),
         ];
         let got: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         assert_eq!(got, want);
@@ -404,8 +410,8 @@ OPENSRO_LOGIN_COPYRIGHT = "(c) My Server"
         assert_eq!(
             rendered("sp_ratio = 300\nsp_ratio_party = 400"),
             [
-                ("OPENSRO_SP_RATIO".to_string(), "300".to_string()),
-                ("OPENSRO_SP_RATIO_PARTY".to_string(), "400".to_string()),
+                ("TRUESRO_SP_RATIO".to_string(), "300".to_string()),
+                ("TRUESRO_SP_RATIO_PARTY".to_string(), "400".to_string()),
             ]
         );
     }
@@ -420,20 +426,20 @@ OPENSRO_LOGIN_COPYRIGHT = "(c) My Server"
              max_accounts_per_device = 2\nrequire_device_id = true\n",
         );
         let want = [
-            ("OPENSRO_EXCHANGE_DELAY_SECONDS", "5"),
-            ("OPENSRO_EXCHANGE_MIN_LEVEL", "10"),
-            ("OPENSRO_GLOBAL_CHAT_DELAY_SECONDS", "30"),
-            ("OPENSRO_GLOBAL_CHAT_MIN_LEVEL", "20"),
-            ("OPENSRO_LEVEL_CAP", "110"),
-            ("OPENSRO_LOGOUT_SECONDS", "10"),
-            ("OPENSRO_LOGOUT_TRADE_SECONDS", "90"),
-            ("OPENSRO_MAX_ACCOUNTS_PER_DEVICE", "2"),
-            ("OPENSRO_MAX_PLUS", "12"),
-            ("OPENSRO_PARTY_CREATE_MIN_LEVEL", "1"),
-            ("OPENSRO_PARTY_MATCH_MIN_LEVEL", "5"),
-            ("OPENSRO_REQUIRE_DEVICE_ID", "true"),
-            ("OPENSRO_STALL_DELAY_SECONDS", "60"),
-            ("OPENSRO_STALL_MIN_LEVEL", "15"),
+            ("TRUESRO_EXCHANGE_DELAY_SECONDS", "5"),
+            ("TRUESRO_EXCHANGE_MIN_LEVEL", "10"),
+            ("TRUESRO_GLOBAL_CHAT_DELAY_SECONDS", "30"),
+            ("TRUESRO_GLOBAL_CHAT_MIN_LEVEL", "20"),
+            ("TRUESRO_LEVEL_CAP", "110"),
+            ("TRUESRO_LOGOUT_SECONDS", "10"),
+            ("TRUESRO_LOGOUT_TRADE_SECONDS", "90"),
+            ("TRUESRO_MAX_ACCOUNTS_PER_DEVICE", "2"),
+            ("TRUESRO_MAX_PLUS", "12"),
+            ("TRUESRO_PARTY_CREATE_MIN_LEVEL", "1"),
+            ("TRUESRO_PARTY_MATCH_MIN_LEVEL", "5"),
+            ("TRUESRO_REQUIRE_DEVICE_ID", "true"),
+            ("TRUESRO_STALL_DELAY_SECONDS", "60"),
+            ("TRUESRO_STALL_MIN_LEVEL", "15"),
         ];
         let got: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         assert_eq!(got, want);
@@ -454,8 +460,8 @@ OPENSRO_LOGIN_COPYRIGHT = "(c) My Server"
         assert_eq!(
             got,
             [
-                ("OPENSRO_BOT_POLICY", "builtin"),
-                ("OPENSRO_MAX_BOTS_PER_IP", "2")
+                ("TRUESRO_BOT_POLICY", "builtin"),
+                ("TRUESRO_MAX_BOTS_PER_IP", "2")
             ]
         );
         assert!(refused("bot_policy = \"none\"").contains("allowed"));
@@ -479,13 +485,23 @@ OPENSRO_LOGIN_COPYRIGHT = "(c) My Server"
         assert!(refused("gm_accounts = [\"a,b\"]").contains("gm_accounts"));
         assert!(refused("gm_accounts = [\"\"]").contains("gm_accounts"));
         assert!(refused("gm_accounts = [\" a\"]").contains("gm_accounts"));
-        assert!(refused("[env]\nPATH = \"/tmp\"").contains("not an OPENSRO_"));
-        assert!(refused("[env]\nOPENSRO_ = \"x\"").contains("not an OPENSRO_"));
-        assert!(refused("[env]\nOPENSRO_lower = \"x\"").contains("not an OPENSRO_"));
-        assert!(refused("[env]\nOPENSRO_X = \"a\\nB=1\"").contains("control character"));
+        assert!(refused("[env]\nPATH = \"/tmp\"").contains("not an TRUESRO_"));
+        assert!(refused("[env]\nTRUESRO_ = \"x\"").contains("not an TRUESRO_"));
+        assert!(refused("[env]\nTRUESRO_lower = \"x\"").contains("not an TRUESRO_"));
+        assert!(refused("[env]\nTRUESRO_X = \"a\\nB=1\"").contains("control character"));
+        assert!(
+            refused("exp_ratio = 200\n[env]\nTRUESRO_EXP_RATIO = \"250\"").contains("already set")
+        );
+    }
+
+    #[test]
+    fn a_setting_by_its_old_name_is_written_by_its_new_one() {
+        let vars = rendered("[env]\nOPENSRO_MONSTER_AI = \"true\"");
+        assert!(vars.contains(&("TRUESRO_MONSTER_AI".to_string(), "true".to_string())));
         assert!(
             refused("exp_ratio = 200\n[env]\nOPENSRO_EXP_RATIO = \"250\"").contains("already set")
         );
+        assert!(refused("[env]\nTRUESRO_X = \"1\"\nOPENSRO_X = \"2\"").contains("already set"));
     }
 
     #[test]
@@ -493,7 +509,7 @@ OPENSRO_LOGIN_COPYRIGHT = "(c) My Server"
         let vars = rendered("exp_ratio = 200\nmax_players = 300");
         let text = env_file(&vars);
         let lines: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
-        assert_eq!(lines, ["OPENSRO_EXP_RATIO=200", "OPENSRO_MAX_PLAYERS=300"]);
+        assert_eq!(lines, ["TRUESRO_EXP_RATIO=200", "TRUESRO_MAX_PLAYERS=300"]);
         assert!(text.ends_with('\n'));
     }
 }

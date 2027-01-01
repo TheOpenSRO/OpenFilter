@@ -1,7 +1,7 @@
 // Shared with other inspectors. All output is plain text for textContent.
 // Mirror ItemQuality's single-precision inputs and truncation rules. The
 // decimal string preserves every five-bit field of the instance's roll.
-function openSROItemStats(info, slot) {
+function trueSROItemStats(info, slot) {
   const f = Math.fround;
   const plus = Number(slot.plus || 0) + Number(slot.adv_plus || 0);
   const known = /^\d{1,20}$/.test(String(slot.variance));
@@ -64,7 +64,7 @@ function openSROItemStats(info, slot) {
 // A blue option is rated against its item's degree, even if the server
 // stores the option ID for a different degree. Unknown mods retain their
 // raw code and value so an operator can still identify them.
-function openSROOption(o, info) {
+function trueSROOption(o, info) {
   const code = o.code || '';
   const value = Number(o.value || 0);
   const key = code.replace(/^MATTR_/, '').replace(/_SET$/, '');

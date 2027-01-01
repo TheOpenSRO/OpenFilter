@@ -1,5 +1,5 @@
 //! What the filter shows inside the game: a menu, and the windows its
-//! entries open, as the documents OpenSRO's UI hook draws (OpenSRO round 949,
+//! entries open, as the documents TrueSRO's UI hook draws (TrueSRO round 949,
 //! its `docs/CONTROL_API.md`, "The UI hook"). The server draws nothing of its
 //! own there: it shows what a tool sends and reports what the player
 //! pressed.
@@ -27,7 +27,7 @@ pub const RENAME: &str = "of.rename";
 /// Menu entry for scheduled and active chat games.
 pub const EVENTS: &str = "of.events";
 /// The menu entry that dresses the player. It opens no window: the game's
-/// client draws it as a button of its own (OpenSRO round 1181).
+/// client draws it as a button of its own (TrueSRO round 1181).
 pub const AUTO_EQUIP: &str = "of.autoequip";
 /// Window reached from the unique tracker.
 pub const HISTORY: &str = "of.history";
@@ -1279,7 +1279,7 @@ mod tests {
             status_window(&r.uniques(), &coming, 400),
             rankings_window(&r, "Target"),
         ] {
-            // OpenSRO round 949's `document_bytes`, `title_chars`,
+            // TrueSRO round 949's `document_bytes`, `title_chars`,
             // `table_rows` and `tabs`.
             assert!(w.to_string().len() <= 16_384, "{}", w.to_string().len());
             assert!(w["title"].as_str().unwrap().chars().count() <= 48);

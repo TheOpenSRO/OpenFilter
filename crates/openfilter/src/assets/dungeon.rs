@@ -1,4 +1,4 @@
-//! Floor assignment from OpenSRO docs/protocol/dungeon.md, sections 1 and 2.
+//! Floor assignment from TrueSRO docs/protocol/dungeon.md, sections 1 and 2.
 //! The file's internal region ID can be stale. Use DungeonInfo.txt for it.
 
 use std::collections::BTreeSet;

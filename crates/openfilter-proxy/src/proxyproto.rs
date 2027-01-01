@@ -8,8 +8,8 @@
 //! The header is sent once, before anything else, on the connection to the
 //! server.
 //!
-//! OpenSRO's gateway reads this header from the addresses named in its
-//! `-proxy-trusted` setting (OpenSRO round 901), and from those addresses it
+//! TrueSRO's gateway reads this header from the addresses named in its
+//! `-proxy-trusted` setting (TrueSRO round 901), and from those addresses it
 //! requires it. So a listener's `proxy_header` and the server's
 //! `-proxy-trusted` are switched on together: a server that does not expect
 //! the header waits on its bytes as a frame that never completes, and a

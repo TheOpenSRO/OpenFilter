@@ -2,12 +2,12 @@
 //! the visible geometry, material and instance buffers, never EFP programs.
 //! Identical attachments (e.g. a pair of daggers) share a clip.
 use super::{base64, bms, efp, json, Library, Scene, Value};
-use opensro_native::core::{
+use std::{collections::HashMap, sync::Arc};
+use truesro_native::core::{
     efp_out::{DrawNode, LinkNode, Outputs, STRIDE, VIEW_BILLBOARD, VIEW_NONE},
     efp_sim::{ExactGate, Sim, Template, FRAME_SEC, MAX_PARTICLES},
     gdmath::IDENTITY,
 };
-use std::{collections::HashMap, sync::Arc};
 
 pub(super) fn bake(lib: &Library, scene: &mut Scene, result: &mut Value) {
     // Finish the wearable meshes first. Optional effects cannot exhaust
@@ -219,7 +219,7 @@ fn equipment_loop(template: Template, mut save: impl FnMut(&Sim) -> Option<()>) 
     Some(())
 }
 
-// Each record has five vec4s, as in OpenSRO's MultiMesh buffers. For
+// Each record has five vec4s, as in TrueSRO's MultiMesh buffers. For
 // ribbons the first three hold the point, neighbours and signed width.
 struct Track {
     material: Value,
@@ -244,7 +244,7 @@ impl Track {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opensro_native::core::efp_sim::Tpl;
+    use truesro_native::core::efp_sim::Tpl;
 
     #[test]
     fn long_shine_keeps_both_halves_of_its_cycle() {

@@ -15,11 +15,13 @@ use crate::upstream::ServerSide;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
-    /// OpenSRO's own framing: every frame is read and the policy applies.
-    Opensro,
+    /// TrueSRO's own framing: every frame is read and the policy applies.
+    /// Files from before the project's rename say `opensro`.
+    #[serde(alias = "opensro")]
+    Truesro,
     /// Bytes are relayed unread. Only the gate applies (address lists, bans,
     /// connection limits). For a listener whose protocol the filter does not
-    /// read, such as OpenSRO's retail-protocol listeners.
+    /// read, such as TrueSRO's retail-protocol listeners.
     Opaque,
 }
 

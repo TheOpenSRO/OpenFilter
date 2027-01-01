@@ -1,7 +1,7 @@
 //! The asset packs the filter names to clients and serves to them.
 //!
-//! This is the filter's half of OpenSRO's "server packs"
-//! (`docs/protocol/asset_packs.md` in OpenSRO): the operator puts the
+//! This is the filter's half of TrueSRO's "server packs"
+//! (`docs/protocol/asset_packs.md` in TrueSRO): the operator puts the
 //! `.pk3` / `.zip` packs every player must have in one folder; the filter
 //! hashes them at start, answers the client's pack question with the list
 //! (name, size, SHA-256) and serves the files at `/packs/<name>`. The client
@@ -10,7 +10,7 @@
 //! icons, art and text, and how a changed pack reaches every player at their
 //! next login.
 //!
-//! The filter does not open the packs: build them with OpenSRO's `pk3pack`,
+//! The filter does not open the packs: build them with TrueSRO's `pk3pack`,
 //! which applies the readers' checks. A file here that a client's reader
 //! refuses would fail at the client.
 
@@ -33,7 +33,7 @@ use axum::Router;
 use futures_util::StreamExt;
 use openfilter_core::bucket::{Rate, TokenBucket};
 use openfilter_core::net::canonical;
-use openfilter_core::opensro::{pack_name_problem, Pack, PackManifest};
+use openfilter_core::truesro::{pack_name_problem, Pack, PackManifest};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -89,7 +89,7 @@ fn hash_file(path: &Path) -> std::io::Result<[u8; 32]> {
     Ok(out)
 }
 
-/// The key packs are ordered by: OpenSRO's cascade (asset_packs.md, rule 2)
+/// The key packs are ordered by: TrueSRO's cascade (asset_packs.md, rule 2)
 /// is by file stem, lower-cased, compared code point by code point, a tie
 /// broken by the exact file name in byte order. Later in that order wins,
 /// and a manifest lists the lowest first.
@@ -101,7 +101,7 @@ fn cascade_key(name: &str) -> (String, String) {
 
 /// Reads the pack folder: every file in it must be a pack. Folders and
 /// dot-files are skipped; anything else that is not a valid pack name stops
-/// the filter, as it stops OpenSRO's server, because clients could not be
+/// the filter, as it stops TrueSRO's server, because clients could not be
 /// given what the operator meant them to have.
 pub fn scan(dir: &Path) -> Result<Vec<PackFile>, String> {
     let entries =

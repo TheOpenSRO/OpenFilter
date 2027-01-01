@@ -37,7 +37,7 @@ pub const NUMBER_MAX: u32 = 1_000_000;
 /// The pause between two rounds, in seconds.
 pub const PAUSE_SECS: i64 = 5;
 /// The longest a notice the game makes may be, in bytes: the game server's
-/// limit (OpenSRO `docs/CONTROL_API.md`, `POST /v1/notice`).
+/// limit (TrueSRO `docs/CONTROL_API.md`, `POST /v1/notice`).
 pub const NOTICE_MAX: usize = 512;
 
 /// A trivia question and the answers taken for it.

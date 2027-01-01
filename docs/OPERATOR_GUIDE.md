@@ -63,13 +63,13 @@ Two things follow from where it sits:
    If the server's port stays open to the world, players can walk around the
    filter. Close it in the firewall.
 
-   **A full server on the same machine:** use a Unix socket. Start OpenSRO
+   **A full server on the same machine:** use a Unix socket. Start TrueSRO
    v0.1.869 or later with `-proxy-socket /path/to/game.sock`, as the same user
    as the filter, and set `upstream = "unix:/path/to/game.sock"` with
    `proxy_header = true`. On macOS, local TCP gave out at about 200,000 small
    messages a second (measured); the socket carried 300,000 without a delay.
 
-   With thousands of players, add `shared_links = 4` (OpenSRO v0.1.894 or
+   With thousands of players, add `shared_links = 4` (TrueSRO v0.1.894 or
    later): all players then share four connections to the server, which costs
    both programs less. A slow player holds up nobody else, but if one of the
    connections breaks, every player on it is disconnected. An older server
@@ -91,7 +91,7 @@ Two things follow from where it sits:
    and its logs stop meaning anything. `proxy_header = true` on the listener
    fixes that, together with `-proxy-trusted` on the server. The two must be
    switched on in one step or nobody can log in; the steps are in
-   [OPENSRO_INTEGRATION.md](OPENSRO_INTEGRATION.md), "Read PROXY protocol v2".
+   [TRUESRO_INTEGRATION.md](TRUESRO_INTEGRATION.md), "Read PROXY protocol v2".
 
 6. **Connect the Game server page** (optional). With `[control]` set, the
    panel can change the server's rates and rules while it runs, send notices,
@@ -165,7 +165,7 @@ Media's `resinfo/itemrare.txt` even at +0. Higher enhancements can add effects
 from `itemoptionefp.txt`. A missing particle archive leaves the character and
 its enhancement glow visible. Reduced motion shows a still frame.
 
-Character previews need OpenSRO server v0.1.857 or later and `[control]`
+Character previews need TrueSRO server v0.1.857 or later and `[control]`
 with `characters.read` and `items.read`. Storage follows the existing control
 permissions. The model uses the inventory pose with neutral lighting. It
 does not follow weather, transformations or combat animations. Browsers
@@ -205,7 +205,7 @@ search terms. Point at a marker for its name and position.
 Live reads run about every three seconds while the page is visible. Mob reads start
 only when checked and require a server advertising `monsters.read`. A missing
 capability only disables those controls. Players need the region-local positions
-added in OpenSRO round 927. The unmapped count covers positions without enough information to place a marker.
+added in TrueSRO round 927. The unmapped count covers positions without enough information to place a marker.
 
 **Dungeons** — Pick a dungeon in **Map** and a level in **Floor**. Use **Back to world**
 to return to the field. Point at open ground to read coordinates. Following a player
@@ -252,7 +252,7 @@ is a strong sign of one person; the same address is weaker (a household, a
 net cafe, or an address that has changed hands). The filter only shows this:
 it bans nobody for it.
 
-With the game server's reads on (OpenSRO v0.1.692 or later), the account
+With the game server's reads on (TrueSRO v0.1.692 or later), the account
 page also shows its **Storage**: the warehouse every character of the account
 shares, with its gold.
 
@@ -267,7 +267,7 @@ account's. Click one for its page: level, experience, skill and stat points,
 life and mana, gold, the three silk balances, where it stands (or was last
 saved), its guild and job, its title, the suit it wears, its berserk orbs and
 whether a berserk runs, its murder record and PvP state, and its buffs with
-the time each has left (OpenSRO v0.1.699 and later; what the server does not
+the time each has left (TrueSRO v0.1.699 and later; what the server does not
 keep for a character out of the world is not shown); then what it wears, its bag, its pets' bags and its
 account's storage, each item with its plus, durability and blue options. A
 character's name anywhere in the panel links here. On **Players**, a State
@@ -279,15 +279,15 @@ union; **Unions** lists the unions and their guilds. A guild's page shows its
 notice, its members (role, level, points given, what each may do, war kills
 and deaths) and the guild storage.
 
-With the game server's writes (OpenSRO v0.1.694 or later), admins can also
+With the game server's writes (TrueSRO v0.1.694 or later), admins can also
 change things from these pages. Each change goes the game's own way: a player
 in the world sees it at once, and an offline one finds it when they enter.
 Each is in the audit trail and in Activity.
 
 - A character: **Change…** (level, experience, skill points, gold, stat
-  points; with OpenSRO v0.1.709, its title or custom title, its murder
+  points; with TrueSRO v0.1.709, its title or custom title, its murder
   record, its berserk orbs, and making a murderer or an assaulter neutral)
-  and **Move…**: to its return point, or, with OpenSRO's round 927,
+  and **Move…**: to its return point, or, with TrueSRO's round 927,
   to where another character or a unique is. **Uniques now** has **Send
   someone…** beside each unique the server has placed. A character in the
   world has **End** beside each of its buffs and **End every buff…** above
@@ -340,7 +340,7 @@ stay connected.
 
 Everything that happened, newest first, with filters for connections, logins,
 violations, bans, the game and operators. **Game** is what the game server
-reports from play (OpenSRO v0.1.690 and later, with `[control]`): uniques
+reports from play (TrueSRO v0.1.690 and later, with `[control]`): uniques
 appearing and killed, player kills, trades, stall sales, high plus, levels. It holds the last 2,000 events; set
 `events_file` under `[log]` to keep all of them on disk.
 
@@ -373,7 +373,7 @@ gold rates; level needed for global chat, trading, stalls and parties;
 delays; the level and plus caps; the player limit; the welcome message; the
 bot policy. A change applies at once, without restarting the server. The
 server keeps it across its own restart only if it was started with
-`-control-state-file` (OpenSRO's `docs/CONTROL_API.md`); otherwise its start-up
+`-control-state-file` (TrueSRO's `docs/CONTROL_API.md`); otherwise its start-up
 settings come back.
 
 Also here: send a notice now or on a schedule, and ban, mute or kick by
@@ -382,20 +382,20 @@ player is told properly and they hold even if the filter is taken away.
 
 The page is empty unless `[control]` is set.
 
-When OpenSRO offers these settings, admins can also change the following.
+When TrueSRO offers these settings, admins can also change the following.
 
-- Under **Durability**, choose **Disable wear** or **Enable wear**. Changes apply immediately. Existing damage stays until repaired. With wear off, combat costs no durability and failed reinforcement cannot add durability flaws. Enhancement loss and item destruction are still possible. See OpenSRO `docs/CONTROL_API.md` for `durability_enabled`.
+- Under **Durability**, choose **Disable wear** or **Enable wear**. Changes apply immediately. Existing damage stays until repaired. With wear off, combat costs no durability and failed reinforcement cannot add durability flaws. Enhancement loss and item destruction are still possible. See TrueSRO `docs/CONTROL_API.md` for `durability_enabled`.
 - Under **Stack sizes**, choose **Set limit** and select a category. Enter
   the number of items per inventory slot and save. A blank value restores
   that category's original per-item limits. Reset clears every category.
   Equipment and unique items stay separate. Lowering a limit preserves
   larger stacks already held and prevents adding to them. This requires
-  an OpenSRO server that offers `stack_sizes`.
+  an TrueSRO server that offers `stack_sizes`.
 - **Gifts for new players** gives every new account silk, and every new
   character gold and items in its bag. **Give gifts** and **Stop gifts** switch
   it; **Change gifts** sets the amounts, which are kept while it is off. Items
   are one a line, a code name, a colon and how many. Accounts and
-  characters that already exist get nothing. This requires an OpenSRO server
+  characters that already exist get nothing. This requires an TrueSRO server
   that offers `new_player_gifts` (v0.1.890).
 - **Weather** lets rain and snow come and go by region. Turn it off for
   clear skies.
@@ -510,7 +510,7 @@ characters from farming it, and **Several accounts on one PC or address**
 decides whether a player with five clients open earns five times (by default
 only one account per PC earns: the one that has been earning longest).
 Activity shows each round of payments under Game. It needs `[control]` and
-OpenSRO v0.1.690 or later.
+TrueSRO v0.1.690 or later.
 
 ### In the game
 
@@ -544,7 +544,7 @@ in a menu inside the game, behind a button the game's client draws:
   on, and the counts start over when you start the rankings over.
 - **Auto-equip**, when `[ingame.auto_equip]` has `enabled = true`: a button
   beside the minimap that gives the player a full Seal set for its level,
-  of the armour and weapon type it wears. On OpenSRO v0.1.859 and later,
+  of the armour and weapon type it wears. On TrueSRO v0.1.859 and later,
   the button disappears when the character has the last pieces allowed
   by the server and your settings. Higher-degree gear stays equipped.
   Other gear that the set replaces moves to the bag;
@@ -553,7 +553,7 @@ in a menu inside the game, behind a button the game's client draws:
   players press again, or teleport (`on_teleport`), to get what a new level
   brings. `below_top = 1` stops one degree under the level cap's highest.
   European characters also get a cleric rod in the bag. The gear sells for
-  1 gold and cannot be dismantled. It needs OpenSRO v0.1.852 or newer, server
+  1 gold and cannot be dismantled. It needs TrueSRO v0.1.852 or newer, server
   and client; an older client has it in the menu instead.
 - **Change name**, when `[ingame.rename]` has a price: the player types a
   new name and pays in silk, gift silk or points. The price is taken first
@@ -565,7 +565,7 @@ in a menu inside the game, behind a button the game's client draws:
 Each window has **Refresh**. The windows are the game's own: the filter
 describes them to the game server and the client draws them, so players
 install nothing, and each begins with the client's own line saying it comes
-from the server. It needs `[control]` and an OpenSRO server and client with
+from the server. It needs `[control]` and an TrueSRO server and client with
 the UI hook (round 949); a client without it is shown nothing and misses
 nothing. Activity shows who opened what, under Game. `status = false` or
 `rankings = false` leaves one window out. Another tool's entries in the same
@@ -617,10 +617,10 @@ move them). Each rule can refuse skills and items as well, by id or code
 name, and hold only in some regions, zones or dungeons, or only in a job
 suit. The player gets the game's own answer and your line if you wrote one;
 Activity names the rule and where the character stood. Town needs the
-server's town table: without it a rule that names town never holds. (OpenSRO
+server's town table: without it a rule that names town never holds. (TrueSRO
 v0.1.701 and later.)
 
-**"Close the gates to Donwhang at night on weekends."** (OpenSRO v0.1.703 and
+**"Close the gates to Donwhang at night on weekends."** (TrueSRO v0.1.703 and
 later.) *Add a rule*, tick *Gates and teleport NPCs*, put Donwhang's region in
 *Arriving in the regions* (the **Regions** page finds its id), `22:00-06:00`
 in *Only at the hours*, and tick Sat and Sun. Hours are on the game server's
@@ -631,7 +631,7 @@ them; a GM's or the panel's move, the return after death and a dungeon's exit
 are never refused. Hours work on every rule, not only teleports: stalls only
 in the evening, say.
 
-From OpenSRO v0.1.707 a rule can also refuse going berserk, tracing a player,
+From TrueSRO v0.1.707 a rule can also refuse going berserk, tracing a player,
 riding (mounting and ride scrolls), dropping items or gold, alchemy, and the
 Restart and Exit countdowns: no drops in town, no mounts in a cave, or "stay
 until the event ends" for an hour in one region. A refused Exit never keeps a
@@ -646,7 +646,7 @@ region id to look at one.
 
 **Server name.** On the Game server page; it changes the name in the server
 list at once, and *Reset* goes back to the one the server was started with.
-OpenSRO's login has no captcha, so there is nothing to turn on.
+TrueSRO's login has no captcha, so there is nothing to turn on.
 
 **"Tell me when something happens."** Make a webhook in a Discord channel's
 settings, put its address alone in a file only the filter's user can read, and
@@ -707,8 +707,8 @@ It is better to know these than to find them out.
   someone with many addresses has many allowances. `[gate] allow` is for the
   first case.
 - **It cannot block an item or limit jobs per household.** Those need the
-  server's knowledge; they have been asked of OpenSRO
-  ([OPENSRO_INTEGRATION.md](OPENSRO_INTEGRATION.md), 5).
+  server's knowledge; they have been asked of TrueSRO
+  ([TRUESRO_INTEGRATION.md](TRUESRO_INTEGRATION.md), 5).
 
 [FEATURES.md](FEATURES.md) lists every feature and says honestly where each
 stands.

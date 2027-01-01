@@ -2055,9 +2055,9 @@ async fn opcodes(State(admin): State<Arc<Admin>>) -> Response {
     Json(json!({ "opcodes": admin.hub.opcodes() })).into_response()
 }
 
-/// OpenSRO's names for its opcodes, for a tool that shows them to people.
+/// TrueSRO's names for its opcodes, for a tool that shows them to people.
 async fn opcode_names() -> Response {
-    let names: Vec<_> = openfilter_core::opensro::opcode_names()
+    let names: Vec<_> = openfilter_core::truesro::opcode_names()
         .iter()
         .map(|&(opcode, name)| json!({ "opcode": opcode, "hex": format!("0x{opcode:04X}"), "name": name }))
         .collect();
@@ -2696,7 +2696,7 @@ role = "site"
 
     #[tokio::test]
     async fn map_requires_operator_and_reloads_optional_assets() {
-        use opensro_native::core::pk3::synth::{build, Item};
+        use truesro_native::core::pk3::synth::{build, Item};
         let rig = rig_with("local-map", "[assets]\ndir = 'local'");
         let list = "/api/v1/map";
         let tile = "/api/v1/map/tiles/1/258";

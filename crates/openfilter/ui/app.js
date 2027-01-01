@@ -789,7 +789,7 @@ function banDialog(kind, target) {
 
 // The game server's own events. kind: [activity filter, tag, tone, verb].
 // The kinds of bot a client can declare and the server's refusals, in the
-// names OpenSRO uses.
+// names TrueSRO uses.
 const BOT_KINDS = { external: 'own program', 'beside-client': 'beside the client', builtin: 'built in' };
 const BOT_VERDICTS = {
   refused: 'no bots are allowed',
@@ -812,7 +812,7 @@ const SERVER_EVENTS = {
 };
 // Codes that say no more than the verb already did.
 const SERVER_PLAIN = ['kick', 'mute', 'unmute', 'unban', 'chat_ban', 'trade_ban', 'trade_unban', 'account', 'device'];
-// The game server's codes in words (OpenSRO's docs/CONTROL_API.md, "The kinds").
+// The game server's codes in words (TrueSRO's docs/CONTROL_API.md, "The kinds").
 const SERVER_CODES = {
   blocked: 'the account is blocked',
   device_banned: 'that PC is banned',
@@ -965,7 +965,7 @@ function ruleDialog(r) {
   });
 }
 
-// OpenSRO's live world settings (docs/CONTROL_API.md). Servers advertise
+// TrueSRO's live world settings (docs/CONTROL_API.md). Servers advertise
 // each field independently. The game owns both the weather and the clock.
 const SEASONS = [
   ['christmas', 'Christmas'], ['halloween', 'Halloween'],
@@ -1000,7 +1000,7 @@ function worldGroup(se, name, title, actions) {
   return group;
 }
 
-// OpenSRO internal/settings/stacks.go. A missing key keeps each item's
+// TrueSRO internal/settings/stacks.go. A missing key keeps each item's
 // server baseline, even if two items in one category have different limits.
 const STACK_CATEGORIES = [
   ['hp_potions', 'HP potions'], ['mp_potions', 'MP potions'], ['recovery', 'Other recovery items'],
@@ -1053,7 +1053,7 @@ function stackGroup(se) {
   return group;
 }
 
-// What new players start with (OpenSRO internal/settings/gifts.go): the
+// What new players start with (TrueSRO internal/settings/gifts.go): the
 // switch, and the amounts, which stay while it is off. An item is
 // "CODE_NAME:count".
 const GIFTS = ['new_player_gifts', 'new_account_silk', 'new_character_gold', 'new_character_items'];
@@ -1293,7 +1293,7 @@ function minimapGroup(se) {
   return group;
 }
 
-// OpenSRO round 934's scoped rules: a skill, an item or an action refused
+// TrueSRO round 934's scoped rules: a skill, an item or an action refused
 // only where a rule's scope holds. The first rule that matches answers, so
 // their order counts; the list is sent whole each time it changes.
 const PLACE_ACTIONS = [
@@ -1763,7 +1763,7 @@ const TRIGGERS = [
   ['banned', 'an address is banned'],
   ['account_banned', 'an account is banned'],
 ];
-// The game server's facts of play (OpenSRO round 921): kept as the event
+// The game server's facts of play (TrueSRO round 921): kept as the event
 // "game" with a "kind", offered here as triggers of their own.
 const GAME_TRIGGERS = [
   ['game:level_up', 'a character gains a level'],
@@ -1996,7 +1996,7 @@ function automationDialog(entry, recipe) {
 }
 
 // One id per dialog: the game server gives a grant once however often the
-// same request is sent (OpenSRO's request_id).
+// same request is sent (TrueSRO's request_id).
 function requestId() {
   return 'panel-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
 }
@@ -2209,7 +2209,7 @@ const pages = {
     }
     box.appendChild(f.box);
     if (c.buffs && c.buffs.length) {
-      // OpenSRO round 944 ends buffs as a cancel would: the icon leaves the
+      // TrueSRO round 944 ends buffs as a cancel would: the icon leaves the
       // player's bar and the stats and speed are worked out again.
       const ending = admin && c.online && can('characters.write');
       const line = ending ? el('p', null, 'dim') : null;
@@ -2235,7 +2235,7 @@ const pages = {
     showInspection('character', target, box, { character: c, items, storage });
   },
 
-  // OpenSRO round 936's regions: what the server knows of each, and which
+  // TrueSRO round 936's regions: what the server knows of each, and which
   // of the rules by place hold there.
   async regions() {
     const q = $('regions-q').value.trim();
@@ -2591,7 +2591,7 @@ const pages = {
       { label: 'Name', get: (r) => r.name },
       { label: 'Listens on', get: (r) => r.bind, cls: 'mono' },
       { label: 'Server', get: (r) => r.upstream, cls: 'mono' },
-      { label: 'Reads', get: (r) => (r.mode === 'opensro' ? 'game messages' : 'nothing (relay only)') },
+      { label: 'Reads', get: (r) => (r.mode === 'truesro' ? 'game messages' : 'nothing (relay only)') },
       { label: 'Passes the player’s address on', get: (r) => (r.proxy_header ? 'yes' : 'no') },
     ], s.listeners));
   },
@@ -3853,7 +3853,7 @@ function openGamelog(field, name) {
 }
 
 // One event as a line of the feed.
-// The game server's facts of play and grants (OpenSRO round 921): the tag,
+// The game server's facts of play and grants (TrueSRO round 921): the tag,
 // its colour, and the Activity group.
 const GAME_EVENTS = {
   unique_spawned: ['unique', 'dim', 'game'],
@@ -4222,7 +4222,7 @@ function describe(e) {
   return { kind: kind, node: node, text: text };
 }
 
-// What the opcodes are called: OpenSRO's own names, then the few this panel
+// What the opcodes are called: TrueSRO's own names, then the few this panel
 // words differently, then the names the operator gave in the rules.
 async function loadNames() {
   if (state.names) return;
@@ -4287,7 +4287,7 @@ function openPlayer(name) {
   openPage('player', name);
 }
 
-// What the game server offers (OpenSRO's GET /v1/capabilities, round 923),
+// What the game server offers (TrueSRO's GET /v1/capabilities, round 923),
 // asked again every minute; a server without the route offers none of it.
 async function loadCaps() {
   if (!state.status || !state.status.control) {
@@ -4341,7 +4341,7 @@ function itemName(s) {
   return s.code + (s.plus ? ' +' + s.plus : '') + (s.adv_plus ? ' (adv. +' + s.adv_plus + ')' : '');
 }
 
-// The game server's optional route groups (OpenSRO's GET /v1/capabilities),
+// The game server's optional route groups (TrueSRO's GET /v1/capabilities),
 // in words.
 const GROUPS = {
   'characters.read': ['Look at characters', 'stats, gold, silk, where they are'],
@@ -4428,7 +4428,7 @@ function showInspection(kind, target, box, data) {
   if (!c || !can('characters.read') || !can('items.read')) data.items = null;
   if (data.items && (data.items.id !== c.id || data.items.name && data.items.name !== c.name)) data.items = null;
   if (!can('storage.read')) data.storage = null;
-  if (!state.status?.map?.inspection || !globalThis.OpenSROInspector || (!data.items && !data.storage)) {
+  if (!state.status?.map?.inspection || !globalThis.TrueSROInspector || (!data.items && !data.storage)) {
     closeInspection();
     fill(kind, box);
     return;
@@ -4456,7 +4456,7 @@ function showInspection(kind, target, box, data) {
   const host = el('div');
   box.firstChild.after(host);
   fill(kind, box);
-  const view = OpenSROInspector.mount(host, data, {
+  const view = TrueSROInspector.mount(host, data, {
     assets: (body, signal) => api('/inspect/assets', { method: 'POST', body, signal }),
     model: (name, signal) => api('/inspect/model/' + encodeURIComponent(name), { signal }),
     backdrops: true,
@@ -4493,7 +4493,7 @@ function patchText(r) {
 function characterDialog(c) {
   const id = requestId();
   const taking = can('items.take');
-  // OpenSRO round 944's fields, offered only where the read has them: a
+  // TrueSRO round 944's fields, offered only where the read has them: a
   // server without the title or PK store answers null for those.
   const hasTitle = c.hwan_level !== null && c.hwan_level !== undefined;
   const pk = c.pk || null;
@@ -4585,7 +4585,7 @@ function characterDialog(c) {
   });
 }
 
-// Ends one buff, or every buff when `b` is null (OpenSRO round 944). Only
+// Ends one buff, or every buff when `b` is null (TrueSRO round 944). Only
 // for a character in the world: the server keeps no buffs for one out of it.
 function buffDialog(name, b) {
   const id = requestId();
@@ -4612,7 +4612,7 @@ function buffDialog(name, b) {
 }
 
 // Moves a character: to its return point, to another character, or to a
-// unique monster. A place is the server's region-local point (OpenSRO round
+// unique monster. A place is the server's region-local point (TrueSRO round
 // 927's `local`), sent back as it came; a server without it offers only the
 // return point.
 async function moveDialog(name, online, to) {
@@ -4640,7 +4640,7 @@ async function moveDialog(name, online, to) {
       if (v.where === 'character') {
         if (!v.character) throw new Error('Name the character.');
         const other = await api('/server/characters/' + encodeURIComponent(v.character));
-        if (!other.local) throw new Error('The game server does not say where characters are in a form it takes back; it needs OpenSRO with round 927.');
+        if (!other.local) throw new Error('The game server does not say where characters are in a form it takes back; it needs TrueSRO with round 927.');
         position = other.local;
         there = other.name;
       } else if (v.where === 'unique') {
@@ -4864,7 +4864,7 @@ function gameColumns(answered, states) {
     },
   ].concat(states ? [
     {
-      // OpenSRO round 931: the suit worn, the PvP state, a berserk running.
+      // TrueSRO round 931: the suit worn, the PvP state, a berserk running.
       label: 'State', key: 'state',
       get: (r) => stateTags(of(r)).map((t) => t[0]).join(' '),
       show: (r) => {

@@ -13,7 +13,7 @@ use crate::accounts::AccountBan;
 use crate::chat::{Channel, Mute, MuteKind};
 use crate::gate::{Ban, Reject};
 use crate::guard::Reason;
-use crate::opensro::{BotKind, BotVerdict};
+use crate::truesro::{BotKind, BotVerdict};
 
 /// Where a refused teleport would have arrived, as the game server said.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -129,7 +129,7 @@ pub enum Event {
         character: String,
     },
     /// The server answered a client that said it runs a bot, or no longer
-    /// does (`docs/protocol/bot_hello.md` in OpenSRO). The filter only
+    /// does (`docs/protocol/bot_hello.md` in TrueSRO). The filter only
     /// watched: the decision is the server's.
     BotDeclared {
         /// The connection.
@@ -293,14 +293,14 @@ pub enum Event {
         subject_id: Option<i64>,
         /// The limit that was reached, for a job limit.
         limit: Option<u64>,
-        /// The scoped rule that refused, by its id (OpenSRO round 934,
+        /// The scoped rule that refused, by its id (TrueSRO round 934,
         /// code `scoped_rule`).
         rule: Option<String>,
         /// The zone the character stood in, where the server says.
         zone: Option<String>,
         /// The region the character stood in, where the server says.
         region: Option<i64>,
-        /// Where a refused teleport would have arrived (OpenSRO round 936).
+        /// Where a refused teleport would have arrived (TrueSRO round 936).
         destination: Option<Destination>,
         /// The reason given with a punishment.
         reason: Option<String>,
@@ -316,7 +316,7 @@ pub enum Event {
         time: String,
     },
     /// Something that happened in the game, from the game server's event
-    /// feed (OpenSRO round 921): a unique appeared or was killed, a player
+    /// feed (TrueSRO round 921): a unique appeared or was killed, a player
     /// killed a player, an exchange, a stall sale, a high plus, a level
     /// gained; and what was given through its control API (a message, silk,
     /// an item).
@@ -335,12 +335,12 @@ pub enum Event {
         #[serde(flatten)]
         fields: BTreeMap<String, serde_json::Value>,
     },
-    /// What a player did with the game server's UI hook (OpenSRO round 949):
+    /// What a player did with the game server's UI hook (TrueSRO round 949):
     /// picked an entry of the menu, pressed a button in a window, or closed
     /// one. From the server's event feed.
     Ui {
         /// `ui_menu`, `ui_action` or `ui_closed`; `teleported` when the
-        /// character arrived by a teleport (OpenSRO round 1181).
+        /// character arrived by a teleport (TrueSRO round 1181).
         kind: String,
         /// The character.
         character: String,

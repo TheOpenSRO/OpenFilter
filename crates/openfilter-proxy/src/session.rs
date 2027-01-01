@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use openfilter_core::event::Event;
 use openfilter_core::guard::{Reason, SessionGuard, Verdict, Violation};
-use openfilter_core::opensro::{
+use openfilter_core::truesro::{
     chat_sent, gm_command, login_refusal_answer, OP_GATEWAY_LOGIN, OP_LOGIN,
 };
 use openfilter_wire::{Frame, FrameReader};
@@ -153,7 +153,7 @@ pub(crate) async fn run(
 ) -> Close {
     let _ = client.set_nodelay(true);
     let close = match cfg.mode {
-        Mode::Opensro => framed(hub, cfg, server, client, shared, shutdown).await,
+        Mode::Truesro => framed(hub, cfg, server, client, shared, shutdown).await,
         Mode::Opaque => opaque(hub, cfg, server, client, shared, shutdown).await,
     };
     // A kick that came from a ban or from maintenance is reported as that.

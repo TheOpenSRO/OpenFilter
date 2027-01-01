@@ -1,5 +1,5 @@
 //! Read-only operator map and character inspection. No archive paths in requests.
-//! See OpenSRO docs/protocol/minimap.md and server/internal/worldmap/local.go.
+//! See TrueSRO docs/protocol/minimap.md and server/internal/worldmap/local.go.
 use std::collections::{BTreeMap, VecDeque};
 use std::io::Cursor;
 use std::path::Path;
@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
 use image::{DynamicImage, ImageFormat, RgbaImage};
-use opensro_native::core::{ddj, pk2::Archive, pk3::Pk3};
+use truesro_native::core::{ddj, pk2::Archive, pk3::Pk3};
 
 use crate::config::AssetsSection;
 
@@ -30,7 +30,7 @@ fn decode(data: &[u8]) -> Option<DynamicImage> {
             return None;
         }
         // The image crate handles DXT-compressed tiles only. Some field
-        // regions use uncompressed colour masks (OpenSRO DDJ_FORMAT.md).
+        // regions use uncompressed colour masks (TrueSRO DDJ_FORMAT.md).
         if dds.get(84..88)? == [0; 4] {
             return masked(dds);
         }
@@ -188,7 +188,7 @@ impl Assets {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use opensro_native::core::{
+    use truesro_native::core::{
         pk2,
         pk3::synth::{build, Item},
     };

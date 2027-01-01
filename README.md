@@ -1,10 +1,10 @@
 # OpenFilter
 
-OpenFilter is an optional proxy and web panel for [OpenSRO](https://github.com/TheOpenSRO/OpenSRO)
+OpenFilter is an optional proxy and web panel for [TrueSRO](https://github.com/TrueSRO/TrueSRO)
 servers. Players connect through the proxy. You use the panel to see who’s online,
 manage access, and change server settings while the game is running.
 
-**[Download OpenFilter](https://github.com/TheOpenSRO/OpenFilter/releases/latest)** ·
+**[Download OpenFilter](https://github.com/TrueSRO/OpenFilter/releases/latest)** ·
 [Operator guide](docs/OPERATOR_GUIDE.md) ·
 [Features](docs/FEATURES.md) ·
 [Changelog](CHANGELOG.md)
@@ -19,14 +19,14 @@ manage access, and change server settings while the game is running.
   unique monster kills.
 
 The proxy can enforce connection rules on its own. Connect
-[OpenSRO’s control API](docs/OPENSRO_INTEGRATION.md#the-servers-control-api) for
+[TrueSRO’s control API](docs/TRUESRO_INTEGRATION.md#the-servers-control-api) for
 character data and live server settings. The [map](docs/OPERATOR_GUIDE.md#world-map) and
 [3D previews](docs/OPERATOR_GUIDE.md#character-and-storage-inspection) use your own
 game archives. Without them, the panel still shows item tables.
 
 ## Set up on one machine
 
-[Download the ZIP](https://github.com/TheOpenSRO/OpenFilter/releases/latest) for
+[Download the ZIP](https://github.com/TrueSRO/OpenFilter/releases/latest) for
 Windows, macOS, or Linux on x64 or ARM64. Extract it and open a terminal in that folder.
 The web panel is built into the executable.
 
@@ -49,7 +49,7 @@ The web panel is built into the executable.
 
 **Keep the panel private.** To manage it remotely, use an
 [SSH tunnel or VPN](docs/SECURITY.md). For player IP addresses in logs and per-address
-limits, [enable PROXY protocol](docs/OPENSRO_INTEGRATION.md#1-read-proxy-protocol-v2-on-the-gateway--built-opensro-round-901)
+limits, [enable PROXY protocol](docs/TRUESRO_INTEGRATION.md#1-read-proxy-protocol-v2-on-the-gateway--built-truesro-round-901)
 on both sides together. Enabling it on only one side blocks logins.
 
 ## Build and extend

@@ -1,13 +1,13 @@
 // The inspector accepts only the containers the caller is allowed to show.
 // No panel globals or credentials. The caller supplies a catalog lookup,
 // PNG blobs and an optional model, all scoped to the mounted view.
-globalThis.OpenSROInspector = (() => {
+globalThis.TrueSROInspector = (() => {
   'use strict';
 
   const equipment = ['Head', 'Chest', 'Shoulder', 'Hands', 'Legs', 'Feet', 'Weapon',
     'Shield', 'Job suit', 'Earring', 'Necklace', 'Left ring', 'Right ring'];
   const avatars = ['Hat', 'Dress', 'Attachment', 'Flag', 'Spirit'];
-  // OpenSRO client/scripts/ui/hud/{hud_panels,hud_cos_window}.gd and
+  // TrueSRO client/scripts/ui/hud/{hud_panels,hud_cos_window}.gd and
   // client/scripts/net/guild_storage_net.gd. Skills use a separate list.
   const inventory = { columns: 4, rows: 8 };
   const warehouse = { columns: 6, rows: 5 };
@@ -45,7 +45,7 @@ globalThis.OpenSROInspector = (() => {
     if (info.degree && info.equipment) add('Degree: ' + info.degree + ' degrees', 'oi-beige');
     if (info.description) add(info.description, 'oi-break');
     if (info.attachment) add('Attachment: ' + info.attachment, 'oi-beige');
-    const stats = openSROItemStats(info, row);
+    const stats = trueSROItemStats(info, row);
     stats.forEach((line, i) => add(line, (i ? '' : 'oi-break ') +
       (row.durability === 0 && line.startsWith('Durability') ? 'oi-red' : '')));
     if (info.level || info.req_str || info.req_int || info.req_gender || info.req_country || info.req_masteries?.length) {
@@ -64,7 +64,7 @@ globalThis.OpenSROInspector = (() => {
       if (info.req_country) add(info.req_country, country && country !== info.req_country ? 'oi-red' : '');
     }
     if (info.max_options != null) add('Max. no. of magic options: ' + info.max_options + 'Unit', 'oi-beige');
-    options.forEach((o, i) => add(openSROOption(o, info), i ? 'oi-blue' : 'oi-break oi-blue'));
+    options.forEach((o, i) => add(trueSROOption(o, info), i ? 'oi-blue' : 'oi-break oi-blue'));
     if (row.adv_plus) add('Advanced elixir used (+' + row.adv_plus + ')', 'oi-used');
     else if (info.equipment) add('Able to use Advanced elixir.', 'oi-grey');
     (row.sockets || []).forEach((hole, i) => {
@@ -214,7 +214,7 @@ globalThis.OpenSROInspector = (() => {
       }
       if ((ids.size || skills.size) && !Object.values(catalog.items).concat(Object.values(catalog.skills)).some(r => r.icon)) return;
       let scene;
-      if (!root.parentNode && items && character?.ref_obj_id && source.model && globalThis.OpenSROModel) {
+      if (!root.parentNode && items && character?.ref_obj_id && source.model && globalThis.TrueSROModel) {
         scene = await source.model(character.name, signal);
         if (signal.aborted || !scene) return;
       }
@@ -273,7 +273,7 @@ globalThis.OpenSROInspector = (() => {
         if (scene) {
           // Mount only after the stage has a layout box.
           host.append(root);
-          unmount = OpenSROModel.mount(model, scene);
+          unmount = TrueSROModel.mount(model, scene);
         }
         if (unmount) stage.append(node('div', 'oi-hint', '↔ Drag to rotate  ·  + / − to zoom'));
         else stage.classList.add('oi-flat');

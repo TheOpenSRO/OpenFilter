@@ -1,16 +1,16 @@
 //! The GM console: which command lines are sent on, and which are noted.
 //!
-//! OpenSRO's server decides who is a GM and what a command does. These rules
+//! TrueSRO's server decides who is a GM and what a command does. These rules
 //! are a second lock in front of it, for an operator who wants one: only the
 //! accounts named may send a command at all, some commands nobody may send,
 //! and some accounts may send only the commands listed for them. A line the
 //! rules refuse is dropped: it does not reach the server, and the sender is
 //! told nothing.
 //!
-//! The command is the word OpenSRO's server would take from the line (see
-//! [`crate::opensro::gm_command`]).
+//! The command is the word TrueSRO's server would take from the line (see
+//! [`crate::truesro::gm_command`]).
 
-use crate::opensro::GmCommand;
+use crate::truesro::GmCommand;
 
 /// The most accounts `accounts` or one `limited` entry may name.
 pub const GM_ACCOUNTS_MAX: usize = 500;

@@ -1,5 +1,5 @@
 //! The proxy end to end: real sockets on loopback, a stand-in for the game
-//! server behind it. Nothing here is OpenSRO's server; the stand-in speaks
+//! server behind it. Nothing here is TrueSRO's server; the stand-in speaks
 //! the framing and answers a login the way the real one's result is shaped.
 
 use std::collections::HashMap;
@@ -12,12 +12,12 @@ use openfilter_core::accounts::{AccountsConfig, FailurePolicy, Restriction};
 use openfilter_core::chat::{Channel, ChatConfig, MuteKind};
 use openfilter_core::gate::GateConfig;
 use openfilter_core::gm::{GmConfig, GmLimit};
-use openfilter_core::opensro::{
+use openfilter_core::policy::{Action, OpcodeRule, Policy, StrikePolicy};
+use openfilter_core::truesro::{
     PackManifest, OP_BOT_ANSWER, OP_BOT_HELLO, OP_CHAT_GLOBAL, OP_CHAT_SEND, OP_CLIENT_PACKS,
     OP_CLIENT_PACKS_REQUEST, OP_DEVICE_HELLO, OP_GATEWAY_LOGIN, OP_GATEWAY_LOGIN_ACK,
     OP_GM_COMMAND, OP_LOGIN, OP_LOGIN_RESULT, OP_START, OP_START_RESULT,
 };
-use openfilter_core::policy::{Action, OpcodeRule, Policy, StrikePolicy};
 use openfilter_proxy::{serve, Hub, ListenerConfig, Mode};
 use openfilter_wire::{Frame, FrameReader};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -56,7 +56,7 @@ fn gateway_login_payload(name: &str, password: &str) -> Vec<u8> {
     p
 }
 
-/// A refused older login, in the words OpenSRO's server uses for a wrong
+/// A refused older login, in the words TrueSRO's server uses for a wrong
 /// name or password.
 fn wrong_password_result() -> Vec<u8> {
     let words = b"invalid username or password";
@@ -178,7 +178,7 @@ fn listener_config(upstream: String, mode: Mode) -> ListenerConfig {
 
 async fn rig_with(policy: Policy, gate: GateConfig, mode: Mode, proxy_header: bool) -> Rig {
     policy.validate().unwrap();
-    let upstream = start_upstream(mode == Mode::Opensro).await;
+    let upstream = start_upstream(mode == Mode::Truesro).await;
     let hub = Hub::new(policy, gate, None).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -196,7 +196,7 @@ async fn rig_with(policy: Policy, gate: GateConfig, mode: Mode, proxy_header: bo
 }
 
 async fn rig(policy: Policy) -> Rig {
-    rig_with(policy, GateConfig::default(), Mode::Opensro, false).await
+    rig_with(policy, GateConfig::default(), Mode::Truesro, false).await
 }
 
 /// A client's side of a connection through the filter.
@@ -540,7 +540,7 @@ async fn the_gate_holds_an_address_to_its_limit() {
             max_per_ip: 1,
             ..GateConfig::default()
         },
-        Mode::Opensro,
+        Mode::Truesro,
         false,
     )
     .await;
@@ -612,7 +612,7 @@ async fn sends_the_proxy_header_first_when_asked() {
     let rig = rig_with(
         Policy::default(),
         GateConfig::default(),
-        Mode::Opensro,
+        Mode::Truesro,
         true,
     )
     .await;
@@ -646,7 +646,7 @@ async fn a_server_that_is_down_ends_the_connection() {
     let (_tx, rx) = watch::channel(false);
     tokio::spawn(serve(
         Arc::clone(&rig.hub),
-        listener_config(dead_addr.to_string(), Mode::Opensro),
+        listener_config(dead_addr.to_string(), Mode::Truesro),
         listener,
         rx,
     ));
@@ -989,7 +989,7 @@ async fn a_trusted_address_is_not_banned_for_wrong_passwords() {
         allow: vec!["127.0.0.1".parse().unwrap()],
         ..GateConfig::default()
     };
-    let rig = rig_with(Policy::default(), gate, Mode::Opensro, false).await;
+    let rig = rig_with(Policy::default(), gate, Mode::Truesro, false).await;
     rig.hub.set_accounts(AccountsConfig {
         login_failures: Some(FailurePolicy {
             limit: 1,
@@ -1439,7 +1439,7 @@ async fn the_bot_hello_goes_through_before_login() {
     let mut hello = vec![1u8];
     hello.extend_from_slice(&[0xD7; 32]);
     c.send(OP_DEVICE_HELLO, &hello).await;
-    // An external bot turning on, as OpenSRO's document writes it.
+    // An external bot turning on, as TrueSRO's document writes it.
     c.send(OP_BOT_HELLO, &[1, 1, 1]).await;
     c.send(OP_LOGIN, &login_payload("Pain", "hunter2")).await;
     // The server's answer reaches the client as it was sent, then the login's.
@@ -1916,7 +1916,7 @@ async fn a_client_that_pauses_behind_a_unix_socket_loses_nothing() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let (_shutdown, rx) = watch::channel(false);
-    let mut cfg = listener_config(format!("unix:{}", path.display()), Mode::Opensro);
+    let mut cfg = listener_config(format!("unix:{}", path.display()), Mode::Truesro);
     cfg.proxy_header = true;
     cfg.write_timeout = Duration::from_secs(10);
     let task = tokio::spawn(serve(hub, cfg, listener, rx));

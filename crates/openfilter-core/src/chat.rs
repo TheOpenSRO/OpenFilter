@@ -2,7 +2,7 @@
 //! be, and which lines are kept for the chat log.
 //!
 //! The filter reads the chat a client sends (`0x00A5`, `0x00A8`; see
-//! [`crate::opensro::chat_sent`]). A line the rules refuse is dropped: it
+//! [`crate::truesro::chat_sent`]). A line the rules refuse is dropped: it
 //! does not reach the server, and the sender is told nothing.
 
 use std::collections::{HashMap, VecDeque};
@@ -10,9 +10,9 @@ use std::collections::{HashMap, VecDeque};
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::{account_key, account_name_problem};
-use crate::opensro::ChatSent;
+use crate::truesro::ChatSent;
 
-/// The channel of a chat line, from OpenSRO's chat type byte (`ChatAll` and
+/// The channel of a chat line, from TrueSRO's chat type byte (`ChatAll` and
 /// the rest, `server/internal/session/chat.go`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -35,7 +35,7 @@ pub enum Channel {
     Union,
     /// To the academy (0x10).
     Academy,
-    /// A type byte OpenSRO's server does not name.
+    /// A type byte TrueSRO's server does not name.
     Other,
 }
 

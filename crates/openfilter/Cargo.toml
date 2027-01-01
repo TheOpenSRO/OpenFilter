@@ -31,8 +31,8 @@ toml = "1"
 toml_edit = "0.22"
 ureq = { version = "2", default-features = false, features = ["tls"] }
 tracing-subscriber = "0.3"
-# Use OpenSRO's portable archive readers without the Godot extension.
-opensro_native = { git = "https://github.com/TheOpenSRO/OpenSRO.git", rev = "f136de4038732e1a72c85317ad186c9b54c33604", default-features = false }
+# Use TrueSRO's portable archive readers without the Godot extension.
+truesro_native = { git = "https://github.com/TrueSRO/TrueSRO.git", rev = "e322c0a6a9aeb0a6669aa39b08cf3dacba5987b9", default-features = false }
 image = { version = "0.25", default-features = false, features = ["dds", "png"] }
 
 [dev-dependencies]
