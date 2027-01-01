@@ -43,10 +43,13 @@ image = { version = "0.25", default-features = false, features = ["dds", "png"] 
 zip = { version = "9.7.3", default-features = false }
 
 [dev-dependencies]
-# With downloading, to test the host as a launcher meets it.
-openlauncher-engine = { git = "https://github.com/TrueSRO/OpenLauncher", tag = "v0.1.0" }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 tower = { version = "0.5", features = ["util"] }
+
+# With downloading, to test the host as a launcher meets it. It brings aws-lc,
+# which the cross toolchain cannot build; the filter itself is without it.
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dev-dependencies]
+openlauncher-engine = { git = "https://github.com/TrueSRO/OpenLauncher", tag = "v0.1.0" }
 
 [lints]
 workspace = true

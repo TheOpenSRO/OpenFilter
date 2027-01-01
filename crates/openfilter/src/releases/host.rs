@@ -283,7 +283,8 @@ pub async fn serve(
     served
 }
 
-#[cfg(test)]
+// Where the tests run, and the launcher's own downloading builds (Cargo.toml).
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 mod tests {
     use super::*;
     use openlauncher_engine::source::{Http, Source, Web};
