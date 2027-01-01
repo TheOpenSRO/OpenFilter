@@ -33,7 +33,7 @@ const KINDS = {
 };
 const CLICKS = [
   ['start', 'Start the game'], ['exit', 'Close the launcher'], ['minimize', 'Minimize'], ['options', 'Open the options'], ['languages', 'Open the languages'],
-  ['check', 'Check all files'], ['accept', 'Close a panel and keep the choice'], ['cancel', 'Close a panel without keeping it'], ['link', 'Open a web page'],
+  ['check', 'Check all files'], ['accept', 'Close a panel and keep the choice'], ['cancel', 'Close a panel without keeping it'], ['link', 'Open a web page'], ['nothing', 'Nothing'],
 ];
 const SETTINGS_OF = [['resolution', 'Resolution'], ['brightness', 'Brightness'], ['graphic1', 'Graphic 1'], ['graphic2', 'Graphic 2'], ['sound', 'Sound']];
 const SAMPLES = { resolution: '1280 X 720', brightness: 'Normal', graphic1: 'High', graphic2: 'High', sound: 'On' };
@@ -981,7 +981,7 @@ function takeLook(from) {
   const links = (id) => { const e = designer.design.elements.find((x) => x.id === id); return e && e.action && e.action.link ? e.action.link : undefined; };
   ask({
     title: from === 'client' ? 'Take the look from your client' : 'Start again with the launcher\u2019s own look',
-    text: (from === 'client' ? 'The pictures and places of the launcher in your client\u2019s Media.pk2 take the place of the present look.' : 'The present look is replaced.') + ' This cannot be undone.',
+    text: 'Buttons without a page do nothing. ' + (from === 'client' ? 'The pictures and places of the launcher in your client\u2019s Media.pk2 take the place of the present look.' : 'The present look is replaced.') + ' This cannot be undone.',
     ok: 'Replace the look',
     danger: true,
     fields: [
