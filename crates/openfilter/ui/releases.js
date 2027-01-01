@@ -312,6 +312,7 @@ pages.releases = async function releases() {
     const why = !r.name ? 'Give the server a name first.' : !key.fingerprint && !key.allow_unsigned ? 'Add a signing key first.' : !Object.keys(r.download).length ? 'Add the game\u2019s files first.' : !r.changed ? 'Nothing has changed since the last release.' : '';
     publish.disabled = !!why;
     bar.appendChild(publish);
+    if (r.design_changed) bar.appendChild(el('span', 'The launcher\u2019s look has changed.', 'dim'));
     if (r.changed && r.version) bar.appendChild(button('Undo all changes', () => confirmThen('Undo all changes?', 'The next release goes back to what players have now. Files you uploaded since then have to be uploaded again.', 'Undo', () => api('/releases/undo', { method: 'POST', body: {} }))));
     bar.appendChild(button('Take files from the server\u2019s folder', () => confirmThen(
       'Take files from the server\u2019s folder?',

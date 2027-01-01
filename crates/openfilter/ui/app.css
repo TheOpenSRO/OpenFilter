@@ -411,3 +411,51 @@ progress { width: 100%; height: 0.55rem; accent-color: var(--mark); }
 .notice-preview { background: #16120d; color: #fff; font: 13px/19px Arial, "Liberation Sans", sans-serif; padding: 0.6rem 0.8rem; min-height: 4rem; max-height: 16rem; overflow: auto; overflow-wrap: anywhere; }
 /* Written by the operator: shown as written. */
 .notice-item h2 { text-transform: none; letter-spacing: 0; font-size: 1rem; color: var(--ink); }
+
+/* --- the launcher's designer --- */
+
+.d-desk { display: grid; grid-template-columns: minmax(0, 1fr) 19rem; gap: 1.4rem; align-items: start; margin-bottom: 1.8rem; }
+.d-left { min-width: 0; }
+#design-stage { position: relative; outline: 1px solid var(--rule); background: #0c0b09; touch-action: none; user-select: none; overflow: hidden; }
+#design-stage:focus-visible { outline: 2px solid var(--mark); }
+.d-window { position: absolute; transform-origin: 0 0; overflow: hidden; }
+.d-element, .d-part, .d-words, .d-article, .d-frame, .d-part img { position: absolute; box-sizing: border-box; }
+.d-part { overflow: hidden; }
+.d-element > * { pointer-events: none; }
+.d-part.d-free { overflow: visible; }
+.d-part img { max-width: none; display: block; pointer-events: none; }
+.d-words { display: flex; align-items: center; line-height: 1.2; }
+.d-words span { flex: none; display: block; transform-origin: 0 50%; white-space: pre-wrap; }
+.d-words .d-cut { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.d-article { inset: 0; overflow: hidden; overflow-wrap: anywhere; }
+.d-frame { outline: 1.5px solid #ffb02e; cursor: move; }
+.d-grip { position: absolute; width: 9px; height: 9px; background: #ffb02e; border: 1px solid #1d1b16; }
+.d-grip.nw { left: 0; top: 0; cursor: nwse-resize; } .d-grip.n { left: 50%; top: 0; cursor: ns-resize; } .d-grip.ne { left: 100%; top: 0; cursor: nesw-resize; }
+.d-grip.e { left: 100%; top: 50%; cursor: ew-resize; } .d-grip.se { left: 100%; top: 100%; cursor: nwse-resize; } .d-grip.s { left: 50%; top: 100%; cursor: ns-resize; }
+.d-grip.sw { left: 0; top: 100%; cursor: nesw-resize; } .d-grip.w { left: 0; top: 50%; cursor: ew-resize; }
+.d-side { display: grid; gap: 1rem; }
+.d-side details { border-top: 1px solid var(--rule); padding: 0.4rem 0; }
+.d-side summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; }
+.d-field { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 0.1rem 0.6rem; align-items: center; margin: 0.35rem 0; font-size: 0.9rem; }
+.d-field > span:first-child { color: var(--dim); }
+.d-field .hint { grid-column: 2; color: var(--dim); font-size: 0.8rem; }
+.d-field input[type="checkbox"] { width: auto; justify-self: start; }
+.d-field select, .d-field input { min-width: 0; width: 100%; }
+.d-place { display: grid; grid-template-columns: 1fr 1fr; gap: 0 0.8rem; }
+.d-place .d-field { grid-template-columns: 3.2rem minmax(0, 1fr); }
+.d-color { display: grid; grid-template-columns: 2.6rem minmax(0, 1fr); gap: 0.5rem; align-items: center; }
+.d-color input[type="color"] { height: 1.7rem; padding: 0.1rem; }
+.d-color input[type="range"] { padding: 0; }
+.d-picture { display: grid; grid-template-columns: 2.4rem minmax(0, 1fr); gap: 0.4rem; align-items: center; }
+.d-picture button { grid-column: 2; justify-self: start; }
+.d-thumb { width: 2.4rem; height: 1.7rem; background: #2b2721; display: grid; place-items: center; overflow: hidden; }
+.d-thumb img { max-width: 100%; max-height: 100%; }
+#design-layers { max-height: 20rem; overflow: auto; }
+.d-layer { display: flex; align-items: center; gap: 0.3rem; padding: 0.1rem 0.3rem; font-size: 0.9rem; }
+.d-layer .link { flex: 1; text-align: left; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.d-layer.on { background: var(--rule-soft); font-weight: 600; }
+.d-layer.away .link { color: var(--dim); }
+.d-start { display: flex; flex-wrap: wrap; gap: 0.8rem; }
+.d-start-one { display: grid; gap: 0.3rem; justify-items: start; }
+.d-start-one img { width: 14rem; object-fit: cover; background: #0c0b09; }
+@media (max-width: 1000px) { .d-desk { grid-template-columns: minmax(0, 1fr); } }

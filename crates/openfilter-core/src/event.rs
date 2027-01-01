@@ -268,9 +268,10 @@ pub enum Event {
     ReleasesChanged {
         /// Who.
         by: String,
-        /// `published`, `notices`, `key` or `key_removed`.
+        /// `published`, `notices`, `key`, `key_removed`, `program` or `built`.
         what: &'static str,
-        /// The version, the first notice's title or the key's fingerprint.
+        /// The version, the first notice's title, the key's fingerprint or the
+        /// systems.
         detail: String,
     },
     /// Something the game server did to a player, read from its own event

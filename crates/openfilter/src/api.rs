@@ -87,6 +87,8 @@ const APP_JS: &str = concat!(
     "\n",
     include_str!("../ui/releases.js"),
     "\n",
+    include_str!("../ui/designer.js"),
+    "\n",
     include_str!("../ui/map.js")
 );
 const APP_CSS: &str = concat!(
@@ -333,6 +335,27 @@ impl Admin {
                     .delete(releases_api::cancel),
             )
             .route("/releases/publish", post(releases_api::publish))
+            .route(
+                "/releases/design",
+                get(releases_api::design).put(releases_api::set_design),
+            )
+            .route("/releases/design/look", post(releases_api::take_look))
+            .route("/releases/design/files", post(releases_api::add_asset))
+            .route("/releases/design/files/{hash}", get(releases_api::asset))
+            .route(
+                "/releases/start-window",
+                axum::routing::put(releases_api::set_start_window),
+            )
+            .route(
+                "/releases/launcher",
+                axum::routing::put(releases_api::set_launcher),
+            )
+            .route("/releases/launcher/build", post(releases_api::build))
+            .route("/releases/launcher/{system}", get(releases_api::built))
+            .route(
+                "/releases/programs/{system}",
+                axum::routing::put(releases_api::set_program),
+            )
             .route(
                 "/releases/key",
                 axum::routing::put(releases_api::set_key).delete(releases_api::forget_key),

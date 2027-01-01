@@ -71,7 +71,7 @@ async function main() {
     const url = new URL(request.url());
     if (['/', '/app.css'].includes(url.pathname)) return route.fulfill({ path: 'crates/openfilter/ui' + (url.pathname === '/' ? '/index.html' : url.pathname) });
     if (url.pathname === '/app.js') {
-      const js = ['model', 'inspector-stats', 'inspector', 'app', 'releases', 'map'].map((n) => fs.readFileSync('crates/openfilter/ui/' + n + '.js', 'utf8')).join('\n');
+      const js = ['model', 'inspector-stats', 'inspector', 'app', 'releases', 'designer', 'map'].map((n) => fs.readFileSync('crates/openfilter/ui/' + n + '.js', 'utf8')).join('\n');
       return route.fulfill({ contentType: 'text/javascript', body: js });
     }
     const json = answer(request.method(), url, request.postData());

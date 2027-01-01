@@ -1,6 +1,6 @@
 //! The launcher's releases over the API.
 use super::*;
-use crate::releases::{Refused, Releases, CHUNK};
+use crate::releases::{design, start_window, Refused, Releases, CHUNK};
 use axum::body::{to_bytes, Body};
 use axum::extract::Path as UrlPath;
 use openfilter_core::event::Event;
@@ -8,6 +8,8 @@ use openlauncher_format::{Kind, NewsItem};
 
 /// The most bytes of notices, or of a key with its passphrase.
 const MAX_TEXT: usize = 256 * 1024;
+/// The most bytes of a design, without its pictures.
+const MAX_DESIGN: usize = 1024 * 1024;
 
 fn refused(e: &Refused) -> Response {
     error(StatusCode::UNPROCESSABLE_ENTITY, e)
@@ -371,6 +373,208 @@ pub(super) async fn set_notices(
         off(move || r.set_notices(n.notices, n.passphrase.as_deref())).await?;
         note(&admin, &identity, "notices", first);
         Ok(done())
+    };
+    flat(go.await)
+}
+
+/// A file as the body of a request.
+async fn file(body: Body, most: usize) -> Result<Bytes, Response> {
+    to_bytes(body, most).await.map_err(|_| {
+        error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "the file is too large, or the connection broke off",
+        )
+    })
+}
+
+/// The folder of `[assets]`, where the operator's client may be.
+fn client_folder(admin: &Admin) -> Option<std::path::PathBuf> {
+    let running = admin.running.lock().unwrap_or_else(|e| e.into_inner());
+    running.assets.as_ref().map(|a| a.dir.clone())
+}
+
+pub(super) async fn design(State(admin): State<Arc<Admin>>) -> Response {
+    let Some(r) = admin.releases.clone() else {
+        return Json(json!({ "design": null })).into_response();
+    };
+    let folder = client_folder(&admin);
+    flat(
+        off(move || Ok((r.design(folder.as_deref())?, r.start_window())))
+            .await
+            .map(|(look, start)| {
+                Json(json!({ "look": look, "start_window": start })).into_response()
+            }),
+    )
+}
+
+pub(super) async fn set_design(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    body: Body,
+) -> Response {
+    let go = async {
+        let r = of(&admin, &identity)?;
+        let bytes = file(body, MAX_DESIGN).await?;
+        off(move || {
+            let design =
+                openlauncher_format::design::Design::parse(&bytes).map_err(|e| e.to_string())?;
+            r.set_design(design)
+        })
+        .await?;
+        Ok(done())
+    };
+    flat(go.await)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TakeLook {
+    from: design::From,
+    home: Option<String>,
+    guide: Option<String>,
+    movie: Option<String>,
+}
+
+pub(super) async fn take_look(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    body: Body,
+) -> Response {
+    let go = async {
+        let r = of(&admin, &identity)?;
+        let t: TakeLook = json(body).await?;
+        let folder = client_folder(&admin);
+        let mut links = openlauncher_format::classic::Links::default();
+        for (link, given) in [
+            (&mut links.home, t.home),
+            (&mut links.guide, t.guide),
+            (&mut links.movie, t.movie),
+        ] {
+            if let Some(given) = given {
+                *link = given;
+            }
+        }
+        off(move || r.take_look(t.from, folder.as_deref(), &links)).await?;
+        Ok(done())
+    };
+    flat(go.await)
+}
+
+pub(super) async fn add_asset(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    body: Body,
+) -> Response {
+    let go = async {
+        let r = of(&admin, &identity)?;
+        let bytes = file(body, CHUNK).await?;
+        let asset = off(move || r.add_asset(&bytes)).await?;
+        Ok((StatusCode::CREATED, Json(asset)).into_response())
+    };
+    flat(go.await)
+}
+
+/// A picture or font. The panel's own policy keeps a browser from doing
+/// anything else with it.
+pub(super) async fn asset(
+    State(admin): State<Arc<Admin>>,
+    UrlPath(hash): UrlPath<String>,
+) -> Response {
+    let Some(r) = admin.releases.clone() else {
+        return error(StatusCode::NOT_FOUND, "no such file");
+    };
+    match off(move || r.asset(&hash)).await {
+        Ok(bytes) => ([(CONTENT_TYPE, "application/octet-stream")], bytes).into_response(),
+        Err(_) => error(StatusCode::NOT_FOUND, "no such file"),
+    }
+}
+
+pub(super) async fn set_start_window(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    body: Body,
+) -> Response {
+    let go = async {
+        let r = of(&admin, &identity)?;
+        let w: start_window::StartWindow = json(body).await?;
+        off(move || r.set_start_window(w)).await?;
+        Ok(done())
+    };
+    flat(go.await)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetLauncher {
+    addresses: Option<Vec<String>>,
+    authorities: Option<String>,
+    certificate: Option<String>,
+    #[serde(default)]
+    key: String,
+}
+
+pub(super) async fn set_launcher(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    body: Body,
+) -> Response {
+    let go = async {
+        let r = of(&admin, &identity)?;
+        let l: SetLauncher = json(body).await?;
+        off(move || {
+            r.set_launcher(
+                l.addresses,
+                l.authorities,
+                l.certificate.map(|c| (c, l.key)),
+            )
+        })
+        .await?;
+        Ok(done())
+    };
+    flat(go.await)
+}
+
+pub(super) async fn set_program(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    UrlPath(system): UrlPath<String>,
+    body: Body,
+) -> Response {
+    let go = async {
+        let r = of(&admin, &identity)?;
+        let bytes = file(body, design::MAX_PROGRAM).await?;
+        let what = system.clone();
+        off(move || r.set_program(&system, &bytes)).await?;
+        note(&admin, &identity, "program", what);
+        Ok(done())
+    };
+    flat(go.await)
+}
+
+pub(super) async fn build(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+) -> Response {
+    let go = async {
+        let r = of(&admin, &identity)?;
+        let built = off(move || r.build()).await?;
+        note(&admin, &identity, "built", built.join(", "));
+        Ok(Json(json!({ "built": built })).into_response())
+    };
+    flat(go.await)
+}
+
+/// A launcher that was built. Operators only: it may carry the certificate
+/// launchers show.
+pub(super) async fn built(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    UrlPath(system): UrlPath<String>,
+) -> Response {
+    let go = async {
+        let r = of(&admin, &identity)?;
+        let (_, data) = off(move || r.built(&system)).await?;
+        Ok(([(CONTENT_TYPE, "application/octet-stream")], data).into_response())
     };
     flat(go.await)
 }

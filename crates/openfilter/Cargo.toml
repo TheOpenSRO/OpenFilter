@@ -28,6 +28,7 @@ futures-util = "0.3"
 getrandom = "0.4"
 # The launcher's format and patch engine.
 openlauncher-engine = { path = "/root/openlauncher-wt/main/crates/openlauncher-engine", default-features = false }
+openlauncher-import = { path = "/root/openlauncher-wt/main/crates/openlauncher-import" }
 openlauncher-format = { path = "/root/openlauncher-wt/main/crates/openlauncher-format" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 sha2 = "0.11"

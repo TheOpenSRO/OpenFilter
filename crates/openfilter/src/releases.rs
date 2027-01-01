@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use openlauncher_engine::host::{Input, Store};
 use openlauncher_engine::trust;
+use openlauncher_format::design::Design;
 use openlauncher_format::{
     check_path, Envelope, File, Hash, Kind, News, NewsItem, Release, Version, FORMAT,
 };
@@ -26,7 +27,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::ReleasesSection;
 
+pub mod design;
 pub mod host;
+pub mod start_window;
 
 /// Files of every system go here.
 pub const SHARED: &str = "all";
@@ -62,6 +65,8 @@ struct Published {
     at: u64,
     name: String,
     groups: BTreeMap<String, Group>,
+    #[serde(default)]
+    design: Option<Design>,
 }
 
 /// Everything remembered, in `<dir>/releases.json`.
@@ -74,6 +79,8 @@ struct Work {
     next_patch: bool,
     groups: BTreeMap<String, Group>,
     published: Option<Published>,
+    design: Option<Design>,
+    start_window: Option<start_window::StartWindow>,
     notices: Vec<NewsItem>,
     notices_at: Option<u64>,
 }
@@ -167,6 +174,8 @@ pub struct View {
     pub next_version: String,
     /// Whether the next release differs from what players have.
     pub changed: bool,
+    /// Whether the launcher's look does.
+    pub design_changed: bool,
     /// What the players of each system would download, at most: the pieces
     /// that are not in the release they have.
     pub download: BTreeMap<String, u64>,
@@ -272,9 +281,11 @@ fn is_program(group: &str, path: &str, start: &str) -> bool {
                 || group != SHARED && !name.contains('.'))
 }
 
-/// Settings belong to the player once they are there.
+/// Settings belong to the player once they are there, but for those that are
+/// the server's.
 fn usual_kind(path: &str) -> Kind {
-    if path.starts_with("setting/") {
+    let servers = path == "setting/config.yaml" || path.starts_with("setting/start_window/");
+    if path.starts_with("setting/") && !servers {
         Kind::Once
     } else {
         Kind::Managed
@@ -416,10 +427,13 @@ impl Releases {
             .collect();
         View {
             next_version: next_version(&work),
-            changed: work
+            changed: work.published.as_ref().is_none_or(|p| {
+                p.groups != work.groups || p.name != work.name || p.design != work.design
+            }),
+            design_changed: work
                 .published
                 .as_ref()
-                .is_none_or(|p| p.groups != work.groups || p.name != work.name),
+                .is_some_and(|p| p.design != work.design),
             version: work.published.as_ref().map(|p| p.version.clone()),
             published: work.published.as_ref().map(|p| p.at),
             name: work.name,
@@ -511,6 +525,7 @@ impl Releases {
                 .as_ref()
                 .map(|p| p.groups.clone())
                 .unwrap_or_default();
+            w.design = w.published.as_ref().and_then(|p| p.design.clone());
             Ok(())
         })
     }
@@ -857,7 +872,10 @@ impl Releases {
             number: current.as_ref().map_or(1, |r| r.number + 1),
             published: now(),
             systems,
-            design: current.and_then(|r| r.design),
+            design: match &work.design {
+                Some(d) => Some(self.pack_design(d)?),
+                None => current.and_then(|r| r.design),
+            },
         };
         release.check().map_err(text)?;
         let envelope = self.sign(serde_json::to_string(&release).map_err(text)?, passphrase)?;
@@ -869,6 +887,7 @@ impl Releases {
                 at: release.published,
                 name: work.name,
                 groups: work.groups,
+                design: work.design,
             });
             Ok(())
         })?;
@@ -890,7 +909,7 @@ impl Releases {
     pub fn tidy(&self) {
         // Not in the way of a file that is coming in: the next time will do.
         if let Ok(_store) = self.store_lock.try_lock() {
-            if let Err(e) = self.prune() {
+            if let Err(e) = self.prune().and_then(|()| self.tidy_assets()) {
                 tracing::warn!("tidying up the releases: {e}");
             }
         }

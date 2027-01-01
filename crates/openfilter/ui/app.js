@@ -4199,7 +4199,7 @@ function describe(e) {
       break;
     case 'releases_changed':
       kind = 'staff'; tag = ['release', 'warn'];
-      parts = [e.by + ({ published: ' published version ' + e.detail + ' for the launcher', notices: ' changed the launcher\u2019s notices', key: ' set the key releases are signed with', key_removed: ' removed the key releases are signed with' }[e.what] || ' changed the releases')];
+      parts = [e.by + ({ published: ' published version ' + e.detail + ' for the launcher', notices: ' changed the launcher\u2019s notices', key: ' set the key releases are signed with', key_removed: ' removed the key releases are signed with', program: ' replaced the launcher\u2019s program for ' + e.detail, built: ' built the launcher for ' + e.detail }[e.what] || ' changed the releases')];
       break;
     case 'reloaded':
       kind = 'staff'; tag = ['reload', 'dim'];

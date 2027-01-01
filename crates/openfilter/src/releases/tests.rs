@@ -86,7 +86,7 @@ fn a_release_reaches_a_player_and_the_next_one_brings_only_what_changed() {
     let (archive, first, second) = (noise(1, 3_000_000), noise(3, 200_000), noise(5, 200_000));
     upload(&r, SHARED, "pk2/Data.pk2", &archive);
     upload(&r, LINUX, "Game.x86_64", &first);
-    upload(&r, LINUX, "setting/config.yaml", b"a: 1");
+    upload(&r, LINUX, "setting/own.txt", b"a: 1");
     assert_eq!(
         r.publish(None, None).unwrap_err(),
         "the server has no name yet"
@@ -109,7 +109,7 @@ fn a_release_reaches_a_player_and_the_next_one_brings_only_what_changed() {
         (
             game("pk2/Data.pk2"),
             game("Game.x86_64"),
-            game("setting/config.yaml")
+            game("setting/own.txt")
         ),
         (archive.clone(), first, b"a: 1".to_vec())
     );
@@ -300,4 +300,151 @@ fn notices_go_out_without_a_release() {
     assert_eq!(news.items, r.notices().0);
     assert!(r.set_notices(vec![item("x"); 101], None).is_err());
     assert_eq!(r.notices().0.len(), 2);
+}
+
+fn program(system: &str) -> Vec<u8> {
+    let start: &[u8] = if system == LINUX { b"\x7fELF" } else { b"MZ" };
+    [
+        start,
+        &noise(9, 10_000),
+        openlauncher_engine::bundle::MARK,
+        b"rest",
+    ]
+    .concat()
+}
+
+#[test]
+fn a_look_goes_out_and_into_the_launchers_built_here() {
+    let d = dir("design");
+    let r = open(&d, "");
+    r.settings(Some("Jade: Road"), None).unwrap();
+    r.set_key(SECRET, WORD, true).unwrap();
+    upload(&r, LINUX, "Game.x86_64", b"one");
+    r.publish(None, None).unwrap();
+    // Before anything is changed it is the launcher's own look.
+    let view = r.design(None).unwrap();
+    assert!(view.published && !view.client && view.programs.is_empty());
+    for f in view.design.pictures.values() {
+        assert_eq!(r.asset(&f.hash.to_string()).unwrap().len() as u64, f.size);
+    }
+    let mut design = view.design;
+    design.size[0] = 800.0;
+    let mut foreign = design.clone();
+    foreign.pictures.insert(
+        "none".into(),
+        openlauncher_format::Named {
+            hash: Hash::of(b"x"),
+            size: 1,
+        },
+    );
+    assert!(r
+        .set_design(foreign)
+        .unwrap_err()
+        .contains("none is not here"));
+    r.set_design(design.clone()).unwrap();
+    assert!(r.view().design_changed && !r.design(None).unwrap().published);
+    assert!(r.add_asset(b"no picture").is_err());
+
+    assert!(r.build().unwrap_err().contains("where launchers find"));
+    assert!(r
+        .set_launcher(Some(vec!["ftp://x".into()]), None, None)
+        .is_err());
+    assert!(r
+        .set_launcher(None, Some("no certificate".into()), None)
+        .is_err());
+    r.set_launcher(Some(vec!["https://patch.example.org/".into()]), None, None)
+        .unwrap();
+    assert!(r.build().unwrap_err().contains("program for at least one"));
+    assert!(r.set_program(LINUX, b"\x7fELF but not a launcher").is_err());
+    assert!(r.set_program(LINUX, &program("windows-x86_64")).is_err());
+    r.set_program(LINUX, &program(LINUX)).unwrap();
+    assert_eq!(r.build().unwrap(), [LINUX]);
+    let (name, data) = r.built(LINUX).unwrap();
+    assert_eq!(name, "Jade Road Launcher");
+    assert!(data.starts_with(&program(LINUX)));
+    let path = d.0.join("launcher");
+    std::fs::write(&path, data).unwrap();
+    let bundle = openlauncher_engine::bundle::Bundle::read(&path)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (bundle.config.name.as_str(), &bundle.config.addresses[..]),
+        ("Jade: Road", &["https://patch.example.org".to_owned()][..])
+    );
+    assert_eq!(bundle.config.keys, [r.key_view().unwrap().public.unwrap()]);
+    assert_eq!(bundle.design.as_ref(), Some(&design));
+    assert_eq!(
+        bundle.assets.len(),
+        design
+            .pictures
+            .values()
+            .map(|n| n.hash)
+            .collect::<HashSet<_>>()
+            .len()
+    );
+
+    // It is in the release, as the launcher, and under a new name only once.
+    r.settings(Some("Jade"), None).unwrap();
+    r.build().unwrap();
+    let linux = r
+        .view()
+        .groups
+        .into_iter()
+        .find(|g| g.group == LINUX)
+        .unwrap();
+    let launchers: Vec<_> = linux
+        .files
+        .iter()
+        .filter(|f| f.kind == Kind::Launcher)
+        .map(|f| f.path.as_str())
+        .collect();
+    assert_eq!(
+        (launchers, linux.start.as_str()),
+        (vec!["Jade Launcher"], "Game.x86_64")
+    );
+    r.publish(None, None).unwrap();
+    assert!(!r.view().design_changed && r.design(None).unwrap().published);
+    play(&d, &r);
+    assert!(d.0.join("game/Jade Launcher").is_file());
+    let release = r.store.current().unwrap().unwrap();
+    let source = Folder(d.0.join("releases/host"));
+    let sent = openlauncher_engine::source::object(&source, &release.design.unwrap())
+        .unwrap()
+        .0;
+    assert_eq!(Design::parse(&sent).unwrap(), design);
+    for f in design.pictures.values() {
+        openlauncher_engine::source::object(&source, f).unwrap();
+    }
+}
+
+#[test]
+fn the_start_window_is_written_into_the_release() {
+    let d = dir("start");
+    let r = open(&d, "");
+    upload(&r, LINUX, "Game.x86_64", b"one");
+    upload(&r, LINUX, "setting/config.yaml", b"servers:\n  A: a\n");
+    let own = r.design(None).unwrap().design;
+    let picture = *own.pictures.values().next().unwrap();
+    let window = |n: usize| start_window::StartWindow {
+        size: [500, 200],
+        seconds: 3,
+        pictures: vec![picture; n],
+    };
+    assert!(r.set_start_window(window(21)).is_err());
+    r.set_start_window(window(3)).unwrap();
+    r.set_start_window(window(1)).unwrap();
+    assert_eq!(r.start_window(), window(1));
+    let all: Vec<_> = r.view().groups.into_iter().flat_map(|g| g.files).collect();
+    let paths: Vec<_> = all.iter().map(|f| f.path.as_str()).collect();
+    assert!(
+        paths.len() == 3 && paths[0].starts_with("setting/start_window/01."),
+        "{paths:?}"
+    );
+    assert!(all.iter().all(|f| f.kind == Kind::Managed));
+    let file = lock(&r.work).groups[LINUX].files["setting/config.yaml"].clone();
+    let text = std::io::read_to_string(r.store.open(&file)).unwrap();
+    assert_eq!(
+        text,
+        "servers:\n  A: a\n\nstartWindow:\n  width: 500\n  height: 200\n  seconds: 3\n"
+    );
 }

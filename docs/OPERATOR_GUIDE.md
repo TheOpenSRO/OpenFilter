@@ -512,6 +512,26 @@ cap_net_bind_service=+ep openfilter` or the same right from its service for a
 port below 1024. To have the files elsewhere, set `serve = false` and let any
 web server or CDN hand out `releases/host`.
 
+**Launcher design** shows the launcher as players see it. Click a part to
+change it, drag it to move it, drag its corners to resize it; *Add a part*
+adds texts, pictures, buttons and the rest. *Show it* switches between the
+states a player meets, so the progress bars and the panels can be changed too.
+*Take the look from my client* uses the launcher pictures in the `Media.pk2`
+you added to the release. Changes are saved as you make them and reach players
+with the next release.
+
+To give players a launcher, on the same page:
+
+1. Set where it finds releases: the address players reach `[releases]` under,
+   such as `https://patch.example.org`. More lines are mirrors.
+2. Add OpenLauncher's program for each system.
+3. **Build the launcher**, then download it. That one file is all a player
+   needs. Build it again after changing the address, a certificate or the key:
+   the next release brings the new one to players.
+
+**The game's start window** is the small window without a frame that shows
+while the game loads. Without pictures of your own it shows the client's.
+
 **Launcher notices** writes what the launcher shows under Notice: a headline, a
 date and a text with bold and coloured words. They are signed and published by
 themselves, without a new release.

@@ -144,7 +144,10 @@ do, not how; nothing here was taken from their code.
 | Releases of the whole game for the launcher | BUILT | `[releases]`: files added in the panel or from a folder on the machine, a version set by hand or counted up, signed with the operator's OpenPGP key, published in one step; players download only the pieces that changed; the release before is deleted after a time of grace |
 | The host for launchers | BUILT | a port of its own (443 with a certificate, 15781 without), HTTPS, mTLS, limits per address; or any web server with the folder `releases/host` |
 | Notices in the launcher | BUILT | written, ordered and previewed in the panel, signed, published without a new release |
-| Designing and building the launcher in the panel | PROPOSED | OpenLauncher's command-line tool does it today |
+| Designing the launcher in the panel | BUILT | its window as players see it: parts are dragged, resized, added and changed, with own pictures, fonts and texts by language; begins from OpenLauncher's own look or from the launcher in the operator's client |
+| Building the launcher in the panel | BUILT | one file for Windows or Linux that knows the address, the key and the look; it goes into the next release, so players' launchers renew themselves |
+| Building the macOS launcher in the panel | OPEN | adding to the program breaks its signature, which macOS checks |
+| The game's start window | BUILT | pictures, size and pace set in the panel, sent with the release |
 | Server address in the client | client side | set where the client is built or configured; not a filter function |
 | Editing items, icons, NPCs, art from the panel | PROPOSED | packs are built with TrueSRO's `pk3pack` today |
 | Client-side protection modules | not planned | the filter does not ship code into players' machines |

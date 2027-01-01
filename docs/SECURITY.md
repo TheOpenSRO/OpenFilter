@@ -52,6 +52,11 @@ the filter most worth attacking. This is what protects them, and what does not.
   copy of the disk is enough to sign. With "keep it on the filter's machine",
   an admin token is enough. Publishing, notices and changes of the key are in
   the audit trail, the passphrase is not.
+- **A launcher's own certificate is no secret from players.** With mTLS the
+  key for it is in every launcher given away. It keeps out who has no
+  launcher; it does not tell players apart. The panel never gives the key
+  back. Pictures for the design are read as pictures before they are kept, and
+  the design is checked by the code the launcher reads it with.
 - **The launchers' host hands out `releases/host/v1` only.** Object names are
   parsed as hashes and the path is made from the hash, never from the request.
   A launcher checks the signature and every piece by itself, so a mirror or a

@@ -516,6 +516,8 @@ pub fn sentence(e: &Value) -> String {
             let did = match e["what"].as_str() {
                 Some("published") => format!("published version {detail} for the launcher"),
                 Some("notices") => format!("changed the launcher's notices: {detail}"),
+                Some("program") => format!("replaced the launcher's program for {detail}"),
+                Some("built") => format!("built the launcher for {detail}"),
                 Some("key") => format!("set the key releases are signed with: {detail}"),
                 _ => "removed the key releases are signed with".to_string(),
             };
