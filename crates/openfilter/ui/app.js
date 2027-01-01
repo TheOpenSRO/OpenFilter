@@ -4197,6 +4197,10 @@ function describe(e) {
       kind = 'staff'; tag = ['plan', 'warn'];
       parts = [e.by + ' ' + e.change + ' the plan \u201c' + e.name + '\u201d'];
       break;
+    case 'releases_changed':
+      kind = 'staff'; tag = ['release', 'warn'];
+      parts = [e.by + ({ published: ' published version ' + e.detail + ' for the launcher', notices: ' changed the launcher\u2019s notices', key: ' set the key releases are signed with', key_removed: ' removed the key releases are signed with' }[e.what] || ' changed the releases')];
+      break;
     case 'reloaded':
       kind = 'staff'; tag = ['reload', 'dim'];
       parts = ['Configuration reloaded by ' + e.by];

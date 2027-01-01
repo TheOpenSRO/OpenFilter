@@ -1,0 +1,303 @@
+use super::*;
+use openlauncher_engine::install::{Install, Progress, Settings};
+use openlauncher_engine::source::Folder;
+
+/// Made for OpenLauncher's tests; signs nothing else.
+const SECRET: &str = include_str!("../../testdata/launcher-test-key.asc");
+const WORD: &str = "only for tests";
+const LINUX: &str = "linux-x86_64";
+
+struct Dir(PathBuf);
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn dir(name: &str) -> Dir {
+    let d = std::env::temp_dir().join(format!("openfilter-releases-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    Dir(d)
+}
+
+fn section(d: &Dir, more: &str) -> ReleasesSection {
+    toml::from_str(&format!(
+        "dir = {:?}\ngrace_minutes = 0\n{more}",
+        d.0.join("releases")
+    ))
+    .unwrap()
+}
+
+fn open(d: &Dir, more: &str) -> Arc<Releases> {
+    Arc::new(Releases::open(&section(d, more)).unwrap())
+}
+
+fn upload(r: &Arc<Releases>, group: &str, path: &str, data: &[u8]) {
+    let id = r.begin(group, path, data.len() as u64, None).unwrap();
+    let half = data.len() / 2;
+    r.part(&id, 0, &data[..half]).unwrap();
+    // The same part again, as after an answer that got lost.
+    assert_eq!(r.part(&id, 0, &data[..half]).unwrap(), half as u64);
+    r.part(&id, half as u64, &data[half..]).unwrap();
+    let work = r.finish(&id).unwrap();
+    assert!(r.finish(&id).is_err() && !r.ended(&id).unwrap());
+    assert!(r
+        .publish(None, None)
+        .unwrap_err()
+        .contains("still coming in"));
+    work();
+    assert!(r.ended(&id).unwrap() && r.ended(&id).is_err());
+}
+
+fn noise(seed: u64, len: usize) -> Vec<u8> {
+    let mut x = seed | 1;
+    std::iter::repeat_with(|| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x as u8
+    })
+    .take(len)
+    .collect()
+}
+
+/// A player's launcher. How much it downloaded.
+fn play(d: &Dir, r: &Releases) -> u64 {
+    let settings = Settings {
+        keys: r.key_view().unwrap().public.into_iter().collect(),
+        allow_unsigned: false,
+        system: LINUX.into(),
+        parallel: 2,
+    };
+    let source = Folder(d.0.join("releases/host"));
+    let mut install = Install::open(d.0.join("game")).unwrap();
+    let offer = install.ask(&source, &settings).unwrap();
+    install
+        .update(&source, &offer, &settings, false, &Progress::default())
+        .unwrap()
+        .downloaded
+}
+
+#[test]
+fn a_release_reaches_a_player_and_the_next_one_brings_only_what_changed() {
+    let d = dir("whole");
+    let r = open(&d, "");
+    let (archive, first, second) = (noise(1, 3_000_000), noise(3, 200_000), noise(5, 200_000));
+    upload(&r, SHARED, "pk2/Data.pk2", &archive);
+    upload(&r, LINUX, "Game.x86_64", &first);
+    upload(&r, LINUX, "setting/config.yaml", b"a: 1");
+    assert_eq!(
+        r.publish(None, None).unwrap_err(),
+        "the server has no name yet"
+    );
+    r.settings(Some("Jade Road"), None).unwrap();
+    assert_eq!(
+        r.publish(None, None).unwrap_err(),
+        "there is no signing key yet"
+    );
+    assert!(r.set_key(SECRET, "wrong", true).is_err());
+    r.set_key(SECRET, WORD, false).unwrap();
+    assert_eq!(
+        r.publish(None, None).unwrap_err(),
+        "the key's passphrase is needed"
+    );
+    assert_eq!(r.publish(None, Some(WORD)).unwrap(), "1.0.0");
+    assert!(play(&d, &r) > 3_000_000);
+    let game = |p: &str| std::fs::read(d.0.join("game").join(p)).unwrap();
+    assert_eq!(
+        (
+            game("pk2/Data.pk2"),
+            game("Game.x86_64"),
+            game("setting/config.yaml")
+        ),
+        (archive.clone(), first, b"a: 1".to_vec())
+    );
+    assert!(!r.view().changed);
+
+    // Only the program is handed in again, after a restart of the filter.
+    drop(r);
+    let r = open(&d, "");
+    upload(&r, LINUX, "Game.x86_64", &second);
+    let view = r.view();
+    assert!(
+        view.changed && view.next_version == "1.0.1" && view.download[LINUX] == 200_000,
+        "{view:?}"
+    );
+    assert!(r
+        .publish(Some("1.0.0"), Some(WORD))
+        .unwrap_err()
+        .contains("higher"));
+    assert_eq!(r.publish(None, Some(WORD)).unwrap(), "1.0.1");
+    let got = play(&d, &r);
+    assert!(got < 300_000, "{got}");
+    assert_eq!(
+        (game("pk2/Data.pk2"), game("Game.x86_64")),
+        (archive, second)
+    );
+
+    // Nothing of the first release is left but what both share.
+    let objects = std::fs::read_dir(d.0.join("releases/host/v1/objects")).unwrap();
+    let stored: u64 = objects
+        .flat_map(|s| std::fs::read_dir(s.unwrap().path()).unwrap())
+        .map(|f| f.unwrap().metadata().unwrap().len())
+        .sum();
+    assert!(stored < 3_300_000, "{stored}");
+    assert_eq!(
+        std::fs::read_dir(d.0.join("releases/uploads"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn what_is_prepared_can_be_changed_and_taken_back() {
+    let d = dir("prepare");
+    let r = open(&d, "");
+    r.settings(Some("A"), None).unwrap();
+    r.set_key(SECRET, WORD, true).unwrap();
+    upload(&r, LINUX, "Game.x86_64", b"one");
+    upload(&r, LINUX, "data/a.bin", b"aa");
+    upload(&r, LINUX, "data/b.bin", b"bb");
+    r.publish(Some("2.5.9"), None).unwrap();
+    assert_eq!(r.remove(LINUX, "data").unwrap(), 2);
+    assert!(r.remove(LINUX, "data").is_err());
+    let linux = |r: &Releases| {
+        r.view()
+            .groups
+            .into_iter()
+            .find(|g| g.group == LINUX)
+            .unwrap()
+    };
+    assert_eq!(linux(&r).removed, ["data/a.bin", "data/b.bin"]);
+    r.undo().unwrap();
+    assert!(!r.view().changed && linux(&r).files.len() == 3);
+    r.set_kind(LINUX, "data/a.bin", Kind::Once).unwrap();
+    upload(&r, LINUX, "data/a.bin", b"new");
+    assert_eq!(
+        linux(&r).files[1].kind,
+        Kind::Once,
+        "a new version is treated as the old one"
+    );
+    r.remove(LINUX, "Game.x86_64").unwrap();
+    assert!(r
+        .publish(None, None)
+        .unwrap_err()
+        .contains("choose the program"));
+    assert!(r.set_start(LINUX, "nothing").is_err());
+    r.set_start(LINUX, "data/b.bin").unwrap();
+    r.settings(None, Some(false)).unwrap();
+    assert_eq!(r.publish(None, None).unwrap_err(), "give the version");
+    assert_eq!(r.publish(Some("2.6.0"), None).unwrap(), "2.6.0");
+}
+
+#[test]
+fn a_folder_on_this_machine_is_taken_in() {
+    let d = dir("incoming");
+    let r = open(&d, "");
+    let put = |path: &str, data: &[u8]| {
+        let p = d.0.join("releases/incoming").join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, data).unwrap();
+    };
+    put("all/pk2/Map.pk2", b"map");
+    put("windows-x86_64/Game.exe", b"exe");
+    put("elsewhere/x", b"left alone");
+    let (count, work) = r.take_incoming().unwrap();
+    assert!(count == 2 && r.take_incoming().is_err() && r.view().task.is_some());
+    work();
+    let view = r.view();
+    assert_eq!(
+        (
+            view.groups[0].files[0].path.as_str(),
+            view.groups[1].start.as_str()
+        ),
+        ("pk2/Map.pk2", "Game.exe")
+    );
+    assert!(view.task.is_none() && !d.0.join("releases/incoming/all/pk2/Map.pk2").exists());
+    put("all/con.txt", b"a name Windows keeps for itself");
+    r.take_incoming().unwrap().1();
+    let view = r.view();
+    assert!(view.task.is_none() && view.incoming_error.unwrap().contains("con.txt"));
+}
+
+#[test]
+fn nothing_strange_gets_in() {
+    let d = dir("strange");
+    let r = open(&d, "");
+    for path in [
+        "../x",
+        "/x",
+        "a/../../x",
+        "a\\b",
+        "",
+        "a//b",
+        ".openlauncher/state",
+    ] {
+        assert!(r.begin(SHARED, path, 1, None).is_err(), "{path}");
+    }
+    assert!(r.begin("plan9", "x", 1, None).is_err());
+    upload(&r, SHARED, "pk2/Data.pk2", b"data");
+    assert!(r
+        .begin(SHARED, "PK2/data.pk2", 1, None)
+        .unwrap_err()
+        .contains("tell them apart"));
+    let id = r.begin(SHARED, "x", 4, None).unwrap();
+    assert!(r.part(&id, 1, b"a").is_err() && r.part(&id, 0, b"abcde").is_err());
+    r.part(&id, 0, b"ab").unwrap();
+    assert!(r.finish(&id).err().unwrap().contains("2 of 4"));
+    r.cancel(&id);
+    assert!(r.part(&id, 2, b"cd").is_err());
+    assert_eq!(
+        std::fs::read_dir(d.0.join("releases/uploads"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn the_private_key_stays_here() {
+    let d = dir("key");
+    let r = open(&d, "");
+    assert!(r.key_view().unwrap().fingerprint.is_none());
+    r.set_key(SECRET, WORD, true).unwrap();
+    let shown = serde_json::to_string(&r.key_view().unwrap()).unwrap();
+    assert!(!shown.contains("PRIVATE") && !shown.contains(WORD) && shown.contains("PUBLIC"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(d.0.join("releases/key.json"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    assert!(!d.0.join("releases/host/key.json").exists());
+    r.forget_key().unwrap();
+    assert!(r.key_view().unwrap().fingerprint.is_none());
+}
+
+#[test]
+fn notices_go_out_without_a_release() {
+    let d = dir("notices");
+    let r = open(&d, "allow_unsigned = true");
+    let item = |t: &str| NewsItem {
+        title: t.into(),
+        date: "2026-12-31".into(),
+        text: "<b>Hello</b>".into(),
+    };
+    r.set_notices(vec![item("New"), item("Old")], None).unwrap();
+    let settings = Settings {
+        keys: vec![],
+        allow_unsigned: true,
+        system: LINUX.into(),
+        parallel: 1,
+    };
+    let news =
+        openlauncher_engine::install::news(&Folder(d.0.join("releases/host")), &settings).unwrap();
+    assert_eq!(news.items, r.notices().0);
+    assert!(r.set_notices(vec![item("x"); 101], None).is_err());
+    assert_eq!(r.notices().0.len(), 2);
+}

@@ -1476,6 +1476,7 @@ impl Hub {
             | Event::Kicked { .. }
             | Event::ServerControl { .. }
             | Event::ConfigEdited { .. }
+            | Event::ReleasesChanged { .. }
             | Event::Reloaded { .. } => tracing::info!(event = ?stamped.event, "event"),
             _ => tracing::debug!(event = ?stamped.event, "event"),
         }

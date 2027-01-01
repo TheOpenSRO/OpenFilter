@@ -22,9 +22,14 @@ serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 axum = "0.8"
+axum-server = { version = "0.9", default-features = false, features = ["tls-rustls-no-provider"] }
 base64 = "0.22"
 futures-util = "0.3"
 getrandom = "0.4"
+# The launcher's format and patch engine.
+openlauncher-engine = { path = "/root/openlauncher-wt/main/crates/openlauncher-engine", default-features = false }
+openlauncher-format = { path = "/root/openlauncher-wt/main/crates/openlauncher-format" }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 sha2 = "0.11"
 tokio-util = { version = "0.7", features = ["io"] }
 toml = "1"
@@ -36,6 +41,9 @@ truesro_native = { git = "https://github.com/TrueSRO/TrueSRO.git", rev = "e322c0
 image = { version = "0.25", default-features = false, features = ["dds", "png"] }
 
 [dev-dependencies]
+# With downloading, to test the host as a launcher meets it.
+openlauncher-engine = { path = "/root/openlauncher-wt/main/crates/openlauncher-engine" }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 tower = { version = "0.5", features = ["util"] }
 
 [lints]

@@ -85,6 +85,8 @@ const APP_JS: &str = concat!(
     "\n",
     include_str!("../ui/app.js"),
     "\n",
+    include_str!("../ui/releases.js"),
+    "\n",
     include_str!("../ui/map.js")
 );
 const APP_CSS: &str = concat!(
@@ -95,6 +97,7 @@ const APP_CSS: &str = concat!(
 
 mod inspection;
 mod paging;
+mod releases_api;
 
 use paging::{any_holds, by, by_text, PageQuery, Roster};
 
@@ -149,6 +152,8 @@ pub struct Admin {
     ranker: Arc<crate::rankings::Ranker>,
     gamelog: Arc<crate::gamelog::GameLog>,
     games: Arc<crate::chatgames::Host>,
+    /// The launcher's releases, when `[releases]` is there.
+    releases: Option<Arc<crate::releases::Releases>>,
 }
 
 /// What runs beside the API and is managed through it.
@@ -165,6 +170,8 @@ pub struct Workers {
     pub gamelog: Arc<crate::gamelog::GameLog>,
     /// The chat games.
     pub games: Arc<crate::chatgames::Host>,
+    /// The launcher's releases.
+    pub releases: Option<Arc<crate::releases::Releases>>,
 }
 
 fn sha256(bytes: &[u8]) -> [u8; 32] {
@@ -246,6 +253,7 @@ impl Admin {
             ranker: workers.ranker,
             gamelog: workers.gamelog,
             games: workers.games,
+            releases: workers.releases,
         })
     }
 
@@ -309,6 +317,30 @@ impl Admin {
             .route("/whoami", get(whoami))
             .route("/status", get(status))
             .route("/inspect/assets", post(inspection::lookup))
+            .route("/releases", get(releases_api::view))
+            .route("/releases/settings", post(releases_api::settings))
+            .route("/releases/remove", post(releases_api::remove))
+            .route("/releases/start", post(releases_api::start))
+            .route("/releases/kind", post(releases_api::kind))
+            .route("/releases/undo", post(releases_api::undo))
+            .route("/releases/incoming", post(releases_api::incoming))
+            .route("/releases/uploads", post(releases_api::begin))
+            .route(
+                "/releases/uploads/{id}",
+                get(releases_api::ended)
+                    .put(releases_api::part)
+                    .post(releases_api::finish)
+                    .delete(releases_api::cancel),
+            )
+            .route("/releases/publish", post(releases_api::publish))
+            .route(
+                "/releases/key",
+                axum::routing::put(releases_api::set_key).delete(releases_api::forget_key),
+            )
+            .route(
+                "/releases/notices",
+                get(releases_api::notices).put(releases_api::set_notices),
+            )
             .route("/inspect/icon/{kind}/{id}", get(inspection::icon))
             .route("/inspect/model/{name}", get(inspection::model))
             .route("/map", get(map_regions))
@@ -2271,6 +2303,9 @@ fn install(admin: &Admin, new: &Config, checked: Checked, by: &str) -> serde_jso
         if differs(&running.packs, &new.packs) {
             restart.push("packs");
         }
+        if differs(&running.releases, &new.releases) {
+            restart.push("releases");
+        }
         if differs(&running.state, &new.state) {
             restart.push("state");
         }
@@ -2579,6 +2614,10 @@ role = "site"
             None,
         )
         .unwrap();
+        let releases = config.releases.clone().map(|mut section| {
+            section.dir = dir.join("releases");
+            Arc::new(crate::releases::Releases::open(&section).unwrap())
+        });
         let admin = Admin::new(
             Arc::clone(&hub),
             path,
@@ -2593,6 +2632,7 @@ role = "site"
                 ranker: crate::rankings::Ranker::load(None, Arc::clone(&hub)).unwrap(),
                 gamelog: crate::gamelog::GameLog::new(Some(dir.join("gamelog")), 30, 64),
                 games,
+                releases,
             },
         );
         Rig {
@@ -2648,6 +2688,113 @@ role = "site"
         let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
         let value = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
         (status, headers, value)
+    }
+
+    #[tokio::test]
+    async fn a_release_is_made_over_the_api() {
+        const KEY: &str = include_str!("../testdata/launcher-test-key.asc");
+        let off = rig("releases-off");
+        let (status, _, body) = call(&off, get_as("/api/v1/releases", READER)).await;
+        assert_eq!((status, &body["releases"]), (StatusCode::OK, &json!(null)));
+        let rig = rig_with("releases", "[releases]\nserve = false\n");
+        let send = async |method: Method, path: &str, token: &str, body: serde_json::Value| {
+            let body = body.to_string();
+            let path = format!("/api/v1/releases{path}");
+            let (status, _, answer) = call(
+                &rig,
+                Call {
+                    method,
+                    path: &path,
+                    from: "127.0.0.1",
+                    token: Some(token),
+                    body: Some(&body),
+                },
+            )
+            .await;
+            (status, answer)
+        };
+        // Reading is not changing.
+        for (method, path) in [
+            (Method::POST, "/settings"),
+            (Method::POST, "/publish"),
+            (Method::POST, "/uploads"),
+            (Method::PUT, "/uploads/x?offset=0"),
+            (Method::PUT, "/key"),
+            (Method::DELETE, "/key"),
+            (Method::PUT, "/notices"),
+            (Method::POST, "/undo"),
+        ] {
+            let (status, _) = send(method, path, READER, json!({})).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        }
+        send(
+            Method::POST,
+            "/settings",
+            ADMIN,
+            json!({ "name": "Jade Road" }),
+        )
+        .await;
+        let file = "x".repeat(40_000);
+        let begin = json!({ "group": "windows-x86_64", "path": "Game.exe", "size": file.len() });
+        let (status, begun) = send(Method::POST, "/uploads", ADMIN, begin).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let upload = format!("/uploads/{}", begun["id"].as_str().unwrap());
+        // A part is larger than what other requests may carry.
+        let path = format!("/api/v1/releases{upload}?offset=0");
+        let part = Call {
+            method: Method::PUT,
+            path: &path,
+            from: "127.0.0.1",
+            token: Some(ADMIN),
+            body: Some(&file),
+        };
+        let (status, _, body) = call(&rig, part).await;
+        assert_eq!((status, &body["have"]), (StatusCode::OK, &json!(40_000)));
+        let (status, _) = send(Method::POST, &upload, ADMIN, json!({})).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        for n in 0.. {
+            let (status, body) = send(Method::GET, &upload, ADMIN, json!({})).await;
+            assert_eq!(status, StatusCode::OK);
+            if body["done"] == json!(true) {
+                break;
+            }
+            assert!(n < 500, "it never ended");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let (status, body) = send(
+            Method::PUT,
+            "/key",
+            ADMIN,
+            json!({ "private": KEY, "passphrase": "wrong" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(!body.to_string().contains("PRIVATE"));
+        let key = json!({ "private": KEY, "passphrase": "only for tests" });
+        send(Method::PUT, "/key", ADMIN, key).await;
+        let (_, body) = send(Method::POST, "/publish", ADMIN, json!({})).await;
+        assert_eq!(body["error"], "the key's passphrase is needed");
+        let word = json!({ "passphrase": "only for tests" });
+        let (status, body) = send(Method::POST, "/publish", ADMIN, word).await;
+        assert_eq!(
+            (status, &body["version"]),
+            (StatusCode::OK, &json!("1.0.0"))
+        );
+        let notices = json!({ "notices": [{ "title": "Welcome", "text": "<b>Hi</b>" }], "passphrase": "only for tests" });
+        let (status, _) = send(Method::PUT, "/notices", ADMIN, notices).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, body) = send(Method::GET, "/notices", READER, json!({})).await;
+        assert_eq!(body["notices"][0]["title"], "Welcome");
+        let (_, body) = send(Method::GET, "", READER, json!({})).await;
+        assert_eq!(body["releases"]["version"], "1.0.0");
+        let text = body.to_string();
+        assert!(!text.contains("PRIVATE") && !text.contains("only for tests"));
+        // Who did it is in the audit trail, and no passphrase with it.
+        let trail = serde_json::to_string(&rig.hub.audit(10)).unwrap();
+        for what in ["published", "notices", "key"] {
+            assert!(trail.contains(&format!("\"what\":\"{what}\"")), "{trail}");
+        }
+        assert!(!trail.contains("only for tests"));
     }
 
     #[tokio::test]

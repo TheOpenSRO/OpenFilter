@@ -239,6 +239,26 @@ max_payload = 1024
 # public_port = 15780          # the port clients are told, if forwarded
 # base_url = "https://cdn.example.com/packs"   # or a CDN (https)
 # local_extras = false         # let players keep their own packs too
+
+# ---------------------------------------------------------------- releases
+# The whole game for the launcher (OpenLauncher): programs, archives, all of
+# it. Files, versions, the signing key and notices are managed in the panel.
+# Launchers download over a port of their own, never the game's: 443 when
+# there is a certificate, else 15781.
+#
+# [releases]
+# dir = "releases"             # everything is kept here; "host" in it is public
+# listen = "0.0.0.0:443"       # any address and port; on Linux a port below
+#                              # 1024 needs the right to bind it
+# certificate = "fullchain.pem"        # HTTPS; a renewed file is picked up
+# key = "privkey.pem"
+# client_authorities = "players-ca.pem"  # mTLS: only launchers with a
+#                              # certificate from this authority get in
+# serve = false                # another web server hands out releases/host
+# grace_minutes = 60           # how long the release before stays fetchable
+# max_downloads = 1024         # at once, in all
+# max_downloads_per_ip = 32    # a launcher makes eight
+# allow_unsigned = false       # publish without a signature
 # max_downloads = 16
 # max_downloads_per_ip = 2
 # requests_per_minute = 60

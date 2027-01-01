@@ -18,6 +18,7 @@ mod gamelog;
 mod ingame;
 mod packs;
 mod rankings;
+mod releases;
 mod rewards;
 mod schedule;
 mod serverenv;
@@ -132,6 +133,10 @@ struct Loaded {
 fn load(path: &Path) -> Result<Loaded, String> {
     let config = Config::load(path).map_err(|e| e.0)?;
     let warnings = config.validate().map_err(|e| e.0)?;
+    // A certificate that cannot be used is told before anything starts.
+    if let Some(section) = &config.releases {
+        releases::host::tls(section).map_err(|e| format!("[releases]: {e}"))?;
+    }
     let (packs, packs_answer) = match &config.packs {
         Some(section) => {
             let files = packs::scan(&section.dir)?;
@@ -181,6 +186,27 @@ fn check(path: &Path) -> Result<(), String> {
                 p.size,
                 p.sha256_hex()
             );
+        }
+    }
+    if let Some(r) = &c.releases {
+        match r.address() {
+            Some(addr) => println!(
+                "  releases: {} for launchers at {addr}{}",
+                if r.certificate.is_some() {
+                    "HTTPS"
+                } else {
+                    "HTTP"
+                },
+                if r.client_authorities.is_some() {
+                    ", with a certificate only"
+                } else {
+                    ""
+                }
+            ),
+            None => println!(
+                "  releases: {} is served elsewhere",
+                r.dir.join("host").display()
+            ),
         }
     }
     println!("  opcode rules: {}", c.opcodes.len());
@@ -356,6 +382,26 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
         None => None,
     };
 
+    let releases = match &config.releases {
+        Some(section) => Some(Arc::new(
+            releases::Releases::open(section).map_err(|e| format!("[releases]: {e}"))?,
+        )),
+        None => None,
+    };
+    let release_socket = match config.releases.as_ref().and_then(|r| r.address()) {
+        Some(addr) => {
+            let bind = || {
+                let socket = std::net::TcpListener::bind(addr)?;
+                socket.set_nonblocking(true)?;
+                Ok(socket)
+            };
+            let socket =
+                bind().map_err(|e: std::io::Error| format!("[releases] listen {addr}: {e}"))?;
+            Some((addr, socket))
+        }
+        None => None,
+    };
+
     for (bind, listener_config, socket) in game {
         tracing::info!(
             listener = %listener_config.name,
@@ -385,6 +431,36 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
             .await;
             if let Err(e) = served {
                 tracing::error!("the pack listener stopped: {e}");
+            }
+        });
+    }
+
+    if let (Some((addr, socket)), Some(section)) = (release_socket, config.releases.clone()) {
+        let host = releases::host::Host::new(section.dir.join("host"), &section);
+        let scheme = if section.certificate.is_some() {
+            "https"
+        } else {
+            "http"
+        };
+        tracing::info!("serving launchers at {scheme}://{addr}/");
+        let until = until_stopped(stopped.clone());
+        tasks.spawn(async move {
+            if let Err(e) = releases::host::serve(socket, host, section, until).await {
+                tracing::error!("the launchers' host stopped: {e}");
+            }
+        });
+    }
+    if let Some(releases) = releases.clone() {
+        let until = until_stopped(stopped.clone());
+        tasks.spawn(async move {
+            tokio::pin!(until);
+            loop {
+                tokio::select! {
+                    () = &mut until => return,
+                    () = tokio::time::sleep(std::time::Duration::from_secs(600)) => {}
+                }
+                let releases = Arc::clone(&releases);
+                let _ = tokio::task::spawn_blocking(move || releases.tidy()).await;
             }
         });
     }
@@ -501,6 +577,7 @@ async fn run_async(path: PathBuf, loaded: Loaded) -> Result<(), String> {
                 ranker: Arc::clone(&ranker),
                 gamelog: Arc::clone(&gamelog),
                 games: Arc::clone(&games),
+                releases: releases.clone(),
             },
         );
         let router = admin.router();

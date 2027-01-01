@@ -43,6 +43,20 @@ the filter most worth attacking. This is what protects them, and what does not.
   by someone who can already write it. The edited file keeps the
   permissions the file had.
 
+- **Releases are signed, and the key does not come out again.** The launcher
+  installs programs on players' machines, so this is the most powerful thing
+  the panel does. The private key lies in `releases/key.json`, readable by
+  the filter's user only; the API answers with its public half and never logs
+  or repeats the key or its passphrase. By default the passphrase is not kept
+  and asked for at each publication: then neither a stolen admin token nor a
+  copy of the disk is enough to sign. With "keep it on the filter's machine",
+  an admin token is enough. Publishing, notices and changes of the key are in
+  the audit trail, the passphrase is not.
+- **The launchers' host hands out `releases/host/v1` only.** Object names are
+  parsed as hashes and the path is made from the hash, never from the request.
+  A launcher checks the signature and every piece by itself, so a mirror or a
+  CDN needs no trust.
+
 ## What is not built
 
 - **TLS.** The API speaks plain HTTP (DECIDED for now). A token sent over an

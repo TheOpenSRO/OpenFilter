@@ -7,8 +7,8 @@ Statements are marked **BUILT**, **DECIDED**, **PROPOSED** or **OPEN**.
 ```
 players ──► openfilter ──► TrueSRO game server
               │  ▲
-   REST API ──┘  └── packs (HTTP) ──► players' clients
-   web panel
+   REST API ──┘  ├── packs (HTTP) ──► players' clients
+   web panel     └── releases (HTTPS or HTTP) ──► players' launchers
 ```
 
 OpenFilter is a TCP proxy (BUILT). A player's client connects to the filter;

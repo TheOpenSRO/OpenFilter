@@ -479,6 +479,43 @@ Every kind of message seen since the filter started, by name, busiest first,
 with how many were refused. A kind of message your server has no use for is a
 candidate for an `[[opcode]]` rule.
 
+### Releases and launcher notices
+
+The game as the launcher (OpenLauncher) installs it. Add `[releases]` to the
+configuration and restart the filter.
+
+1. Give the server its name. Players read it in the launcher and at the bottom
+   left of the login screen.
+2. Add a signing key. Make one with `gpg --quick-generate-key "My server
+   <mail@example.com>" ed25519 sign never` and write it out with `gpg --armor
+   --export-secret-keys`. Keep a copy somewhere safe: launchers take only
+   releases signed with a key they were built with. **Save the public key**
+   gives the half the launcher is built with.
+3. Add the files. Archives such as pk2 belong to **For every system**, programs
+   to their own system. Buttons add files or a whole folder; both can also be
+   dropped on a group. For very large files, put them into
+   `releases/incoming/<group>` on the machine and press **Take files from the
+   server's folder**. The first program of a system is taken for the game;
+   **Change** picks another.
+4. **Publish**. The version is yours to write, or its last number counts up by
+   itself. Players get it the next time they open the launcher.
+
+For the next release add only what is new or changed. A file with the same
+path takes the place of the old one; **Remove** deletes it at players, too.
+Files below `setting/` are put there once and then left to the player.
+Whoever is up to date downloads only the pieces that changed.
+
+**HTTPS on port 443** gets through networks that let only web traffic out. Set
+`certificate` and `key`. A renewed certificate is picked up within ten
+minutes. A filter that does not run as root needs, on Linux, `setcap
+cap_net_bind_service=+ep openfilter` or the same right from its service for a
+port below 1024. To have the files elsewhere, set `serve = false` and let any
+web server or CDN hand out `releases/host`.
+
+**Launcher notices** writes what the launcher shows under Notice: a headline, a
+date and a text with bold and coloured words. They are signed and published by
+themselves, without a new release.
+
 ### Client packs
 
 The asset packs the filter tells every client about, if you use `[packs]`.

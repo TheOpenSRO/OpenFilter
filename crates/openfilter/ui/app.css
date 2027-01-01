@@ -401,3 +401,13 @@ dialog h2 { font-size: 1rem; letter-spacing: 0; text-transform: none; color: var
 
 .map-layers select { max-width: 100%; }
 .map-layers { border-bottom: 1px solid var(--rule); padding-bottom: 0.8rem; }
+
+/* --- the launcher's releases and notices --- */
+
+progress { width: 100%; height: 0.55rem; accent-color: var(--mark); }
+.release-group.over { outline: 2px dashed var(--mark); outline-offset: 0.5rem; }
+.notice-tools input[type="color"] { flex: 0 0 2.6rem; width: 2.6rem; height: 1.9rem; padding: 0.1rem; }
+/* The launcher's own colours: white on dark, in both panel themes. */
+.notice-preview { background: #16120d; color: #fff; font: 13px/19px Arial, "Liberation Sans", sans-serif; padding: 0.6rem 0.8rem; min-height: 4rem; max-height: 16rem; overflow: auto; overflow-wrap: anywhere; }
+/* Written by the operator: shown as written. */
+.notice-item h2 { text-transform: none; letter-spacing: 0; font-size: 1rem; color: var(--ink); }

@@ -43,6 +43,8 @@
       <button type="button" data-page="chatgames">Chat games</button>
       <button type="button" data-page="traffic">Traffic</button>
       <button type="button" data-page="packs">Client packs</button>
+      <button type="button" data-page="releases">Releases</button>
+      <button type="button" data-page="notices">Launcher notices</button>
       <button type="button" data-page="settings">Settings</button>
     </nav>
     <div id="rail-foot">
@@ -366,6 +368,17 @@
     <section id="page-packs" class="page" hidden>
       <p class="dim">The packs named to every client, lowest layer first. A client downloads the ones it lacks. Changing the folder takes a restart of the filter.</p>
       <div id="packs"></div>
+    </section>
+
+    <section id="page-releases" class="page" hidden>
+      <p class="dim">The game as the launcher installs it. What you add here goes to players when you publish; they download only what changed. The release before is not kept.</p>
+      <div id="releases-sending" class="block"></div>
+      <div id="releases"></div>
+    </section>
+
+    <section id="page-notices" class="page" hidden>
+      <p class="dim">What the launcher shows under Notice, the newest first.</p>
+      <div id="notices"></div>
     </section>
 
     <section id="page-settings" class="page" hidden>

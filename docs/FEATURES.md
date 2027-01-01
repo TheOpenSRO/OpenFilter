@@ -141,6 +141,10 @@ do, not how; nothing here was taken from their code.
 | Login screen theme (intro, music, logo, copyright, bands) | BUILT | `[theme]`, answered by the filter |
 | Custom assets delivered to every client | BUILT | `[packs]`: named before login, downloaded, verified by size and SHA-256 |
 | Assets updated automatically from the operator's own host | BUILT | a changed pack has a new hash; clients fetch it at next login |
+| Releases of the whole game for the launcher | BUILT | `[releases]`: files added in the panel or from a folder on the machine, a version set by hand or counted up, signed with the operator's OpenPGP key, published in one step; players download only the pieces that changed; the release before is deleted after a time of grace |
+| The host for launchers | BUILT | a port of its own (443 with a certificate, 15781 without), HTTPS, mTLS, limits per address; or any web server with the folder `releases/host` |
+| Notices in the launcher | BUILT | written, ordered and previewed in the panel, signed, published without a new release |
+| Designing and building the launcher in the panel | PROPOSED | OpenLauncher's command-line tool does it today |
 | Server address in the client | client side | set where the client is built or configured; not a filter function |
 | Editing items, icons, NPCs, art from the panel | PROPOSED | packs are built with TrueSRO's `pk3pack` today |
 | Client-side protection modules | not planned | the filter does not ship code into players' machines |

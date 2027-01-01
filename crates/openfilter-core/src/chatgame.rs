@@ -855,7 +855,7 @@ impl Play {
 
 /// Seconds as players read them: `90 seconds`, `5 minutes`.
 fn span(seconds: u32) -> String {
-    if seconds % 60 == 0 {
+    if seconds.is_multiple_of(60) {
         let m = seconds / 60;
         format!("{m} {}", if m == 1 { "minute" } else { "minutes" })
     } else {

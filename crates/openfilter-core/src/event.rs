@@ -263,6 +263,16 @@ pub enum Event {
         /// What was set or removed, as it was asked (cut at 300 characters).
         changes: String,
     },
+    /// An operator published a release or notices for the launcher, or changed
+    /// the key they are signed with.
+    ReleasesChanged {
+        /// Who.
+        by: String,
+        /// `published`, `notices`, `key` or `key_removed`.
+        what: &'static str,
+        /// The version, the first notice's title or the key's fingerprint.
+        detail: String,
+    },
     /// Something the game server did to a player, read from its own event
     /// feed: a login it refused, a kick, a message or trade it dropped, a
     /// punishment placed or lifted. The words are the server's.
@@ -518,6 +528,7 @@ impl Event {
             | Event::Maintenance { by, .. }
             | Event::Reloaded { by }
             | Event::ConfigEdited { by, .. }
+            | Event::ReleasesChanged { by, .. }
             | Event::ScheduleChanged { by, .. }
             | Event::AutomationChanged { by, .. }
             | Event::RankingsReset { by, .. }

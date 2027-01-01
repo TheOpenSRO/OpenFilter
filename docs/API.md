@@ -73,6 +73,22 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | GET | `/events` | read | event history (`?after=<seq>&limit=<n>`, at most 1000) |
 | GET | `/events/stream` | read | events as they happen (Server-Sent Events) |
 | GET | `/packs` | read | the packs named to clients |
+| GET | `/releases` | read | the launcher's releases: what players have, what is prepared, the key's public half; `releases` is null without `[releases]` |
+| POST | `/releases/settings` | admin | `name`, `next_patch` |
+| POST | `/releases/uploads` | admin | begin a file: `group` (`all` or a system), `path`, `size`; gives `id` and `part`, the most bytes of a part |
+| PUT | `/releases/uploads/{id}?offset=N` | admin | the next part, as it is; gives `have` |
+| POST | `/releases/uploads/{id}` | admin | the file is complete; 202 |
+| GET | `/releases/uploads/{id}` | admin | `done`, or the error; told once |
+| DELETE | `/releases/uploads/{id}` | admin | give it up |
+| POST | `/releases/incoming` | admin | take in what lies in `releases/incoming`; 202, then `task` in `GET /releases` |
+| POST | `/releases/remove` | admin | `group`, `path`: a file, or a folder with all in it |
+| POST | `/releases/start` | admin | `group`, `path`: the program the launcher starts |
+| POST | `/releases/kind` | admin | `group`, `path`, `kind`: `managed`, `once` or `launcher` |
+| POST | `/releases/undo` | admin | back to what players have |
+| POST | `/releases/publish` | admin | `version` (omit to count up), `passphrase` unless it is kept |
+| PUT, DELETE | `/releases/key` | admin | `private`, `passphrase`, `remember`; never given back |
+| GET | `/releases/notices` | read | the launcher's notices |
+| PUT | `/releases/notices` | admin | `notices` (`title`, `date`, `text`), `passphrase` unless it is kept |
 | GET | `/config` | read | the configuration in force, token hashes hidden |
 | POST | `/reload` | admin | read the file again |
 
@@ -819,7 +835,8 @@ such as `killer`, `victim`, `monster`, `item`, `sides`, `price`, `from` and
 `to`; text is cleaned and lists are cut at 50. These are kept apart from
 `server` so that an alert following the server's refusals is not sent every
 level gained), `kicked`, `maintenance` (turned on or off: `on`, `by`,
-`kicked`), `reloaded`, `config_edited` (settings changed through
+`kicked`), `reloaded`, `releases_changed` (`what`: `published`,
+`notices`, `key` or `key_removed`), `config_edited` (settings changed through
 `PATCH /config`: `by`, `changes`), `scheduled` (a plan did something: `id`,
 `name`, `step`, which is `warned`, `started`, `ended`, `missed`, `conflict`
 or `failed`, and `detail`), `schedule_changed` (an operator planned, stopped

@@ -125,6 +125,8 @@ pub struct Config {
     pub assets: Option<AssetsSection>,
     /// The asset packs the filter names and serves.
     pub packs: Option<PacksSection>,
+    /// The releases the launcher installs, and the host for them.
+    pub releases: Option<ReleasesSection>,
     /// The API and the web panel.
     #[serde(default)]
     pub admin: AdminSection,
@@ -505,6 +507,77 @@ pub struct PacksSection {
     pub requests_per_minute: u32,
 }
 
+/// `[releases]`: the game's releases for the launcher, and the host launchers
+/// download from.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleasesSection {
+    /// The folder everything is kept in. `host` in it is what launchers need.
+    #[serde(default = "default_releases_dir")]
+    pub dir: PathBuf,
+    /// Whether the filter serves launchers itself. `false` when another web
+    /// server hands out `<dir>/host`.
+    #[serde(default = "yes")]
+    pub serve: bool,
+    /// Where. Without it: port 443 with a certificate, 15781 without.
+    pub listen: Option<SocketAddr>,
+    /// The certificate and those that vouch for it (PEM), for HTTPS. Looked at
+    /// again every ten minutes, so a renewed one is used without a restart.
+    pub certificate: Option<PathBuf>,
+    /// Its private key (PEM).
+    pub key: Option<PathBuf>,
+    /// Only launchers with a certificate from one of these authorities (PEM)
+    /// get in: mTLS.
+    pub client_authorities: Option<PathBuf>,
+    /// Lets releases go out without a signature. Launchers refuse them unless
+    /// they were built to take them.
+    #[serde(default)]
+    pub allow_unsigned: bool,
+    /// How long pieces of the release before are kept, for players who are
+    /// still downloading it.
+    #[serde(default = "default_grace_minutes")]
+    pub grace_minutes: u32,
+    /// Downloads served at once.
+    #[serde(default = "default_release_downloads")]
+    pub max_downloads: u32,
+    /// Downloads one address may have at once. A launcher makes eight.
+    #[serde(default = "default_release_downloads_per_ip")]
+    pub max_downloads_per_ip: u32,
+}
+
+impl ReleasesSection {
+    /// Where launchers are served, if the filter does that.
+    pub fn address(&self) -> Option<SocketAddr> {
+        let port = if self.certificate.is_some() {
+            443
+        } else {
+            15781
+        };
+        let usual = SocketAddr::from(([0, 0, 0, 0], port));
+        self.serve.then(|| self.listen.unwrap_or(usual))
+    }
+}
+
+fn default_releases_dir() -> PathBuf {
+    "releases".into()
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn default_grace_minutes() -> u32 {
+    60
+}
+
+fn default_release_downloads() -> u32 {
+    1024
+}
+
+fn default_release_downloads_per_ip() -> u32 {
+    32
+}
+
 fn default_max_downloads() -> u32 {
     16
 }
@@ -817,6 +890,17 @@ impl Config {
         if let Some(packs) = &mut config.packs {
             if packs.dir.is_relative() {
                 packs.dir = base.join(&packs.dir);
+            }
+        }
+        if let Some(releases) = &mut config.releases {
+            let paths = [
+                Some(&mut releases.dir),
+                releases.certificate.as_mut(),
+                releases.key.as_mut(),
+                releases.client_authorities.as_mut(),
+            ];
+            for path in paths.into_iter().flatten().filter(|p| p.is_relative()) {
+                *path = base.join(&*path);
             }
         }
         if let Some(control) = &mut config.control {
@@ -1257,6 +1341,9 @@ impl Config {
         if let Some(addr) = self.packs.as_ref().and_then(|p| p.listen) {
             bound.push(addr);
         }
+        if let Some(addr) = self.releases.as_ref().and_then(ReleasesSection::address) {
+            bound.push(addr);
+        }
         for (i, a) in bound.iter().enumerate() {
             if bound[..i].contains(a) {
                 return err(format!("{a} is bound twice"));
@@ -1333,6 +1420,18 @@ impl Config {
             }
             if packs.public_port == Some(0) {
                 return err("[packs]: public_port must be above 0");
+            }
+        }
+
+        if let Some(r) = &self.releases {
+            if r.certificate.is_some() != r.key.is_some() {
+                return err("[releases]: certificate and key go together");
+            }
+            if r.client_authorities.is_some() && r.certificate.is_none() {
+                return err("[releases]: client_authorities needs a certificate");
+            }
+            if r.max_downloads == 0 || r.max_downloads_per_ip == 0 {
+                return err("[releases]: the download limits must be above 0");
             }
         }
 
@@ -2020,5 +2119,18 @@ strikes = 0
         assert_eq!(c.packs.unwrap().dir, dir.join("mypacks"));
         assert!(Config::load(&dir.join("missing.toml")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn launchers_get_a_port_of_their_own() {
+        let releases = |text: &str| -> ReleasesSection { toml::from_str(text).unwrap() };
+        let at = |text: &str| releases(text).address().map(|a| a.to_string());
+        assert_eq!(at("").as_deref(), Some("0.0.0.0:15781"));
+        let tls = "certificate = \"a\"\nkey = \"b\"\n";
+        assert_eq!(at(tls).as_deref(), Some("0.0.0.0:443"));
+        let own = format!("{tls}listen = \"[::]:8443\"");
+        assert_eq!(at(&own).as_deref(), Some("[::]:8443"));
+        assert_eq!(at("serve = false"), None);
+        assert!(toml::from_str::<ReleasesSection>("port = 1").is_err());
     }
 }
