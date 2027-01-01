@@ -502,8 +502,25 @@ configuration and restart the filter.
 
 For the next release add only what is new or changed. A file with the same
 path takes the place of the old one; **Remove** deletes it at players, too.
-Files below `setting/` are put there once and then left to the player.
+Files below `setting/` are put there once and then left to the player, but for
+`config.yaml`, `start_window/` and `bot/`, which stay as the server has them.
 Whoever is up to date downloads only the pieces that changed.
+
+The folder of a TrueSRO download can be handed in as it is. The plain launcher
+in it is left out: yours takes its place.
+
+**The bot, plugins and settings** are files like any other:
+
+- A new version of the built-in bot is its library, `obot_godot.dll` on
+  Windows, `libobot_godot.so` on Linux. On macOS it is inside the game's app,
+  which comes as a whole.
+- Plugins for it (`.wasm`) go into `plugins/`, for every system.
+- `setting/bot/profile.toml` is the bot's profile for every character that has
+  none of its own, and names the plugins: `wasm = "plugins/hello.wasm"`. A
+  profile a player saved is never written over.
+- Any other settings file goes where the game reads it.
+
+Plugins and the profile need a TrueSRO client newer than v0.1.915.
 
 **HTTPS on port 443** gets through networks that let only web traffic out. Set
 `certificate` and `key`. A renewed certificate is picked up within ten

@@ -286,12 +286,24 @@ fn is_program(group: &str, path: &str, start: &str) -> bool {
 /// Settings belong to the player once they are there, but for those that are
 /// the server's.
 fn usual_kind(path: &str) -> Kind {
-    let servers = path == "setting/config.yaml" || path.starts_with("setting/start_window/");
+    let servers = path == "setting/config.yaml"
+        || path.starts_with("setting/start_window/")
+        || path.starts_with("setting/bot/");
     if path.starts_with("setting/") && !servers {
         Kind::Once
     } else {
         Kind::Managed
     }
+}
+
+/// The launcher that comes with TrueSRO. It knows no server and updates
+/// nothing, so the server's own takes its place.
+fn is_the_games_launcher(path: &str) -> bool {
+    let path = path.strip_prefix("Launcher/").unwrap_or(path);
+    ["TrueSRO Launcher", "OpenSRO Launcher"].iter().any(|name| {
+        path.strip_prefix(name)
+            .is_some_and(|rest| matches!(rest, "" | ".exe") || rest.starts_with(".app/"))
+    })
 }
 
 fn known(group: &str) -> Result<(), Refused> {
@@ -680,6 +692,9 @@ impl Releases {
     /// Cuts a file up and puts it into the next release.
     fn take(&self, group: &str, path: &str, kind: Kind, from: &Path) -> Result<(), Refused> {
         self.may_add(group, path)?;
+        if kind != Kind::Launcher && is_the_games_launcher(path) {
+            return Ok(());
+        }
         let _store = lock(&self.store_lock);
         let input = Input {
             path: path.into(),

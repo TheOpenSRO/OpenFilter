@@ -619,3 +619,39 @@ fn the_start_window_is_written_into_the_release() {
         "servers:\n  A: a\n\nstartWindow:\n  width: 500\n  height: 200\n  seconds: 3\n"
     );
 }
+
+/// The game's folder as it is downloaded, with what a server adds to it.
+#[test]
+fn the_games_own_folder_can_be_handed_in() {
+    let d = dir("folder");
+    let r = open(&d, "");
+    let windows = SYSTEMS[0];
+    upload(&r, windows, "TrueSRO Launcher.exe", b"launcher");
+    upload(&r, windows, "TrueSRO.exe", b"game");
+    upload(&r, LINUX, "TrueSRO Launcher", b"launcher");
+    upload(&r, LINUX, "TrueSRO.x86_64", b"game");
+    let mac = "macos-universal";
+    let inside = "Launcher/TrueSRO Launcher.app/Contents/MacOS/launcher";
+    upload(&r, mac, inside, b"launcher");
+    upload(&r, mac, "TrueSRO.app/Contents/MacOS/TrueSRO", b"game");
+    upload(&r, SHARED, "plugins/hello.wasm", b"plugin");
+    upload(&r, SHARED, "setting/bot/profile.toml", b"[loot]\n");
+    upload(&r, SHARED, "setting/video.txt", b"1");
+    let groups = r.view().groups;
+    for g in &groups {
+        assert!(g.files.iter().all(|f| !f.path.contains("Launcher")));
+        assert!(
+            g.group == SHARED || g.start.contains("TrueSRO"),
+            "{}",
+            g.start
+        );
+    }
+    let kind = |path: &str| {
+        let mut all = groups.iter().flat_map(|g| &g.files);
+        all.find(|f| f.path == path).unwrap().kind
+    };
+    // The server's bot profile and plugins are kept as the server has them.
+    assert_eq!(kind("plugins/hello.wasm"), Kind::Managed);
+    assert_eq!(kind("setting/bot/profile.toml"), Kind::Managed);
+    assert_eq!(kind("setting/video.txt"), Kind::Once);
+}

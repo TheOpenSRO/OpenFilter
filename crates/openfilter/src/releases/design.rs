@@ -436,6 +436,7 @@ impl Releases {
                 certificate: launcher.certificate,
                 key: launcher.key,
                 parallel: 0,
+                ..Config::default()
             },
             design,
             assets,

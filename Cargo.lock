@@ -1871,8 +1871,8 @@ version = "0.4.0"
 
 [[package]]
 name = "openlauncher-engine"
-version = "0.1.0"
-source = "git+https://github.com/TrueSRO/OpenLauncher?tag=v0.1.0#a824e410bd3b8c884073984f78173492ba876d51"
+version = "0.2.0"
+source = "git+https://github.com/TrueSRO/OpenLauncher?tag=v0.2.0#91725bac688ed0c32c08dc5b86da8c0b5ca43777"
 dependencies = [
  "fastcdc",
  "fs4",
@@ -1888,8 +1888,8 @@ dependencies = [
 
 [[package]]
 name = "openlauncher-format"
-version = "0.1.0"
-source = "git+https://github.com/TrueSRO/OpenLauncher?tag=v0.1.0#a824e410bd3b8c884073984f78173492ba876d51"
+version = "0.2.0"
+source = "git+https://github.com/TrueSRO/OpenLauncher?tag=v0.2.0#91725bac688ed0c32c08dc5b86da8c0b5ca43777"
 dependencies = [
  "serde",
  "serde_json",
@@ -1898,8 +1898,8 @@ dependencies = [
 
 [[package]]
 name = "openlauncher-import"
-version = "0.1.0"
-source = "git+https://github.com/TrueSRO/OpenLauncher?tag=v0.1.0#a824e410bd3b8c884073984f78173492ba876d51"
+version = "0.2.0"
+source = "git+https://github.com/TrueSRO/OpenLauncher?tag=v0.2.0#91725bac688ed0c32c08dc5b86da8c0b5ca43777"
 dependencies = [
  "image",
  "openlauncher-format",
