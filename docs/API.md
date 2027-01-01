@@ -93,7 +93,8 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | POST | `/releases/design/files` | admin | a picture or font, as it is; gives `hash`, `size` and, for a picture, `size_px` |
 | GET | `/releases/design/files/{hash}` | read | the same file |
 | PUT | `/releases/start-window` | admin | the game's start window: `size`, `seconds`, `pictures` |
-| PUT | `/releases/programs/{system}` | admin | OpenLauncher's program for a system, as it is |
+| POST | `/releases/programs` | admin | fetches OpenLauncher's newest programs from `programs_url` and checks their signed list; gives `version` |
+| PUT | `/releases/programs/{system}` | admin | a system's program of your own, as it is |
 | PUT | `/releases/launcher` | admin | `addresses`, `authorities`, `certificate`, `key` (never given back); what is left out stays |
 | POST | `/releases/launcher/build` | admin | builds the launcher for every system with a program and puts it into the next release; gives `built` |
 | GET | `/releases/launcher/{system}` | admin | the launcher built last |

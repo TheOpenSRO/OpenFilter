@@ -62,6 +62,8 @@ pub struct DesignView {
     pub certificate: bool,
     /// The launcher's programs, by system.
     pub programs: BTreeMap<String, Program>,
+    /// The version of the programs, when they were fetched and not added by hand.
+    pub programs_version: Option<String>,
     /// The launchers built, by system.
     pub built: BTreeMap<String, Program>,
     /// Whether the client's pictures can be taken over.
@@ -299,6 +301,7 @@ impl Releases {
             certificate: !launcher.certificate.is_empty(),
             programs: of("programs"),
             built: of("launchers"),
+            programs_version: self.programs_version(),
             client: self.media(assets).is_some(),
         })
     }

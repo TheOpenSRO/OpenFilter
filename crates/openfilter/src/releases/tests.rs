@@ -409,6 +409,81 @@ fn a_launcher_for_macos_is_a_signed_folder() {
 }
 
 #[test]
+fn programs_come_from_a_signed_list_only() {
+    use std::io::{BufRead, BufReader, Write};
+    let d = dir("programs");
+    let files: Arc<std::sync::Mutex<HashMap<String, Vec<u8>>>> = Arc::default();
+    let web = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", web.local_addr().unwrap());
+    let served = files.clone();
+    std::thread::spawn(move || {
+        for stream in web.incoming() {
+            let mut stream = stream.unwrap();
+            let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            let first = lines.next().unwrap().unwrap();
+            while !lines.next().unwrap().unwrap().is_empty() {}
+            let path = first.split(' ').nth(1).unwrap().trim_start_matches('/');
+            let (code, body) = match lock(&served).get(path) {
+                Some(b) => ("200 OK", b.clone()),
+                None => ("404 Not Found", Vec::new()),
+            };
+            let len = body.len();
+            let head =
+                format!("HTTP/1.1 {code}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n");
+            let _ = stream
+                .write_all(head.as_bytes())
+                .and_then(|()| stream.write_all(&body));
+        }
+    });
+    let (public, _) = openlauncher_engine::trust::public_key(SECRET).unwrap();
+    std::fs::create_dir_all(&d.0).unwrap();
+    std::fs::write(d.0.join("keys.asc"), public).unwrap();
+    let keys = d.0.join("keys.asc");
+    let more = format!("programs_url = \"{url}/\"\nprograms_keys = {keys:?}");
+    let r = open(&d, &more);
+    let release = |version: &str, program: &[u8]| {
+        let name = "openlauncher-linux-x86_64";
+        let list = format!("# release: v{version}\n{}  {name}\n", Hash::of(program));
+        let signature = openlauncher_engine::trust::sign(list.as_bytes(), SECRET, WORD).unwrap();
+        let all = [
+            (name, program.to_vec()),
+            ("SHA3-384SUMS", list.into_bytes()),
+            ("SHA3-384SUMS.asc", signature.into_bytes()),
+        ];
+        *lock(&files) = all.map(|(n, d)| (n.to_owned(), d)).into();
+    };
+    assert!(r.fetch_programs().unwrap_err().contains("404"));
+    release("1.2.0", &program(LINUX));
+    assert_eq!(r.fetch_programs().unwrap(), "1.2.0");
+    let view = r.design(None).unwrap();
+    assert_eq!(view.programs_version.as_deref(), Some("1.2.0"));
+    assert_eq!(view.programs.len(), 1);
+
+    // Another program, another list, an older release, somebody else's signature.
+    let other = [&program(LINUX)[..], b"!"].concat();
+    lock(&files).insert("openlauncher-linux-x86_64".into(), other.clone());
+    assert!(r.fetch_programs().unwrap_err().contains("signed list"));
+    release("1.3.0", &other);
+    let list = lock(&files)["SHA3-384SUMS"].clone();
+    lock(&files).insert("SHA3-384SUMS".into(), [&list[..], b"\n"].concat());
+    assert!(r.fetch_programs().is_err());
+    release("1.1.0", &other);
+    assert!(r.fetch_programs().unwrap_err().contains("1.2.0 is here"));
+    release("1.3.0", &other);
+    assert!(open(&d, &format!("programs_url = \"{url}\""))
+        .fetch_programs()
+        .is_err());
+    assert_eq!(
+        r.design(None).unwrap().programs_version.as_deref(),
+        Some("1.2.0")
+    );
+    assert_eq!(r.fetch_programs().unwrap(), "1.3.0");
+    // One added by hand is no longer a release's.
+    r.add_program(LINUX, &program(LINUX)).unwrap();
+    assert_eq!(r.design(None).unwrap().programs_version, None);
+}
+
+#[test]
 fn a_look_goes_out_and_into_the_launchers_built_here() {
     let d = dir("design");
     let r = open(&d, "");

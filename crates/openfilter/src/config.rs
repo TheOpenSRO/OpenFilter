@@ -543,6 +543,17 @@ pub struct ReleasesSection {
     /// Downloads one address may have at once. A launcher makes eight.
     #[serde(default = "default_release_downloads_per_ip")]
     pub max_downloads_per_ip: u32,
+    /// Where the panel fetches OpenLauncher's own programs from; empty for
+    /// nowhere.
+    #[serde(default = "default_programs_url")]
+    pub programs_url: String,
+    /// The public keys (armored) their list must be signed with, instead of
+    /// TrueSRO's.
+    pub programs_keys: Option<PathBuf>,
+}
+
+fn default_programs_url() -> String {
+    "https://github.com/TrueSRO/OpenLauncher/releases/latest/download".into()
 }
 
 impl ReleasesSection {

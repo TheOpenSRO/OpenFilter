@@ -534,6 +534,19 @@ pub(super) async fn set_launcher(
     flat(go.await)
 }
 
+pub(super) async fn fetch_programs(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+) -> Response {
+    let go = async {
+        let r = of(&admin, &identity)?;
+        let version = off(move || r.fetch_programs()).await?;
+        note(&admin, &identity, "program", format!("v{version}"));
+        Ok(Json(json!({ "version": version })).into_response())
+    };
+    flat(go.await)
+}
+
 pub(super) async fn set_program(
     State(admin): State<Arc<Admin>>,
     Extension(identity): Extension<Identity>,
@@ -544,7 +557,7 @@ pub(super) async fn set_program(
         let r = of(&admin, &identity)?;
         let bytes = file(body, design::MAX_PROGRAM).await?;
         let what = system.clone();
-        off(move || r.set_program(&system, &bytes)).await?;
+        off(move || r.add_program(&system, &bytes)).await?;
         note(&admin, &identity, "program", what);
         Ok(done())
     };

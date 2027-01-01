@@ -57,6 +57,9 @@ the filter most worth attacking. This is what protects them, and what does not.
   launcher; it does not tell players apart. The panel never gives the key
   back. Pictures for the design are read as pictures before they are kept, and
   the design is checked by the code the launcher reads it with.
+- **OpenLauncher's programs are checked before they are used.** The list of
+  their SHA3-384 hashes must carry TrueSRO's OpenPGP signature, or one by the
+  keys in `programs_keys`. An older version than the one here is refused.
 - **The launchers' host hands out `releases/host/v1` only.** Object names are
   parsed as hashes and the path is made from the hash, never from the request.
   A launcher checks the signature and every piece by itself, so a mirror or a

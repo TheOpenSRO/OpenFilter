@@ -524,7 +524,8 @@ To give players a launcher, on the same page:
 
 1. Set where it finds releases: the address players reach `[releases]` under,
    such as `https://patch.example.org`. More lines are mirrors.
-2. Add OpenLauncher's program for each system.
+2. **Get OpenLauncher's programs**. They come from its releases, and nothing is
+   taken whose signature is not right. You can also add programs of your own.
 3. **Build the launcher**, then download it. That one file is all a player
    needs. Build it again after changing the address, a certificate or the key:
    the next release brings the new one to players.

@@ -43,6 +43,7 @@ function answer(method, url, body) {
   if (at === '/releases/design') { if (refuse) return null; look.design = sent; }
   if (at === '/releases/design/look') look.design = first();
   if (at === '/releases/launcher') Object.assign(look, { addresses: sent.addresses });
+  if (at === '/releases/programs') { look.programs_version = '1.2.3'; return { version: '1.2.3' }; }
   if (binary) look.programs[at.split('/')[3]] = { size: body.length, at: 1 };
   if (at === '/releases/launcher/build') { look.built = { 'linux-x86_64': { name: 'Jade Road Launcher', at: 2 } }; return { built: ['linux-x86_64'] }; }
   if (at === '/releases/start-window') startWindow = sent;
@@ -167,6 +168,9 @@ async function main() {
   await main_.getByRole('button', { name: 'Replace the program' }).waitFor();
   await main_.getByRole('button', { name: 'Build the launcher' }).click();
   await main_.getByText('Jade Road Launcher').waitFor();
+
+  await main_.getByRole('button', { name: 'Get OpenLauncher\u2019s programs' }).click();
+  await main_.getByText('The programs are OpenLauncher 1.2.3.').waitFor();
 
   // The start window.
   const more = page.waitForEvent('filechooser');

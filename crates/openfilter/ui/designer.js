@@ -1087,7 +1087,21 @@ function launcherBlock() {
         build.disabled = false;
       }
     }, 'primary');
+    const fetch_ = button('Get OpenLauncher\u2019s programs', async () => {
+      fetch_.disabled = true;
+      try {
+        const got = await api('/releases/programs', { method: 'POST' });
+        toast('OpenLauncher ' + got.version + ' is here. Build the launcher to use it.');
+        await reloadLook();
+      } catch (e) {
+        toast(e.message, true);
+      } finally {
+        fetch_.disabled = false;
+      }
+    });
     bar.appendChild(build);
+    bar.appendChild(fetch_);
+    bar.appendChild(el('span', l.programs_version ? 'The programs are OpenLauncher ' + l.programs_version + '.' : 'They come from OpenLauncher\u2019s releases, and their signature is checked.', 'dim'));
     box.appendChild(bar);
   }
   return box;

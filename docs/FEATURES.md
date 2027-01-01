@@ -146,6 +146,7 @@ do, not how; nothing here was taken from their code.
 | Notices in the launcher | BUILT | written, ordered and previewed in the panel, signed, published without a new release |
 | Designing the launcher in the panel | BUILT | its window as players see it: parts are dragged, resized, added and changed, with own pictures, fonts and texts by language; begins from OpenLauncher's own look or from the launcher in the operator's client |
 | Building the launcher in the panel | BUILT | one file for Windows or Linux, or an app for macOS, that knows the address, the key and the look; it goes into the next release, so players' launchers renew themselves |
+| OpenLauncher's programs fetched by the panel | BUILT | one button; their signed list is checked, and an older version is refused |
 | The game's start window | BUILT | pictures, size and pace set in the panel, sent with the release |
 | Server address in the client | client side | set where the client is built or configured; not a filter function |
 | Editing items, icons, NPCs, art from the panel | PROPOSED | packs are built with TrueSRO's `pk3pack` today |

@@ -29,6 +29,7 @@ use crate::config::ReleasesSection;
 
 pub mod design;
 pub mod host;
+mod programs;
 pub mod start_window;
 
 /// Files of every system go here.
@@ -213,6 +214,7 @@ pub struct Releases {
     store: Store,
     grace: u64,
     allow_unsigned: bool,
+    programs: programs::Programs,
     work: Mutex<Work>,
     uploads: Mutex<HashMap<String, Upload>>,
     task: Mutex<Option<Task>>,
@@ -352,6 +354,10 @@ impl Releases {
             dir,
             grace: u64::from(section.grace_minutes) * 60,
             allow_unsigned: section.allow_unsigned,
+            programs: programs::Programs::new(
+                &section.programs_url,
+                section.programs_keys.as_deref(),
+            )?,
             work: Mutex::new(work),
             uploads: Mutex::new(HashMap::new()),
             task: Mutex::new(None),
