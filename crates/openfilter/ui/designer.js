@@ -1072,6 +1072,11 @@ function launcherBlock() {
       if (l.built[s]) td.appendChild(button('Download', () => downloadLauncher(s).catch((e) => toast(e.message, true)), 'small'));
     } : null,
   }));
+  if (l.addresses.length) {
+    const lines = el('div', null, 'toolbar');
+    lines.appendChild(button('Use the launcher of the game\u2019s download', () => patchLinesDialog(l), 'small'));
+    box.appendChild(lines);
+  }
   if (isAdmin()) {
     const bar = el('div', null, 'toolbar');
     const build = button('Build the launcher', async () => {
@@ -1105,6 +1110,28 @@ function launcherBlock() {
     box.appendChild(bar);
   }
   return box;
+}
+
+/** What makes the launcher in a TrueSRO download install and update from here. */
+function patchLines(l, signed) {
+  const text = (s) => "'" + s.replace(/'/g, "''") + "'";
+  const at = l.addresses.length === 1 ? ' ' + text(l.addresses[0]) : l.addresses.map((a) => '\n    - ' + text(a)).join('');
+  return 'launcher:\n  address:' + at + '\n' + (signed ? '  key: signing-key.asc\n' : '  unsigned: true\n')
+    + (l.authorities ? '  authorities: authorities.pem\n' : '') + (l.certificate ? '  certificate: launcher.pem\n  certificateKey: launcher-key.pem\n' : '');
+}
+
+async function patchLinesDialog(l) {
+  const key = (await api('/releases')).key || {};
+  const lines = patchLines(l, Boolean(key.public) || !key.allow_unsigned);
+  ask({
+    title: 'The launcher of the game\u2019s download',
+    text: 'Players who have a TrueSRO download can use its launcher. Put these lines into setting/config.yaml in the game\u2019s folder'
+      + (key.public ? ', and the public key beside that file' : key.allow_unsigned ? '' : ', and the public key beside that file once you have set one') + (l.authorities || l.certificate ? ', with your certificates under these names' : '')
+      + '. Add them to the config.yaml of your releases too.',
+    ok: key.public ? 'Save the public key' : 'Close',
+    fields: [{ name: 'lines', label: 'Lines for config.yaml', lines: 6, value: lines }],
+    run: async () => { if (key.public) saveText('signing-key.asc', key.public); },
+  });
 }
 
 function addressDialog() {

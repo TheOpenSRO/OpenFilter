@@ -24,6 +24,7 @@ const first = () => ({
 });
 const look = { design: first(), published: true, addresses: [], authorities: false, certificate: false, programs: {}, built: {}, client: true };
 let startWindow = { size: [400, 148], seconds: 2, pictures: [] };
+const key = {};
 const asked = [];
 let refuse = false;
 let role = 'admin';
@@ -34,7 +35,7 @@ function answer(method, url, body) {
   if (at === '/opcodes/names') return { names: [] };
   if (at === '/whoami') return { role, name: 'Operator' };
   if (at === '/releases/notices') return { notices: [{ title: 'News', date: '2027-02-03', text: '<b>Hello</b>' }], published: 1 };
-  if (at === '/releases') return { releases: { name: 'Jade Road', version: null, next_version: '1.0.0' }, key: {} };
+  if (at === '/releases') return { releases: { name: 'Jade Road', version: null, next_version: '1.0.0' }, key };
   if (at === '/releases/design' && method === 'GET') return { look: JSON.parse(JSON.stringify(look)), start_window: startWindow };
   if (at === '/releases/design/files') return { hash: hash('b'), size: body.length, size_px: [1, 1] };
   const binary = at.startsWith('/releases/programs/');
@@ -162,6 +163,21 @@ async function main() {
   await dialog.getByLabel('Addresses').fill('https://patch.example.org');
   await dialog.getByRole('button', { name: 'Save' }).click();
   await main_.getByText('https://patch.example.org').waitFor();
+  // The lines for the launcher that comes with the game.
+  const lines = main_.getByRole('button', { name: 'Use the launcher of the game' });
+  await lines.click();
+  assert.equal(await dialog.getByLabel('Lines for config.yaml').inputValue(), "launcher:\n  address: 'https://patch.example.org'\n  key: signing-key.asc\n");
+  await dialog.getByText('once you have set one').waitFor();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  Object.assign(key, { public: 'PUBLIC KEY' });
+  Object.assign(look, { addresses: ['https://a.example', 'https://b.example'], certificate: true });
+  await page.reload();
+  await lines.click();
+  assert.equal(await dialog.getByLabel('Lines for config.yaml').inputValue(),
+    "launcher:\n  address:\n    - 'https://a.example'\n    - 'https://b.example'\n  key: signing-key.asc\n  certificate: launcher.pem\n  certificateKey: launcher-key.pem\n");
+  const saved_ = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Save the public key' }).click();
+  assert.equal((await saved_).suggestedFilename(), 'signing-key.asc');
   const program = page.waitForEvent('filechooser');
   await main_.getByRole('button', { name: 'Add the program' }).nth(1).click();
   await (await program).setFiles({ name: 'openlauncher', mimeType: 'application/octet-stream', buffer: Buffer.from('program') });

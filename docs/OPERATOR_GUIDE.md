@@ -547,6 +547,11 @@ To give players a launcher, on the same page:
    needs. Build it again after changing the address, a certificate or the key:
    the next release brings the new one to players.
 
+The launcher in a TrueSRO download can do the same without being built: *Use the
+launcher of the game's download* shows the lines for `setting/config.yaml` and
+saves the public key that goes beside it. It needs TrueSRO v0.1.917. Put both
+into your releases too, so that an update does not take the lines away.
+
 The launcher for macOS comes as a zip with an app in it. It is signed, but by
 nobody Apple knows: a player who downloaded it has to allow it once under
 Privacy & Security in the system's settings.
