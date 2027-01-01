@@ -529,6 +529,10 @@ To give players a launcher, on the same page:
    needs. Build it again after changing the address, a certificate or the key:
    the next release brings the new one to players.
 
+The launcher for macOS comes as a zip with an app in it. It is signed, but by
+nobody Apple knows: a player who downloaded it has to allow it once under
+Privacy & Security in the system's settings.
+
 **The game's start window** is the small window without a frame that shows
 while the game loads. Without pictures of your own it shows the client's.
 

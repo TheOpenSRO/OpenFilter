@@ -688,7 +688,11 @@ impl Releases {
                 file.kind = old.kind;
             }
             // The first program of a system is most likely the game.
-            if g.start.is_empty() && group != SHARED && looks_like_the_game(group, path) {
+            if g.start.is_empty()
+                && group != SHARED
+                && kind != Kind::Launcher
+                && looks_like_the_game(group, path)
+            {
                 g.start = path.into();
             }
             file.exec = is_program(group, path, &g.start);

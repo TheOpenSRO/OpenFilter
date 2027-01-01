@@ -40,6 +40,7 @@ tracing-subscriber = "0.3"
 # Use TrueSRO's portable archive readers without the Godot extension.
 truesro_native = { git = "https://github.com/TrueSRO/TrueSRO.git", rev = "e322c0a6a9aeb0a6669aa39b08cf3dacba5987b9", default-features = false }
 image = { version = "0.25", default-features = false, features = ["dds", "png"] }
+zip = { version = "9.7.3", default-features = false }
 
 [dev-dependencies]
 # With downloading, to test the host as a launcher meets it.

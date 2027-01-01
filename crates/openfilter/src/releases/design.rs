@@ -104,6 +104,36 @@ fn is_launcher(system: &str, data: &[u8]) -> bool {
     starts.iter().any(|s| data.starts_with(s)) && data.windows(MARK.len()).any(|w| w == MARK)
 }
 
+/// The system whose launchers are folders.
+const MAC: &str = "macos-universal";
+
+/// Of a launcher's files, the one that is run.
+fn is_the_program(path: &str) -> bool {
+    !path.contains(".app/") || path.contains(".app/Contents/MacOS/")
+}
+
+/// What a browser saves a launcher as. A folder comes packed.
+fn download_name(name: String) -> String {
+    match name.strip_suffix(".app") {
+        Some(name) => format!("{name}.zip"),
+        None => name,
+    }
+}
+
+fn zipped(files: &[(String, Vec<u8>)]) -> zip::result::ZipResult<Vec<u8>> {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (path, data) in files {
+        let mode = if is_the_program(path) { 0o755 } else { 0o644 };
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored)
+            .unix_permissions(mode);
+        zip.start_file(path.as_str(), options)?;
+        zip.write_all(data)?;
+    }
+    Ok(zip.finish()?.into_inner())
+}
+
 fn about(path: &Path, name: String) -> Option<Program> {
     let m = std::fs::metadata(path).ok()?;
     let at = m
@@ -129,10 +159,10 @@ impl Releases {
             .chars()
             .filter(|c| c.is_alphanumeric() || " -_".contains(*c))
             .collect();
-        let end = if system == "windows-x86_64" {
-            ".exe"
-        } else {
-            ""
+        let end = match system {
+            "windows-x86_64" => ".exe",
+            MAC => ".app",
+            _ => "",
         };
         format!("{} Launcher{end}", name.trim())
             .trim_start()
@@ -417,8 +447,20 @@ impl Releases {
                 Err(_) => continue,
             };
             let path = dir.join(system);
-            write_whole(&path, &bundle.attach(&program).map_err(text)?, false)?;
-            self.take_launcher(system, &path)?;
+            let name = self.launcher_name(system);
+            let files = if system == MAC {
+                let app = name.trim_end_matches(".app");
+                let files = bundle.app(&program, app).map_err(text)?;
+                let named = |(path, data)| (format!("{name}/{path}"), data);
+                files.into_iter().map(named).collect()
+            } else {
+                vec![(name, bundle.attach(&program).map_err(text)?)]
+            };
+            match files.as_slice() {
+                [(_, one)] => write_whole(&path, one, false)?,
+                all => write_whole(&path, &zipped(all).map_err(text)?, false)?,
+            }
+            self.take_launcher(system, &files)?;
             built.push(system.to_owned());
         }
         if built.is_empty() {
@@ -429,15 +471,20 @@ impl Releases {
 
     /// Puts a built launcher into the next release, in place of one with
     /// another name.
-    fn take_launcher(&self, system: &str, from: &Path) -> Result<(), Refused> {
-        let name = self.launcher_name(system);
-        self.take(system, &name, Kind::Launcher, from)?;
+    fn take_launcher(&self, system: &str, files: &[(String, Vec<u8>)]) -> Result<(), Refused> {
+        let temporary = self.dir.join("uploads").join(format!("launcher-{system}"));
+        for (path, data) in files {
+            std::fs::write(&temporary, data).map_err(text)?;
+            let result = self.take(system, path, Kind::Launcher, &temporary);
+            let _ = std::fs::remove_file(&temporary);
+            result?;
+        }
         self.change(|w| {
             if let Some(g) = w.groups.get_mut(system) {
-                g.files
-                    .retain(|p, f| f.kind != Kind::Launcher || *p == name);
-                if let Some(f) = g.files.get_mut(&name) {
-                    (f.kind, f.exec) = (Kind::Launcher, true);
+                let built = |p: &String| files.iter().any(|(path, _)| path == p);
+                g.files.retain(|p, f| f.kind != Kind::Launcher || built(p));
+                for (p, f) in g.files.iter_mut().filter(|(p, _)| built(p)) {
+                    (f.kind, f.exec) = (Kind::Launcher, is_the_program(p));
                 }
             }
             Ok(())
@@ -451,7 +498,7 @@ impl Releases {
         }
         let data = std::fs::read(self.dir.join("launchers").join(system))
             .map_err(|_| "it is not built yet")?;
-        Ok((self.launcher_name(system), data))
+        Ok((download_name(self.launcher_name(system)), data))
     }
 
     /// Puts the look into the store for a release. What to name there.

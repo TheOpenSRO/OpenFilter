@@ -313,6 +313,101 @@ fn program(system: &str) -> Vec<u8> {
     .concat()
 }
 
+/// A small program for macOS, without a signature.
+fn tiny() -> Vec<u8> {
+    let segment = |name: &[u8], from: u64, size: u64, sections: u32| {
+        let mut s = [0; 72];
+        s[..4].copy_from_slice(&0x19_u32.to_le_bytes());
+        s[4..8].copy_from_slice(&(72 + 80 * sections).to_le_bytes());
+        s[8..8 + name.len()].copy_from_slice(name);
+        s[40..48].copy_from_slice(&from.to_le_bytes());
+        s[48..56].copy_from_slice(&size.to_le_bytes());
+        s[64..68].copy_from_slice(&sections.to_le_bytes());
+        s.to_vec()
+    };
+    let mut section = [0; 80];
+    section[48..52].copy_from_slice(&4096_u32.to_le_bytes());
+    let commands = [
+        segment(b"__TEXT", 0, 0x4000, 1),
+        section.to_vec(),
+        segment(b"__LINKEDIT", 0x4000, 101, 0),
+    ]
+    .concat();
+    let mut out = [
+        0xfeed_facf_u32,
+        0x0100_000c,
+        0,
+        2,
+        2,
+        commands.len() as u32,
+        0,
+        0,
+    ]
+    .map(u32::to_le_bytes)
+    .concat();
+    out.extend(commands);
+    out.resize(4096, 0);
+    out.resize(0x4000 + 101, 7);
+    out
+}
+
+#[test]
+fn a_launcher_for_macos_is_a_signed_folder() {
+    let d = dir("mac");
+    let mac = "macos-universal";
+    let r = open(&d, "");
+    r.settings(Some("Jade & Road"), None).unwrap();
+    r.set_key(SECRET, WORD, true).unwrap();
+    r.set_launcher(Some(vec!["https://patch.example.org".into()]), None, None)
+        .unwrap();
+    let mut program = tiny();
+    program[5000..5016].copy_from_slice(openlauncher_engine::bundle::MARK);
+    r.set_program(mac, &program).unwrap();
+    assert_eq!(r.build().unwrap(), [mac]);
+    let group = || {
+        let view = r.view();
+        view.groups.into_iter().find(|g| g.group == mac).unwrap()
+    };
+    let paths: Vec<_> = group().files.into_iter().map(|f| f.path).collect();
+    let app = "Jade  Road Launcher.app/Contents/";
+    let named = |p| format!("{app}{p}");
+    assert_eq!(
+        paths,
+        [
+            "Info.plist",
+            "MacOS/launcher",
+            "_CodeSignature/CodeResources"
+        ]
+        .map(named)
+    );
+    // The game is still to come, and only the program is one.
+    assert_eq!(group().start, "");
+    let files = lock(&r.work).groups[mac].files.clone();
+    assert!(files.values().all(|f| f.kind == Kind::Launcher));
+    let programs: Vec<_> = files.values().filter(|f| f.exec).map(|f| &f.path).collect();
+    assert_eq!(programs, [&named("MacOS/launcher")]);
+
+    let (name, data) = r.built(mac).unwrap();
+    assert_eq!(name, "Jade  Road Launcher.zip");
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(data)).unwrap();
+    assert_eq!(zip.len(), 3);
+    let path = d.0.join("launcher");
+    let mut inside = zip.by_name(&named("MacOS/launcher")).unwrap();
+    assert_eq!(inside.unix_mode().unwrap() & 0o777, 0o755);
+    std::io::copy(&mut inside, &mut std::fs::File::create(&path).unwrap()).unwrap();
+    let bundle = openlauncher_engine::bundle::Bundle::read(&path).unwrap();
+    assert_eq!(bundle.unwrap().config.name, "Jade & Road");
+
+    // Under a new name the old one goes as a whole.
+    r.settings(Some("Jade"), None).unwrap();
+    r.build().unwrap();
+    assert!(group().files.len() == 3);
+    assert!(group()
+        .files
+        .iter()
+        .all(|f| f.path.starts_with("Jade Launcher.app/")));
+}
+
 #[test]
 fn a_look_goes_out_and_into_the_launchers_built_here() {
     let d = dir("design");
