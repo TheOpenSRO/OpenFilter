@@ -214,6 +214,48 @@ function change(path, body, said) {
     .catch((e) => { if (e.message !== 'signed out') toast(e.message, true); });
 }
 
+// The settings that tell the game which server to connect to.
+function serverLines(name, address, port) {
+  const text = (s) => "'" + s.replace(/'/g, "''") + "'";
+  return 'servers:\n  ' + text(name) + ':\n    type: truesro\n    gateway: { address: ' + text(address) + ', port: ' + port + ' }\n';
+}
+
+function serverDialog(r) {
+  ask({
+    title: 'The address players connect to',
+    text: 'It goes into setting/config.yaml, which every player gets with the release. The login screen then shows your server by its name.',
+    ok: 'Add it to the release',
+    fields: [
+      { name: 'name', label: 'Name on the login screen', value: r.name, max: 40, required: true },
+      { name: 'address', label: 'Address of the game server', placeholder: 'play.example.org', required: true, hint: 'How players reach this filter from outside, without the port.' },
+      { name: 'port', label: 'Port', value: '15779', required: true },
+    ],
+    run: async (v) => {
+      const address = v.address.trim();
+      const port = Number(v.port);
+      if (!/^([A-Za-z0-9.-]+|[0-9A-Fa-f:.]+)$/.test(address)) throw new Error('This is no address: a name such as play.example.org, or an IP address.');
+      if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('The port is a number from 1 to 65535.');
+      send('all', [['setting/config.yaml', new File([serverLines(v.name.trim(), address, port)], 'config.yaml')]]);
+    },
+  });
+}
+
+// What a game that comes from here alone would lack.
+function lacks(r) {
+  const has = (path) => r.groups.some((g) => g.files.some((f) => f.path.toLowerCase() === path));
+  const out = [];
+  if (!r.groups.some((g) => g.start)) return out;
+  if (!has('setting/config.yaml')) {
+    const p = el('p', 'The game doesn\u2019t know your server yet: there is no setting/config.yaml in the release. ', 'warn-text');
+    if (isAdmin()) p.appendChild(button('Set the address', () => serverDialog(r), 'small'));
+    out.push(p);
+  }
+  if (has('pk2/media.pk2') && !has('pk2/sro_client.exe')) {
+    out.push(el('p', 'The game takes its mouse pointers from sro_client.exe, which is not in the release. Add yours to the folder pk2.', 'dim'));
+  }
+  return out;
+}
+
 function releaseGroup(r, g) {
   const box = el('div', null, 'block release-group');
   const head = el('div', null, 'block-head');
@@ -324,6 +366,7 @@ pages.releases = async function releases() {
   }
   if (r.task) box.appendChild(el('p', 'Taking in files from the server\u2019s folder, ' + num(r.task.done) + ' of ' + num(r.task.of) + ' done: ' + r.task.what, 'warn-text'));
   if (r.incoming_error) box.appendChild(el('p', r.incoming_error, 'bad'));
+  if (!r.task && !sending.running) lacks(r).forEach((p) => box.appendChild(p));
   // What another browser left half sent keeps a release from going out.
   if (!sending.running) {
     r.uploads.forEach((u) => {

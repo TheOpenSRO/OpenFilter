@@ -54,6 +54,18 @@ The web panel is built into the executable.
 limits, [enable PROXY protocol](docs/TRUESRO_INTEGRATION.md#1-read-proxy-protocol-v2-on-the-gateway--built-truesro-round-901)
 on both sides together. Enabling it on only one side blocks logins.
 
+## Check a download
+
+Every release from v0.5.0 on has `SHA3-384SUMS`, the hash of each package, and
+`SHA3-384SUMS.asc`, its signature with the TrueSRO key
+(`EBE6 DBA1 9FFA 2E65 DFCA BEE6 8137 272D 52E3 BB04`), which is in `keys/`:
+
+```sh
+gpg --import keys/truesro.asc
+gpg --verify SHA3-384SUMS.asc SHA3-384SUMS
+openssl dgst -sha3-384 openfilter-v0.5.0-linux-x64.zip      # has to be the hash in SHA3-384SUMS
+```
+
 ## Build and extend
 
 To build from source with Rust installed through `rustup`, run these commands

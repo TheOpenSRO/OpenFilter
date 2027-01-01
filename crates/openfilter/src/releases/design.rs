@@ -60,6 +60,8 @@ pub struct DesignView {
     pub authorities: bool,
     /// Whether launchers have a certificate to show.
     pub certificate: bool,
+    /// What the operator's own icon is known by; nothing for the launcher's own.
+    pub icon: Option<Hash>,
     /// The launcher's programs, by system.
     pub programs: BTreeMap<String, Program>,
     /// The version of the programs, when they were fetched and not added by hand.
@@ -236,6 +238,31 @@ impl Releases {
         )
     }
 
+    fn own_icon(&self) -> Option<Vec<u8>> {
+        std::fs::read(self.dir.join("icon.png")).ok()
+    }
+
+    /// The icon of launchers built from now on (PNG).
+    pub fn icon(&self) -> Vec<u8> {
+        self.own_icon()
+            .unwrap_or_else(|| openlauncher_engine::icon::OWN.to_vec())
+    }
+
+    /// Takes a picture as the icon of launchers built from now on; nothing
+    /// for the launcher's own again.
+    pub fn set_icon(&self, data: &[u8]) -> Result<(), Refused> {
+        let path = self.dir.join("icon.png");
+        if data.is_empty() {
+            return match std::fs::remove_file(path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(text(e)),
+                _ => Ok(()),
+            };
+        }
+        let icon = openlauncher_import::icon(data)
+            .map_err(|_| "this is no picture that can be an icon: PNG, JPEG, WebP and BMP can")?;
+        write_whole(&path, &icon, false)
+    }
+
     fn keep(&self, look: &Look) -> Result<(), Refused> {
         for data in look.assets.values() {
             self.keep_asset(data)?;
@@ -299,6 +326,7 @@ impl Releases {
             addresses: launcher.addresses,
             authorities: !launcher.authorities.is_empty(),
             certificate: !launcher.certificate.is_empty(),
+            icon: self.own_icon().map(|i| Hash::of(&i)),
             programs: of("programs"),
             built: of("launchers"),
             programs_version: self.programs_version(),
@@ -440,6 +468,7 @@ impl Releases {
             },
             design,
             assets,
+            icon: self.own_icon(),
         };
         let dir = self.dir.join("launchers");
         std::fs::create_dir_all(&dir).map_err(text)?;

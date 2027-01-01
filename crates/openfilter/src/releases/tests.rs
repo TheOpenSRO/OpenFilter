@@ -69,6 +69,7 @@ fn play(d: &Dir, r: &Releases) -> u64 {
         allow_unsigned: false,
         system: LINUX.into(),
         parallel: 2,
+        patience: std::time::Duration::ZERO,
     };
     let source = Folder(d.0.join("releases/host"));
     let mut install = Install::open(d.0.join("game")).unwrap();
@@ -192,6 +193,30 @@ fn what_is_prepared_can_be_changed_and_taken_back() {
     assert_eq!(r.publish(Some("2.6.0"), None).unwrap(), "2.6.0");
 }
 
+/// Building the launcher adds it for macOS too; a server without a game for
+/// macOS has nothing to choose there and still has to get its release out.
+#[test]
+fn a_system_with_only_the_launcher_holds_nothing_back() {
+    const MAC: &str = "macos-universal";
+    let d = dir("only-launcher");
+    let r = open(&d, "");
+    r.settings(Some("Test"), None).unwrap();
+    r.set_key(SECRET, WORD, true).unwrap();
+    let path = "My Launcher.app/Contents/Info.plist";
+    upload(&r, MAC, path, b"launcher");
+    r.set_kind(MAC, path, Kind::Launcher).unwrap();
+    assert!(r.publish(None, None).unwrap_err().contains("no system"));
+    upload(&r, LINUX, "TrueSRO.x86_64", b"game");
+    r.publish(None, None).unwrap();
+    assert!(play(&d, &r) > 0);
+    // A game for macOS that came later needs its program as ever.
+    upload(&r, MAC, "pack.pk3", b"pack");
+    assert!(r
+        .publish(None, None)
+        .unwrap_err()
+        .contains("choose the program"));
+}
+
 #[test]
 fn a_folder_on_this_machine_is_taken_in() {
     let d = dir("incoming");
@@ -295,6 +320,7 @@ fn notices_go_out_without_a_release() {
         allow_unsigned: true,
         system: LINUX.into(),
         parallel: 1,
+        patience: std::time::Duration::ZERO,
     };
     let news =
         openlauncher_engine::install::news(&Folder(d.0.join("releases/host")), &settings).unwrap();
@@ -377,6 +403,7 @@ fn a_launcher_for_macos_is_a_signed_folder() {
         [
             "Info.plist",
             "MacOS/launcher",
+            "Resources/icon.icns",
             "_CodeSignature/CodeResources"
         ]
         .map(named)
@@ -391,7 +418,7 @@ fn a_launcher_for_macos_is_a_signed_folder() {
     let (name, data) = r.built(mac).unwrap();
     assert_eq!(name, "Jade  Road Launcher.zip");
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(data)).unwrap();
-    assert_eq!(zip.len(), 3);
+    assert_eq!(zip.len(), 4);
     let path = d.0.join("launcher");
     let mut inside = zip.by_name(&named("MacOS/launcher")).unwrap();
     assert_eq!(inside.unix_mode().unwrap() & 0o777, 0o755);
@@ -402,7 +429,7 @@ fn a_launcher_for_macos_is_a_signed_folder() {
     // Under a new name the old one goes as a whole.
     r.settings(Some("Jade"), None).unwrap();
     r.build().unwrap();
-    assert!(group().files.len() == 3);
+    assert!(group().files.len() == 4);
     assert!(group()
         .files
         .iter()
@@ -553,6 +580,30 @@ fn a_look_goes_out_and_into_the_launchers_built_here() {
             .collect::<HashSet<_>>()
             .len()
     );
+
+    // An icon of the operator's own goes with it, until the usual one is back.
+    assert_eq!((bundle.icon, r.design(None).unwrap().icon), (None, None));
+    let own = openlauncher_import::own_pictures();
+    let jpeg = own
+        .look(
+            &openlauncher_format::classic::Places::usual(),
+            &openlauncher_format::classic::Links::default(),
+        )
+        .assets
+        .into_values()
+        .find(|d| d.starts_with(b"\xff\xd8"))
+        .unwrap();
+    assert!(r.set_icon(b"no picture").is_err());
+    r.set_icon(&jpeg).unwrap();
+    assert!(r.icon().starts_with(b"\x89PNG"));
+    assert_eq!(r.design(None).unwrap().icon, Some(Hash::of(&r.icon())));
+    r.build().unwrap();
+    std::fs::write(&path, r.built(LINUX).unwrap().1).unwrap();
+    let bundle = openlauncher_engine::bundle::Bundle::read(&path).unwrap();
+    assert_eq!(bundle.unwrap().icon, Some(r.icon()));
+    r.set_icon(b"").unwrap();
+    r.set_icon(b"").unwrap();
+    assert_eq!(r.icon(), openlauncher_engine::icon::OWN);
 
     // It is in the release, as the launcher, and under a new name only once.
     r.settings(Some("Jade"), None).unwrap();

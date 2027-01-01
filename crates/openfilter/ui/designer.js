@@ -23,7 +23,7 @@ const designer = {
   name: '',
 };
 
-const LAUNCHER_LANGUAGES = [['en', 'English'], ['de', 'Deutsch'], ['es', 'Espa\u00f1ol'], ['ko', '\ud55c\uad6d\uc5b4'], ['tr', 'T\u00fcrk\u00e7e']];
+const LAUNCHER_LANGUAGES = [['en', 'English'], ['de', 'Deutsch'], ['es', 'Espa\u00f1ol'], ['ar', '\u0627\u0644\u0639\u0631\u0628\u064a\u0629'], ['ko', '\ud55c\uad6d\uc5b4'], ['tr', 'T\u00fcrk\u00e7e']];
 const WHENS = [['always', 'Always'], ['ready', 'When the game can be started'], ['working', 'During an update'], ['failed', 'After an error']];
 const PANELS = [['', 'None'], ['options', 'Options'], ['languages', 'Languages']];
 const KINDS = {
@@ -1047,6 +1047,32 @@ function startWindowBlock() {
 
 // ------------------------------------------------------- the launchers
 
+// The icon as players see it; loaded anew when it has changed.
+function iconPicture(l) {
+  const img = el('img', null, 'd-icon');
+  img.alt = l.icon ? 'Your icon' : 'OpenLauncher\u2019s icon';
+  const key = l.icon || 'usual';
+  if (designer.icon && designer.icon.key === key) {
+    img.src = designer.icon.url;
+    return img;
+  }
+  fetch(API + '/releases/launcher/icon', { headers: { Authorization: 'Bearer ' + token } }).then((r) => (r.ok ? r.blob() : null)).then((data) => {
+    if (!data) return;
+    designer.icon = { key: key, url: URL.createObjectURL(data) };
+    img.src = designer.icon.url;
+  }).catch(() => {});
+  return img;
+}
+
+// Without a file it is OpenLauncher's own again.
+async function sendIcon(file) {
+  const response = await fetch(API + '/releases/launcher/icon', { method: 'PUT', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/octet-stream' }, body: file || '' });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error((data && data.error) || 'HTTP ' + response.status);
+  await reloadLook();
+  toast('Build the launcher to give it this icon.');
+}
+
 function launcherBlock() {
   const l = designer.look;
   const box = el('div', null, 'block');
@@ -1055,11 +1081,15 @@ function launcherBlock() {
   box.appendChild(head);
   box.appendChild(el('p', 'One file to give to players. It knows where your releases are, which key they are signed with and how it looks, and it installs the whole game. It also goes into the next release, so launchers keep themselves up to date.', 'dim'));
   const rows = [
+    { what: 'Icon', now: iconPicture(l), act: 'Change', run: () => chooseFile(PICTURE_TYPES, sendIcon), back: l.icon && (() => sendIcon().catch((e) => toast(e.message, true))) },
     { what: 'Where it finds releases', now: l.addresses.join(', ') || 'not set', act: 'Change', run: addressDialog },
     { what: 'Certificates', now: [l.authorities ? 'trusts your own authority' : 'trusts the usual authorities', l.certificate ? 'shows a certificate of its own' : ''].filter(Boolean).join(', '), act: 'Change', run: certificateDialog },
   ];
   box.appendChild(grid('', [{ label: 'Setting', show: (x) => x.what }, { label: 'Now', show: (x) => x.now, cls: 'wrap' }], rows, {
-    acts: isAdmin() ? (x, td) => td.appendChild(button(x.act, x.run, 'small')) : null,
+    acts: isAdmin() ? (x, td) => {
+      td.appendChild(button(x.act, x.run, 'small'));
+      if (x.back) td.appendChild(button('Use the usual one', x.back, 'small'));
+    } : null,
   }));
   const systems = ['windows-x86_64', 'linux-x86_64', 'macos-universal'];
   box.appendChild(grid('', [

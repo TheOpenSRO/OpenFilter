@@ -489,6 +489,32 @@ pub(super) async fn asset(
     }
 }
 
+/// The icon launchers get.
+pub(super) async fn icon(State(admin): State<Arc<Admin>>) -> Response {
+    let Some(r) = admin.releases.clone() else {
+        return error(StatusCode::NOT_FOUND, "no such file");
+    };
+    flat(
+        off(move || Ok(r.icon()))
+            .await
+            .map(|bytes| ([(CONTENT_TYPE, "image/png")], bytes).into_response()),
+    )
+}
+
+pub(super) async fn set_icon(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    body: Body,
+) -> Response {
+    let go = async {
+        let r = of(&admin, &identity)?;
+        let bytes = file(body, CHUNK).await?;
+        off(move || r.set_icon(&bytes)).await?;
+        Ok(done())
+    };
+    flat(go.await)
+}
+
 pub(super) async fn set_start_window(
     State(admin): State<Arc<Admin>>,
     Extension(identity): Extension<Identity>,

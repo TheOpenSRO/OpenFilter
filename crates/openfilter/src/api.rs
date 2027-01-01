@@ -351,6 +351,10 @@ impl Admin {
                 axum::routing::put(releases_api::set_launcher),
             )
             .route("/releases/launcher/build", post(releases_api::build))
+            .route(
+                "/releases/launcher/icon",
+                get(releases_api::icon).put(releases_api::set_icon),
+            )
             .route("/releases/launcher/{system}", get(releases_api::built))
             .route("/releases/programs", post(releases_api::fetch_programs))
             .route(

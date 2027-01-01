@@ -104,12 +104,28 @@ async function main() {
     await dialog.getByLabel('Into the folder').fill(to);
     await dialog.getByRole('button', { name: 'Upload' }).click();
   };
+  assert.equal(await main.getByText('know your server').count(), 0);
   await add(0, 'Data.pk2', '/pk2/');
   await main.locator('#release-all, #releases').getByText('pk2/Data.pk2').first().waitFor();
   await add(1, 'Game.exe', '');
   await main.getByText('The launcher starts Game.exe').waitFor();
   assert.deepEqual(Object.values(uploads).map((u) => [u.sent.group, u.sent.path, u.data.length]), [['all', 'pk2/Data.pk2', 2500], ['windows-x86_64', 'Game.exe', 1000]]);
+  // A game from here alone has to be told its server, and gets its settings.
+  await main.getByText('The game doesn\u2019t know your server yet').waitFor();
   if (shots) await page.screenshot({ path: shots + '/releases.png', fullPage: true });
+  await main.getByRole('button', { name: 'Set the address' }).click();
+  await dialog.getByLabel('Name on the login screen').fill("Jade's Road");
+  await dialog.getByLabel('Address of the game server').fill('http://play.example.org');
+  await dialog.getByRole('button', { name: 'Add it to the release' }).click();
+  await dialog.getByText('This is no address').waitFor();
+  await dialog.getByLabel('Address of the game server').fill('play.example.org');
+  if (shots) await page.screenshot({ path: shots + '/server.png' });
+  await dialog.getByRole('button', { name: 'Add it to the release' }).click();
+  await main.getByText('setting/config.yaml', { exact: true }).waitFor();
+  const written = Object.values(uploads).pop();
+  assert.deepEqual([written.sent.group, written.sent.path], ['all', 'setting/config.yaml']);
+  assert.equal(written.data, "servers:\n  'Jade''s Road':\n    type: truesro\n    gateway: { address: 'play.example.org', port: 15779 }\n");
+  assert.equal(await main.getByText('know your server').count(), 0);
 
   await publish.click();
   assert.equal(await dialog.getByLabel('Version').inputValue(), '1.0.0');

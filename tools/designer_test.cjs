@@ -38,14 +38,15 @@ function answer(method, url, body) {
   if (at === '/releases') return { releases: { name: 'Jade Road', version: null, next_version: '1.0.0' }, key };
   if (at === '/releases/design' && method === 'GET') return { look: JSON.parse(JSON.stringify(look)), start_window: startWindow };
   if (at === '/releases/design/files') return { hash: hash('b'), size: body.length, size_px: [1, 1] };
-  const binary = at.startsWith('/releases/programs/');
+  const binary = at.startsWith('/releases/programs/') || at === '/releases/launcher/icon';
   asked.push([method, at, binary || !body ? null : JSON.parse(body)]);
   const sent = asked[asked.length - 1][2];
   if (at === '/releases/design') { if (refuse) return null; look.design = sent; }
   if (at === '/releases/design/look') look.design = first();
+  if (at === '/releases/launcher/icon') look.icon = body && body.length ? 'ab'.repeat(32) : null;
   if (at === '/releases/launcher') Object.assign(look, { addresses: sent.addresses });
   if (at === '/releases/programs') { look.programs_version = '1.2.3'; return { version: '1.2.3' }; }
-  if (binary) look.programs[at.split('/')[3]] = { size: body.length, at: 1 };
+  if (at.startsWith('/releases/programs/')) look.programs[at.split('/')[3]] = { size: body.length, at: 1 };
   if (at === '/releases/launcher/build') { look.built = { 'linux-x86_64': { name: 'Jade Road Launcher', at: 2 } }; return { built: ['linux-x86_64'] }; }
   if (at === '/releases/start-window') startWindow = sent;
   return {};
@@ -64,7 +65,7 @@ async function open(browser) {
       const js = ['model', 'inspector-stats', 'inspector', 'app', 'releases', 'designer', 'map'].map((n) => fs.readFileSync('crates/openfilter/ui/' + n + '.js', 'utf8')).join('\n');
       return route.fulfill({ contentType: 'text/javascript', body: js });
     }
-    if (url.pathname.includes('/design/files/')) return route.fulfill({ contentType: 'image/png', body: PNG });
+    if (url.pathname.includes('/design/files/') || (url.pathname.endsWith('/launcher/icon') && request.method() === 'GET')) return route.fulfill({ contentType: 'image/png', body: PNG });
     const json = answer(request.method(), url, request.postDataBuffer());
     return json ? route.fulfill({ json }) : route.fulfill({ status: 400, json: { error: 'the design has no Exit button' } });
   });
@@ -159,7 +160,7 @@ async function main() {
   if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/designer.png', fullPage: true });
 
   // The launcher.
-  await main_.getByRole('button', { name: 'Change' }).first().click();
+  await main_.getByRole('row', { name: 'Where it finds releases' }).getByRole('button', { name: 'Change' }).click();
   await dialog.getByLabel('Addresses').fill('https://patch.example.org');
   await dialog.getByRole('button', { name: 'Save' }).click();
   await main_.getByText('https://patch.example.org').waitFor();
@@ -178,6 +179,16 @@ async function main() {
   const saved_ = page.waitForEvent('download');
   await dialog.getByRole('button', { name: 'Save the public key' }).click();
   assert.equal((await saved_).suggestedFilename(), 'signing-key.asc');
+  // The icon: a picture of one's own, and the usual one again.
+  const icon = page.waitForEvent('filechooser');
+  await main_.getByAltText('OpenLauncher\u2019s icon').waitFor();
+  await main_.getByRole('row', { name: 'Icon' }).getByRole('button', { name: 'Change' }).click();
+  await (await icon).setFiles({ name: 'i.png', mimeType: 'image/png', buffer: PNG });
+  await main_.getByAltText('Your icon').waitFor();
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/icon.png', fullPage: true });
+  await main_.getByRole('button', { name: 'Use the usual one' }).click();
+  await main_.getByAltText('OpenLauncher\u2019s icon').waitFor();
+
   const program = page.waitForEvent('filechooser');
   await main_.getByRole('button', { name: 'Add the program' }).nth(1).click();
   await (await program).setFiles({ name: 'openlauncher', mimeType: 'application/octet-stream', buffer: Buffer.from('program') });

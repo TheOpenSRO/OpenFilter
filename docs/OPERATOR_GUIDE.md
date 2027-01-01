@@ -497,7 +497,12 @@ configuration and restart the filter.
    `releases/incoming/<group>` on the machine and press **Take files from the
    server's folder**. The first program of a system is taken for the game;
    **Change** picks another.
-4. **Publish**. The version is yours to write, or its last number counts up by
+   Add the `sro_client.exe` of your client to `pk2` as well: the game takes its
+   mouse pointers from it.
+4. Tell the game its server. Without `setting/config.yaml` in the release it
+   asks players for an address. **Set the address** writes that file for you;
+   it is offered as long as the release has none.
+5. **Publish**. The version is yours to write, or its last number counts up by
    itself. Players get it the next time they open the launcher.
 
 For the next release add only what is new or changed. A file with the same
@@ -540,11 +545,13 @@ with the next release.
 To give players a launcher, on the same page:
 
 1. Set where it finds releases: the address players reach `[releases]` under,
-   such as `https://patch.example.org`. More lines are mirrors.
+   such as `https://patch.example.org`. More lines are mirrors. *Icon* takes a
+   picture of yours, best a square one with 512 pixels each way.
 2. **Get OpenLauncher's programs**. They come from its releases, and nothing is
    taken whose signature is not right. You can also add programs of your own.
 3. **Build the launcher**, then download it. That one file is all a player
-   needs. Build it again after changing the address, a certificate or the key:
+   needs. Build it again after changing the address, the icon, a certificate or the
+   key:
    the next release brings the new one to players.
 
 The launcher in a TrueSRO download can do the same without being built: *Use the

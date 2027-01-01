@@ -876,6 +876,11 @@ impl Releases {
             let Some(group) = work.groups.get(system).filter(|g| !g.files.is_empty()) else {
                 continue;
             };
+            // Building the launcher puts it into every system, also one the game
+            // does not exist for. That is no reason to hold back the others.
+            if group.start.is_empty() && group.files.values().all(|f| f.kind == Kind::Launcher) {
+                continue;
+            }
             if group.start.is_empty() {
                 return Err(format!("{system}: choose the program that starts the game"));
             }

@@ -87,7 +87,7 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | POST | `/releases/undo` | admin | back to what players have |
 | POST | `/releases/publish` | admin | `version` (omit to count up), `passphrase` unless it is kept |
 | PUT, DELETE | `/releases/key` | admin | `private`, `passphrase`, `remember`; never given back |
-| GET | `/releases/design` | read | `look`: the launcher's `design` (OpenLauncher's `docs/DESIGN.md`), `addresses`, `programs`, `built`; `start_window`: `size`, `seconds`, `pictures` |
+| GET | `/releases/design` | read | `look`: the launcher's `design` (OpenLauncher's `docs/DESIGN.md`), `addresses`, `icon` (its hash, null for OpenLauncher's own), `programs`, `built`; `start_window`: `size`, `seconds`, `pictures` |
 | PUT | `/releases/design` | admin | the whole design; refused when a launcher could not draw it |
 | POST | `/releases/design/look` | admin | begin again: `from` is `own` or `client` (the `Media.pk2` in the release), and `home`, `guide`, `movie` for its links |
 | POST | `/releases/design/files` | admin | a picture or font, as it is; gives `hash`, `size` and, for a picture, `size_px` |
@@ -96,6 +96,8 @@ No route sets CORS headers, so a page from another origin cannot read answers.
 | POST | `/releases/programs` | admin | fetches OpenLauncher's newest programs from `programs_url` and checks their signed list; gives `version` |
 | PUT | `/releases/programs/{system}` | admin | a system's program of your own, as it is |
 | PUT | `/releases/launcher` | admin | `addresses`, `authorities`, `certificate`, `key` (never given back); what is left out stays |
+| GET | `/releases/launcher/icon` | read | the icon launchers get (PNG) |
+| PUT | `/releases/launcher/icon` | admin | a picture, as it is; an empty body brings OpenLauncher's own icon back |
 | POST | `/releases/launcher/build` | admin | builds the launcher for every system with a program and puts it into the next release; gives `built` |
 | GET | `/releases/launcher/{system}` | admin | the launcher built last |
 | GET | `/releases/notices` | read | the launcher's notices |

@@ -64,7 +64,9 @@ jobs:
           cd "target/dist/$VERSION"
           sha256sum -c SHA256SUMS
           for file in *.zip; do python3 -m zipfile -t "$file"; done
-      - name: Upload draft, verify digests and publish
+      # Left as a draft: tools/sign_release.sh signs and publishes it, where the
+      # private key is. Nobody who can change a release here can sign one.
+      - name: Upload draft and verify digests
         uses: actions/github-script@v8
         with:
           script: |
@@ -89,5 +91,4 @@ jobs:
               const hash = crypto.createHash('sha256').update(data).digest('hex')
               if (saved.digest !== 'sha256:' + hash || saved.state !== 'uploaded') throw Error(name + ' failed verification')
             }
-            const {data: release} = await api.updateRelease({...repo, release_id: draft.id, draft: false})
-            core.info(release.html_url)
+            core.info('The draft is ready to be signed: ' + draft.html_url)

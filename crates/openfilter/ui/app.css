@@ -455,6 +455,7 @@ progress { width: 100%; height: 0.55rem; accent-color: var(--mark); }
 .d-layer .link { flex: 1; text-align: left; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .d-layer.on { background: var(--rule-soft); font-weight: 600; }
 .d-layer.away .link { color: var(--dim); }
+.d-icon { display: block; width: 3rem; height: 3rem; object-fit: contain; }
 .d-start { display: flex; flex-wrap: wrap; gap: 0.8rem; }
 .d-start-one { display: grid; gap: 0.3rem; justify-items: start; }
 .d-start-one img { width: 14rem; object-fit: cover; background: #0c0b09; }
