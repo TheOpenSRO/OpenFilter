@@ -511,8 +511,11 @@ Files below `setting/` are put there once and then left to the player, but for
 `config.yaml`, `start_window/` and `bot/`, which stay as the server has them.
 Whoever is up to date downloads only the pieces that changed.
 
-The folder of a TrueSRO download can be handed in as it is. The plain launcher
-in it is left out: yours takes its place.
+The folder of a TrueSRO download can be handed in as it is, its launcher
+included. **A launcher** is recognised whatever it is called, and shown as *the
+launcher itself*: players' launchers replace themselves with it. A release has
+one launcher for each system. If you built one, the plain one of the download is
+left out, and the page says so.
 
 **The bot, plugins and settings** are files like any other:
 

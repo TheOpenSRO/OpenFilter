@@ -84,6 +84,8 @@ struct Work {
     start_window: Option<start_window::StartWindow>,
     notices: Vec<NewsItem>,
     notices_at: Option<u64>,
+    /// The design has been given one bar in place of the usual two.
+    one_bar: bool,
 }
 
 /// The signing key, in `<dir>/key.json`.
@@ -296,14 +298,18 @@ fn usual_kind(path: &str) -> Kind {
     }
 }
 
-/// The launcher that comes with TrueSRO. It knows no server and updates
-/// nothing, so the server's own takes its place.
+/// The launcher that comes with TrueSRO, by its name.
 fn is_the_games_launcher(path: &str) -> bool {
     let path = path.strip_prefix("Launcher/").unwrap_or(path);
     ["TrueSRO Launcher", "OpenSRO Launcher"].iter().any(|name| {
         path.strip_prefix(name)
             .is_some_and(|rest| matches!(rest, "" | ".exe") || rest.starts_with(".app/"))
     })
+}
+
+/// The launcher a file belongs to: itself, or the app it is in.
+fn launcher_of(path: &str) -> &str {
+    path.find(".app/").map_or(path, |at| &path[..at + 4])
 }
 
 fn known(group: &str) -> Result<(), Refused> {
@@ -361,6 +367,14 @@ impl Releases {
             },
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
+        let mut work: Work = work;
+        // Once: whoever gives the launcher two bars after this keeps them.
+        if !work.one_bar {
+            work.one_bar = true;
+            if let Some(d) = &mut work.design {
+                openlauncher_format::classic::one_bar(d);
+            }
+        }
         Ok(Self {
             store: Store::new(dir.join("host")),
             dir,
@@ -692,8 +706,24 @@ impl Releases {
     /// Cuts a file up and puts it into the next release.
     fn take(&self, group: &str, path: &str, kind: Kind, from: &Path) -> Result<(), Refused> {
         self.may_add(group, path)?;
-        if kind != Kind::Launcher && is_the_games_launcher(path) {
-            return Ok(());
+        let launcher = kind == Kind::Launcher
+            || is_the_games_launcher(path)
+            || design::holds_a_launcher(group, path, from);
+        if launcher && kind != Kind::Launcher {
+            if group == SHARED {
+                return Err("a launcher is for one system: add it there".into());
+            }
+            let work = lock(&self.work);
+            let other = work.groups.get(group).and_then(|g| {
+                let mut all = g.files.iter().filter(|(_, f)| f.kind == Kind::Launcher);
+                all.find(|(p, _)| launcher_of(p) != launcher_of(path))
+            });
+            if let Some((other, _)) = other {
+                return Err(format!(
+                    "left out, because the release has a launcher already: {}. Remove that one to use this",
+                    launcher_of(other)
+                ));
+            }
         }
         let _store = lock(&self.store_lock);
         let input = Input {
@@ -709,16 +739,32 @@ impl Releases {
                 // A new version of a file is treated as the old one was.
                 file.kind = old.kind;
             }
+            if launcher {
+                file.kind = Kind::Launcher;
+            }
             // The first program of a system is most likely the game.
             if g.start.is_empty()
                 && group != SHARED
-                && kind != Kind::Launcher
+                && !launcher
                 && looks_like_the_game(group, path)
             {
                 g.start = path.into();
             }
-            file.exec = is_program(group, path, &g.start);
+            file.exec =
+                is_program(group, path, &g.start) || launcher && design::is_the_program(path);
             g.files.insert(path.into(), file);
+            // An app is one launcher with all its files, whichever came first.
+            let app = launcher_of(path);
+            if path.contains(".app/") {
+                let mut all: Vec<_> = g
+                    .files
+                    .iter_mut()
+                    .filter(|(p, _)| launcher_of(p) == app)
+                    .collect();
+                if all.iter().any(|(_, f)| f.kind == Kind::Launcher) {
+                    all.iter_mut().for_each(|(_, f)| f.kind = Kind::Launcher);
+                }
+            }
             Ok(())
         })
     }
@@ -766,7 +812,10 @@ impl Releases {
                     });
                 if let Err(e) = result {
                     *lock(&this.incoming_error) = Some(format!("{path}: {e}"));
-                    break;
+                    // A launcher that is not wanted keeps nothing else out.
+                    if !is_the_games_launcher(path) {
+                        break;
+                    }
                 }
             }
             *lock(&this.task) = None;

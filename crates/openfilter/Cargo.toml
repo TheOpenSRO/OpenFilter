@@ -27,9 +27,9 @@ base64 = "0.22"
 futures-util = "0.3"
 getrandom = "0.4"
 # The launcher's format and patch engine.
-openlauncher-engine = { git = "https://github.com/TrueSRO/OpenLauncher", tag = "v0.5.0", default-features = false }
-openlauncher-import = { git = "https://github.com/TrueSRO/OpenLauncher", tag = "v0.5.0" }
-openlauncher-format = { git = "https://github.com/TrueSRO/OpenLauncher", tag = "v0.5.0" }
+openlauncher-engine = { git = "https://github.com/TrueSRO/OpenLauncher", tag = "v0.5.1", default-features = false }
+openlauncher-import = { git = "https://github.com/TrueSRO/OpenLauncher", tag = "v0.5.1" }
+openlauncher-format = { git = "https://github.com/TrueSRO/OpenLauncher", tag = "v0.5.1" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 sha2 = "0.11"
 tokio-util = { version = "0.7", features = ["io"] }
@@ -49,7 +49,7 @@ tower = { version = "0.5", features = ["util"] }
 # With downloading, to test the host as a launcher meets it. It brings aws-lc,
 # which the cross toolchain cannot build; the filter itself is without it.
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dev-dependencies]
-openlauncher-engine = { git = "https://github.com/TrueSRO/OpenLauncher", tag = "v0.5.0" }
+openlauncher-engine = { git = "https://github.com/TrueSRO/OpenLauncher", tag = "v0.5.1" }
 
 [lints]
 workspace = true

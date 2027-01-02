@@ -1812,7 +1812,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "openfilter"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "axum",
  "axum-server",
@@ -1845,7 +1845,7 @@ dependencies = [
 
 [[package]]
 name = "openfilter-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "openfilter-wire",
  "serde",
@@ -1854,7 +1854,7 @@ dependencies = [
 
 [[package]]
 name = "openfilter-proxy"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "openfilter-core",
  "openfilter-wire",
@@ -1867,12 +1867,12 @@ dependencies = [
 
 [[package]]
 name = "openfilter-wire"
-version = "0.5.0"
+version = "0.5.1"
 
 [[package]]
 name = "openlauncher-engine"
-version = "0.5.0"
-source = "git+https://github.com/TrueSRO/OpenLauncher?tag=v0.5.0#07f7d4c624989d2f11c5148e20d365b7873c586f"
+version = "0.5.1"
+source = "git+https://github.com/TrueSRO/OpenLauncher?tag=v0.5.1#1c738c7558f91f01bf697718b67d9f61637dc598"
 dependencies = [
  "fastcdc",
  "fs4",
@@ -1890,8 +1890,8 @@ dependencies = [
 
 [[package]]
 name = "openlauncher-format"
-version = "0.5.0"
-source = "git+https://github.com/TrueSRO/OpenLauncher?tag=v0.5.0#07f7d4c624989d2f11c5148e20d365b7873c586f"
+version = "0.5.1"
+source = "git+https://github.com/TrueSRO/OpenLauncher?tag=v0.5.1#1c738c7558f91f01bf697718b67d9f61637dc598"
 dependencies = [
  "serde",
  "serde_json",
@@ -1900,8 +1900,8 @@ dependencies = [
 
 [[package]]
 name = "openlauncher-import"
-version = "0.5.0"
-source = "git+https://github.com/TrueSRO/OpenLauncher?tag=v0.5.0#07f7d4c624989d2f11c5148e20d365b7873c586f"
+version = "0.5.1"
+source = "git+https://github.com/TrueSRO/OpenLauncher?tag=v0.5.1#1c738c7558f91f01bf697718b67d9f61637dc598"
 dependencies = [
  "image",
  "openlauncher-format",
@@ -1991,7 +1991,7 @@ dependencies = [
  "aes-gcm",
  "aes-kw",
  "argon2",
- "base64 0.23.1",
+ "base64 0.22.1",
  "bitfields",
  "block-padding",
  "blowfish",

@@ -108,11 +108,27 @@ fn is_launcher(system: &str, data: &[u8]) -> bool {
     starts.iter().any(|s| data.starts_with(s)) && data.windows(MARK.len()).any(|w| w == MARK)
 }
 
+/// Whether the file `from`, to be called `path`, is OpenLauncher, under any name.
+pub(super) fn holds_a_launcher(group: &str, path: &str, from: &Path) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let may_be = match group {
+        "windows-x86_64" => name.to_lowercase().ends_with(".exe"),
+        "linux-x86_64" => !name.contains('.') || name.ends_with(".x86_64"),
+        MAC => path.contains(".app/Contents/MacOS/"),
+        _ => false,
+    };
+    let small = || std::fs::metadata(from).is_ok_and(|m| m.len() <= MAX_LAUNCHER);
+    may_be && small() && std::fs::read(from).is_ok_and(|data| is_launcher(group, &data))
+}
+
+/// No launcher is larger, with all its pictures.
+const MAX_LAUNCHER: u64 = 128 << 20;
+
 /// The system whose launchers are folders.
 const MAC: &str = "macos-universal";
 
 /// Of a launcher's files, the one that is run.
-fn is_the_program(path: &str) -> bool {
+pub(super) fn is_the_program(path: &str) -> bool {
     !path.contains(".app/") || path.contains(".app/Contents/MacOS/")
 }
 

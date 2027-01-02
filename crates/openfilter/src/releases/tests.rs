@@ -689,10 +689,13 @@ fn the_games_own_folder_can_be_handed_in() {
     upload(&r, SHARED, "setting/bot/profile.toml", b"[loot]\n");
     upload(&r, SHARED, "setting/video.txt", b"1");
     let groups = r.view().groups;
-    for g in &groups {
-        assert!(g.files.iter().all(|f| !f.path.contains("Launcher")));
+    for g in groups.iter().filter(|g| g.group != SHARED) {
+        let launchers = g.files.iter().filter(|f| f.path.contains("Launcher"));
         assert!(
-            g.group == SHARED || g.start.contains("TrueSRO"),
+            launchers.clone().count() == 1 && launchers.clone().all(|f| f.kind == Kind::Launcher)
+        );
+        assert!(
+            g.start.contains("TrueSRO") && !g.start.contains("Launcher"),
             "{}",
             g.start
         );
@@ -705,4 +708,99 @@ fn the_games_own_folder_can_be_handed_in() {
     assert_eq!(kind("plugins/hello.wasm"), Kind::Managed);
     assert_eq!(kind("setting/bot/profile.toml"), Kind::Managed);
     assert_eq!(kind("setting/video.txt"), Kind::Once);
+}
+
+/// A launcher is known by what it is, and a system has one.
+#[test]
+fn a_launcher_can_be_handed_in() {
+    let d = dir("handed");
+    let r = open(&d, "");
+    let windows = SYSTEMS[0];
+    let program = [b"MZ....".as_slice(), openlauncher_engine::bundle::MARK].concat();
+    let file = |path: &str| {
+        let all = r.view().groups.into_iter().flat_map(|g| g.files);
+        all.filter(|f| f.path == path).map(|f| f.kind).next()
+    };
+    upload(&r, windows, "Game.exe", b"MZ game");
+    upload(&r, windows, "Play.exe", &program);
+    assert_eq!(file("Play.exe"), Some(Kind::Launcher));
+    assert_eq!(file("Game.exe"), Some(Kind::Managed));
+    // A newer one takes its place; one with another name is refused, and that is said.
+    upload(
+        &r,
+        windows,
+        "Play.exe",
+        &[program.as_slice(), b"new"].concat(),
+    );
+    let from = d.0.join("plain");
+    std::fs::write(&from, &program).unwrap();
+    let give = |group: &str, path: &str| r.take(group, path, Kind::Managed, &from);
+    let why = give(windows, "TrueSRO Launcher.exe").unwrap_err();
+    assert!(why.contains("Play.exe"), "{why}");
+    assert!(give(SHARED, "TrueSRO Launcher.exe").is_err());
+    assert_eq!(file("TrueSRO Launcher.exe"), None);
+    // An app counts as one, whatever it is called and whichever file comes first.
+    let mac = [
+        b"\xca\xfe\xba\xbe".as_slice(),
+        openlauncher_engine::bundle::MARK,
+    ]
+    .concat();
+    upload(
+        &r,
+        "macos-universal",
+        "My.app/Contents/Info.plist",
+        b"plist",
+    );
+    upload(
+        &r,
+        "macos-universal",
+        "My.app/Contents/MacOS/launcher",
+        &mac,
+    );
+    upload(
+        &r,
+        "macos-universal",
+        "My.app/Contents/Resources/icon.icns",
+        b"icon",
+    );
+    for name in ["Info.plist", "MacOS/launcher", "Resources/icon.icns"] {
+        let path = format!("My.app/Contents/{name}");
+        assert_eq!(file(&path), Some(Kind::Launcher), "{path}");
+    }
+}
+
+/// A design from before gets one bar, once.
+#[test]
+fn the_usual_two_bars_become_one() {
+    let d = dir("bars");
+    let bars = |r: &Arc<Releases>| {
+        let design = lock(&r.work).design.clone().unwrap();
+        let is_bar = |e: &&openlauncher_format::design::Element| {
+            matches!(e.what, openlauncher_format::design::What::Progress { .. })
+        };
+        design.elements.iter().filter(is_bar).count()
+    };
+    let old: Design = serde_json::from_value(serde_json::json!({
+        "format": 1, "size": [758.0, 473.0], "pictures": {}, "fonts": {}, "elements": [
+            {"id": "progress all", "at": [7.0, 439.0, 742.0, 9.0], "when": "working", "type": "progress", "of": "all"},
+            {"id": "progress step", "at": [7.0, 457.0, 742.0, 9.0], "when": "working", "type": "progress", "of": "step"},
+        ]
+    }))
+    .unwrap();
+    let r = open(&d, "");
+    r.change(|w| {
+        (w.design, w.one_bar) = (Some(old.clone()), false);
+        Ok(())
+    })
+    .unwrap();
+    drop(r);
+    let r = open(&d, "");
+    assert_eq!(bars(&r), 1);
+    r.change(|w| {
+        w.design = Some(old);
+        Ok(())
+    })
+    .unwrap();
+    drop(r);
+    assert_eq!(bars(&open(&d, "")), 2, "an operator's own choice stays");
 }
