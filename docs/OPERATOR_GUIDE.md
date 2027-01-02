@@ -486,11 +486,15 @@ configuration and restart the filter.
 
 1. Give the server its name. Players read it in the launcher and at the bottom
    left of the login screen.
-2. Add a signing key. Make one with `gpg --quick-generate-key "My server
-   <mail@example.com>" ed25519 sign never` and write it out with `gpg --armor
-   --export-secret-keys`. Keep a copy somewhere safe: launchers take only
-   releases signed with a key they were built with. **Save the public key**
-   gives the half the launcher is built with.
+2. On **Releases**, choose **Generate a key** over HTTPS or localhost. Keep
+   ECC P-384 or select ECC P-256 or Ed25519. Enter the passphrase twice and
+   click **Generate and download**. Back up the encrypted private `.asc` file
+   and keep the passphrase separately. OpenFilter generates a fresh key in
+   memory for this download and leaves any installed key alone.
+   Choose **Add a key** to load this file or an existing armored OpenPGP
+   private key. By default you enter the passphrase each time you publish.
+   Only the **public** key belongs in launchers. Existing launchers trust the
+   key they were built with, so plan their update before replacing it.
 3. Add the files. Archives such as pk2 belong to **For every system**, programs
    to their own system. Buttons add files or a whole folder; both can also be
    dropped on a group. For very large files, put them into

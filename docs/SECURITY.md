@@ -43,7 +43,12 @@ the filter most worth attacking. This is what protects them, and what does not.
   by someone who can already write it. The edited file keeps the
   permissions the file had.
 
-- **Releases are signed, and the key does not come out again.** The launcher
+- **Generating a key is separate from installing one.** Only an administrator
+  can request a fresh signing key. The filter returns that new key once,
+  protected by the supplied passphrase, with caching disabled. It keeps no
+  copy. The generator cannot read an installed key. Use HTTPS or localhost
+  and store the download separately from its passphrase.
+- **The installed signing key stays on the filter.** The launcher
   installs programs on players' machines, so this is the most powerful thing
   the panel does. The private key lies in `releases/key.json`, readable by
   the filter's user only; the API answers with its public half and never logs

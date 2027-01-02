@@ -294,6 +294,81 @@ pub(super) async fn publish(
     flat(go.await)
 }
 
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Algorithm {
+    #[default]
+    P384,
+    P256,
+    Ed25519,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Generate {
+    #[serde(default)]
+    algorithm: Algorithm,
+    passphrase: String,
+}
+
+impl Generate {
+    fn download(self) -> Result<Response, Refused> {
+        use pgp::composed::{ArmorOptions, KeyType, SecretKeyParamsBuilder};
+        use pgp::crypto::ecc_curve::ECCCurve;
+        use pgp::types::KeyDetails;
+        if self.passphrase.trim().is_empty() || self.passphrase.len() > 1024 {
+            return Err("Choose a passphrase of up to 1024 bytes.".into());
+        }
+        let kind = match self.algorithm {
+            Algorithm::P384 => KeyType::ECDSA(ECCCurve::P384),
+            Algorithm::P256 => KeyType::ECDSA(ECCCurve::P256),
+            Algorithm::Ed25519 => KeyType::Ed25519Legacy,
+        };
+        let failed = "Could not generate a signing key.";
+        let key = SecretKeyParamsBuilder::default()
+            .key_type(kind)
+            .can_sign(true)
+            .can_certify(true)
+            .primary_user_id("OpenFilter release signing".into())
+            .passphrase(Some(self.passphrase))
+            .build()
+            .map_err(|_| failed)?
+            .generate(&mut rand::rng())
+            .map_err(|_| failed)?;
+        let private = key
+            .to_armored_string(ArmorOptions::default())
+            .map_err(|_| failed)?;
+        let fingerprint = key.primary_key.fingerprint().to_string().to_uppercase();
+        Ok(Json(json!({"private": private, "fingerprint": fingerprint})).into_response())
+    }
+}
+
+// This creates a fresh, passphrase-protected download. It has no access to
+// key.json. Installing or replacing a key still requires the separate PUT.
+pub(super) async fn generate_key(
+    State(admin): State<Arc<Admin>>,
+    Extension(identity): Extension<Identity>,
+    body: Body,
+) -> Response {
+    static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let go = async {
+        of(&admin, &identity)?;
+        let input: Generate = json(body).await?;
+        let permit = LIMIT.try_acquire().map_err(|_| {
+            error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Another key is being generated. Try again shortly.",
+            )
+        })?;
+        off(move || {
+            let _permit = permit;
+            input.download()
+        })
+        .await
+    };
+    flat(go.await)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NewKey {

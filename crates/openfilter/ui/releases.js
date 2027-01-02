@@ -179,11 +179,41 @@ function publishDialog(r, key) {
   });
 }
 
+function generateKeyDialog(hasKey) {
+  let boxes;
+  ask({
+    title: 'Generate a signing key',
+    text: 'OpenFilter creates a new OpenPGP key for this download only. Save the file and its passphrase separately.'
+      + (hasKey ? ' Your current key stays active. Changing it later requires new launchers.' : ' Choose Add a key to use the downloaded file.'),
+    ok: 'Generate and download',
+    fields: [
+      { name: 'algorithm', label: 'Key type', options: [['p384', 'ECC P-384 (default)'], ['p256', 'ECC P-256'], ['ed25519', 'Ed25519']] },
+      { name: 'word', label: 'New passphrase', type: 'password', required: true, hint: 'Choose a long, unique passphrase. You need it to use the key.' },
+      { name: 'again', label: 'Confirm passphrase', type: 'password', required: true },
+    ],
+    setup: (inputs) => {
+      boxes = inputs;
+      boxes.word.autocomplete = boxes.again.autocomplete = 'new-password';
+      $('ask').addEventListener('close', () => {
+        boxes.word.value = boxes.again.value = '';
+      }, { once: true });
+    },
+    run: async (v) => {
+      const passphrase = boxes.word.value;
+      if (!passphrase.trim()) throw new Error('Enter a passphrase.');
+      if (passphrase !== boxes.again.value) throw new Error('The passphrases do not match.');
+      const key = await api('/releases/key/generate', { method: 'POST', body: { algorithm: v.algorithm, passphrase } });
+      saveText('openfilter-private-' + key.fingerprint.slice(-16) + '.asc', key.private);
+      toast(hasKey ? 'Keep the download safe. Your active key is unchanged.' : 'Choose Add a key and select the downloaded .asc file to start signing.');
+    },
+  });
+}
+
 function keyDialog() {
   let boxes;
   ask({
     title: 'Signing key',
-    text: 'The private half of an OpenPGP key, as gpg --armor --export-secret-keys writes it. It is kept on the filter\u2019s machine and never shown again.'
+    text: 'Choose the private .asc file from Generate a key or export your own OpenPGP key in ASCII armor. It is kept on the filter\u2019s machine and never shown again.'
       + (location.protocol === 'https:' || /^(localhost|127\.|\[::1\])/.test(location.hostname) ? '' : ' This panel was opened without HTTPS: on a network you do not trust, others can read the key on its way.'),
     ok: 'Use this key',
     fields: [
@@ -391,6 +421,14 @@ pages.releases = async function releases() {
       if (x.key && key.public) td.appendChild(button('Save the public key', () => saveText('signing-key.asc', key.public), 'small'));
       if (!isAdmin()) return;
       td.appendChild(button(x.act, x.run, 'small'));
+      if (x.key) {
+        const make = button('Generate a key', () => generateKeyDialog(!!key.fingerprint), 'small');
+        td.appendChild(make);
+        if (!window.isSecureContext) {
+          make.disabled = true;
+          td.appendChild(el('span', 'Open the panel over HTTPS or on localhost to generate a key.', 'dim'));
+        }
+      }
       if (x.key && key.fingerprint) td.appendChild(button('Remove', () => confirmThen('Remove the signing key?', 'Nothing can be published until there is a key again. Launchers take only releases signed with a key they were built with, so keep a copy of this one.', 'Remove', () => api('/releases/key', { method: 'DELETE' })), 'small'));
     },
   }));

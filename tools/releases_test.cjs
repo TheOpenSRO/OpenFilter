@@ -30,6 +30,7 @@ function answer(method, url, body) {
   if (at === '/releases' && method === 'GET') return { releases, key };
   asked.push([method, at, at.startsWith('/releases/uploads/') ? null : body && JSON.parse(body)]);
   const sent = asked[asked.length - 1][2];
+  if (at === '/releases/key/generate') return { private: 'ENCRYPTED BACKUP', fingerprint: 'CDEF'.repeat(10) };
   if (at === '/releases/settings') Object.assign(releases, sent);
   if (at === '/releases/key' && method === 'PUT') { key.fingerprint = 'AB12'.repeat(10); key.public = 'PUBLIC'; key.remembers = sent.remember; }
   if (at === '/releases/uploads') { const id = 'u' + Object.keys(uploads).length; uploads[id] = { sent, data: '', polls: 0 }; return { id, part: PART }; }
@@ -89,6 +90,25 @@ async function main() {
   await dialog.getByLabel('Name').fill('Jade Road');
   await dialog.getByRole('button', { name: 'Save' }).click();
   await main.getByText('Add a signing key first.').waitFor();
+  await main.getByRole('button', { name: 'Generate a key' }).click();
+  assert.equal(await dialog.getByLabel('Key type').inputValue(), 'p384');
+  assert.deepEqual(await dialog.locator('select option').evaluateAll(options => options.map(o => o.value)), ['p384', 'p256', 'ed25519']);
+  await dialog.getByLabel('New passphrase').fill(WORD);
+  await dialog.getByLabel('Confirm passphrase').fill('mismatch');
+  const generate = dialog.getByRole('button', { name: 'Generate and download' });
+  await generate.click();
+  await dialog.getByText('The passphrases do not match.').waitFor();
+  assert(!asked.some(a => a[1].startsWith('/releases/key')));
+  await dialog.getByLabel('Confirm passphrase').fill(WORD);
+  const downloaded = page.waitForEvent('download');
+  await generate.click();
+  const file = await downloaded;
+  assert.equal(file.suggestedFilename(), 'openfilter-private-CDEFCDEFCDEFCDEF.asc');
+  assert.equal(fs.readFileSync(await file.path(), 'utf8'), 'ENCRYPTED BACKUP');
+  await dialog.waitFor({state: 'hidden'});
+  assert.deepEqual(asked.find(a => a[1] === '/releases/key/generate')[2], {algorithm: 'p384', passphrase: WORD});
+  assert(!asked.some(a => a[1] === '/releases/key'));
+  assert(await publish.isDisabled());
   await main.getByRole('button', { name: 'Add a key' }).click();
   await dialog.getByLabel('The key\u2019s file').setInputFiles(path.join(dir, 'key.asc'));
   await dialog.getByLabel('Its passphrase').fill(WORD);

@@ -335,6 +335,7 @@ impl Admin {
                     .delete(releases_api::cancel),
             )
             .route("/releases/publish", post(releases_api::publish))
+            .route("/releases/key/generate", post(releases_api::generate_key))
             .route(
                 "/releases/design",
                 get(releases_api::design).put(releases_api::set_design),
@@ -2719,6 +2720,79 @@ role = "site"
     }
 
     #[tokio::test]
+    async fn a_download_is_encrypted_and_never_replaces_the_installed_key() {
+        use openlauncher_engine::trust;
+        use pgp::{
+            composed::{Deserializable, SignedSecretKey},
+            types::KeyDetails,
+        };
+        let rig = rig_with("make-key", "[releases]\nserve = false\n");
+        let request = async |body: serde_json::Value| {
+            call(
+                &rig,
+                Call {
+                    method: Method::POST,
+                    path: "/api/v1/releases/key/generate",
+                    from: "127.0.0.1",
+                    token: Some(ADMIN),
+                    body: Some(&body.to_string()),
+                },
+            )
+            .await
+        };
+        let word = "  preserve the spaces  ";
+        for bad in [
+            json!({}),
+            json!({"passphrase":"   "}),
+            json!({"algorithm":"unsupported", "passphrase":word}),
+        ] {
+            let (status, _, answer) = request(bad).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+            assert!(!answer.to_string().contains(word));
+        }
+        let mut first = None;
+        for algorithm in ["p384", "p256", "ed25519"] {
+            let mut input = json!({"passphrase": word});
+            if algorithm != "p384" {
+                input["algorithm"] = json!(algorithm);
+            }
+            let (status, headers, answer) = request(input).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(headers[CACHE_CONTROL], "no-store");
+            assert!(!answer.to_string().contains(word));
+            let private = answer["private"].as_str().unwrap();
+            let (key, _) = SignedSecretKey::from_armor_single(private.as_bytes()).unwrap();
+            let alg = format!("{:?}", key.primary_key.public_params());
+            assert!(alg.to_ascii_lowercase().contains(algorithm));
+            let (public, fp) = trust::public_key(private).unwrap();
+            assert_eq!(answer["fingerprint"], fp);
+            assert!(trust::sign(b"test", private, "").is_err());
+            assert!(trust::sign(b"test", private, word.trim()).is_err());
+            let sig = trust::sign(b"test", private, word).unwrap();
+            assert_eq!(trust::verify(b"test", &sig, &[public]).unwrap(), fp);
+            let (_, _, view) = call(&rig, get_as("/api/v1/releases", READER)).await;
+            assert!(!view.to_string().contains("PRIVATE"));
+            assert_eq!(view["key"]["fingerprint"], json!(first));
+            if first.is_none() {
+                let data = json!({"private":private,"passphrase":word}).to_string();
+                let (status, _, _) = call(
+                    &rig,
+                    Call {
+                        method: Method::PUT,
+                        path: "/api/v1/releases/key",
+                        from: "127.0.0.1",
+                        token: Some(ADMIN),
+                        body: Some(&data),
+                    },
+                )
+                .await;
+                assert_eq!(status, StatusCode::OK);
+                first = Some(fp);
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn a_release_is_made_over_the_api() {
         const KEY: &str = include_str!("../testdata/launcher-test-key.asc");
         let off = rig("releases-off");
@@ -2747,6 +2821,7 @@ role = "site"
             (Method::POST, "/publish"),
             (Method::POST, "/uploads"),
             (Method::PUT, "/uploads/x?offset=0"),
+            (Method::POST, "/key/generate"),
             (Method::PUT, "/key"),
             (Method::DELETE, "/key"),
             (Method::PUT, "/notices"),

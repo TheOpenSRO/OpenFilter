@@ -26,6 +26,8 @@ axum-server = { version = "0.9", default-features = false, features = ["tls-rust
 base64 = "0.22"
 futures-util = "0.3"
 getrandom = "0.4"
+pgp = { version = "=0.23.1", default-features = false }
+rand = "0.10"
 # The launcher's format and patch engine.
 openlauncher-engine = { git = "https://github.com/TrueSRO/OpenLauncher", tag = "v0.5.1", default-features = false }
 openlauncher-import = { git = "https://github.com/TrueSRO/OpenLauncher", tag = "v0.5.1" }

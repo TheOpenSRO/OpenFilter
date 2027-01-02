@@ -2,6 +2,10 @@
 
 OpenFilter and TrueSRO (until 2026-12-31: OpenSRO) have independent version numbers. Each entry links to the changes, compatibility notes and downloads for that version.
 
+## [v0.5.2](https://github.com/TrueSRO/OpenFilter/releases/tag/v0.5.2) · 2027-01-02
+
+Generate and download an encrypted OpenPGP signing key from Releases. [Release notes](docs/release_notes/v0.5.2.md)
+
 ## [v0.5.1](https://github.com/TrueSRO/OpenFilter/releases/tag/v0.5.1) · 2027-01-01
 
 A release can bring players a new launcher, whose updates show one bar. [Release notes](docs/release_notes/v0.5.1.md)
